@@ -1,0 +1,3 @@
+-- fortress-logger.lua
+-- DFHack script: hooks eventful/EventManager to log notable fort events
+-- as JSONL. Logic added in phase 2.

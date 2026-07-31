@@ -1,0 +1,17 @@
+# Session logs (raw JSONL is generated per fort session, not checked in)
+logs/raw/*.jsonl
+
+# Jupyter
+.ipynb_checkpoints/
+analysis/notebooks/.ipynb_checkpoints/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+
+# OS
+.DS_Store
+Thumbs.db

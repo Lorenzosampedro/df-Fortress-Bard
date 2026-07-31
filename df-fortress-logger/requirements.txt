@@ -1,0 +1,4 @@
+pandas
+lifelines
+plotly
+jupyter
