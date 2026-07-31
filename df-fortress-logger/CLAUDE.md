@@ -24,6 +24,9 @@ DFHack-based Dwarf Fortress session journal logger. Captures broad fort events
   underlying API actually does and why it's needed, before writing the code.
 - Build in the phases we've agreed on; stop for review after each phase
   rather than continuing to the next unprompted.
+- Update README.md (and the root README if relevant) whenever a major
+  feature or change lands — new event types, changed log format/envelope,
+  new setup steps, etc. Keep it in sync rather than letting it drift.
 
 ## Architecture
 
