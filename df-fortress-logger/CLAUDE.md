@@ -27,6 +27,9 @@ DFHack-based Dwarf Fortress session journal logger. Captures broad fort events
 - Update README.md (and the root README if relevant) whenever a major
   feature or change lands — new event types, changed log format/envelope,
   new setup steps, etc. Keep it in sync rather than letting it drift.
+- After a major feature or change lands, suggest Lorenzo run `/session-report`
+  to log what happened and why to Notion — don't run it yourself, just
+  mention it's available.
 
 ## Architecture
 
