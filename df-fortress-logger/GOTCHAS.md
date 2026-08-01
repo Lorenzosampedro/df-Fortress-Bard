@@ -1,0 +1,37 @@
+# Gotchas
+
+Non-obvious behavior discovered while building this project — things that
+would otherwise get silently rediscovered (or missed) later. Newest first.
+Check here before writing new DFHack calls or touching the ingestion
+pipeline; add an entry here immediately whenever a new one turns up.
+
+- **`dfhack.onStateChange` listeners don't fire retroactively.** If a
+  fort is already loaded when `fortress-logger` is (re)run manually from
+  the DFHack console, `SC_WORLD_LOADED` already happened before the
+  handler was attached and won't fire again — `log_file` stays `nil`
+  forever unless the script also checks `dfhack.isWorldLoaded()` at load
+  time and starts a session log immediately if true. Bit us in phase 2:
+  the script loaded cleanly but silently logged nothing until this fix.
+- **`dfhack.world.ReadCurrentTick()` resets every year** — it's ticks
+  since the start of the current game year, not an absolute counter.
+  Computing a duration (e.g. arrival→death for survival analysis) across
+  a year boundary requires combining it with `year`
+  (`absolute_tick = year * 403200 + tick`; fortress mode is a fixed
+  403,200 ticks/year).
+- **`json.encode()` defaults to pretty-printed, multi-line output**
+  (`library/lua/json.lua` sets `pretty = true` by default) — must pass
+  `{pretty = false}` explicitly or JSONL output breaks (one JSON value
+  spanning multiple lines instead of one line per event).
+- **DFHack's own docs pages are incomplete/stale**, and large doc pages
+  (`docs/dev/Lua API.rst` is ~7800 lines) get truncated or summarized
+  inaccurately by `WebFetch`. `onUnitNewActive` isn't documented on the
+  eventful plugin's docs page at all, despite being a real, working
+  event — only found by reading `plugins/eventful.cpp` source directly
+  and cross-checking real usage in the `DFHack/scripts` repo. When
+  researching DFHack API facts: curl raw source files into the
+  scratchpad and grep/read them directly rather than relying on
+  `WebFetch` summaries of the docs site.
+- **`gh` in this environment needs `GITHUB_TOKEN` unset first** — an
+  invalid token in the environment silently overrides a working keyring
+  login and every `gh` call 401s until `unset GITHUB_TOKEN` is run first
+  in that shell.

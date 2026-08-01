@@ -20,6 +20,11 @@ DFHack-based Dwarf Fortress session journal logger. Captures broad fort events
   the script file.
 
 ## Working style
+- Check GOTCHAS.md before writing new DFHack calls or touching the
+  ingestion pipeline — it holds non-obvious behavior already discovered
+  (undocumented API gaps, silent footguns) so it doesn't get rediscovered.
+  When a new one turns up, add it there immediately, not just in a
+  conversation reply or commit message.
 - Before implementing a new DFHack hook or event type, explain what the
   underlying API actually does and why it's needed, before writing the code.
 - Build in the phases we've agreed on; stop for review after each phase

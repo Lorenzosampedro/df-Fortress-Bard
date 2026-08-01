@@ -39,9 +39,35 @@ Every JSONL line shares a common envelope:
 }
 ```
 
+`tick` is ticks-since-start-of-the-current-year (`dfhack.world.ReadCurrentTick()`),
+not an absolute counter — it resets every year, so anything computing a
+duration across a year boundary needs to combine `year` and `tick` itself.
+
+### Event types implemented so far
+
+**`unit_arrival`** (from `eventful.onUnitNewActive`) — fires for any unit
+becoming active: migrants, born-in-fort, visitors, merchants, diplomats.
+The Lua script logs raw fields only; deciding *which* of those categories
+an arrival belongs to is left to Python (`analysis/schema.py`, phase 3+),
+not decided in Lua. Payload: `unit_id`, `name`, `race`, `caste`, `civ_id`,
+`birth_year`, `birth_time`, `is_visitor`, `is_visitor_uninvited`,
+`is_merchant`, `is_diplomat`, `is_resident`.
+
+**`unit_death`** (from `eventful.onUnitDeath`) — payload: `unit_id`,
+`name`, `race`, `caste`, `civ_id`, `birth_year`, `death_year`,
+`cause_id`/`cause` (resolved from `unit.counters.death_cause` at the time
+of death, since this can't be looked up later from just the JSONL),
+`killer_unit_id`/`killer_race` (if a killer was recorded).
+
 ## Setup
 
-### 1. Install the Lua script into DFHack
+### 1. Configure and install the Lua script into DFHack
+
+First, open `dfhack_script/fortress-logger.lua` and edit the `LOG_DIR`
+constant near the top to the **absolute path** of this repo's `logs/raw`
+folder on your machine. The script runs inside DFHack's own process, whose
+working directory is the DF install — not this repo — so this path can't
+be resolved automatically and must be set once per machine.
 
 DFHack loads scripts from folders configured in `dfhack-config/script-paths.txt`,
 or you can copy/symlink directly into your DFHack install's `scripts/` folder.
@@ -109,6 +135,6 @@ analysis on the deaths dataframe with `lifelines`.
 Built in phases:
 
 1. ✅ Scaffold folder structure, README, requirements.txt
-2. ⬜ Lua script: unit arrival + unit death events
+2. ✅ Lua script: unit arrival + unit death events
 3. ⬜ `ingest.py`: load JSONL into pandas
 4. ⬜ Remaining event types (moods, combat, artifacts, tantrums, nobility, trade)
