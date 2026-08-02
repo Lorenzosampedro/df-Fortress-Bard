@@ -1,9 +1,9 @@
 -- fortress-logger.lua
 -- DFHack script: hooks eventful/EventManager to log notable fort events
--- as JSONL. Phase 2: unit_arrival + unit_death only (see CLAUDE.md for
--- the phased build plan). No filtering/scoring here -- Lua just records
--- raw fields; classification (e.g. "was this a migrant or born-in-fort")
--- happens later in Python.
+-- as JSONL. Phase 2: unit_arrival + unit_death. Phase 4: artifact_creation
+-- added (see CLAUDE.md for the phased build plan). No filtering/scoring
+-- here -- Lua just records raw fields; classification (e.g. "was this a
+-- migrant or born-in-fort") happens later in Python.
 --
 -- DFHack version this was written against: 53.15-r2. API sources are
 -- cited inline per this repo's CLAUDE.md accuracy rule.
@@ -220,6 +220,47 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
 end
 
 -- ============================================================
+-- Artifact creation (eventful.onItemCreated)
+-- ============================================================
+
+-- Source: docs/dev/Lua API.rst, "Events from EventManager" #6:
+-- onItemCreated(item_id) -- "Gets called when item is created (except due
+-- to traders, migrants, invaders, and spider webs)." This fires for EVERY
+-- item creation, so we filter to item.flags.artifact (IS_ARTIFACT bitflag)
+-- to match this project's phase-4 scope of artifacts specifically.
+-- Sources: eventType/onItemCreated wiring confirmed via
+-- plugins/lua/eventful.lua (eventType table) and plugins/eventful.cpp
+-- (DEFINE_LUA_EVENT_NH_1(onItemCreated, int32_t), ev_mng_itemCreate).
+-- item.flags.artifact and the item field/vmethod split below (getType,
+-- getSubtype, getMaker, getQuality are virtual methods on the base `item`
+-- class; quality/creator are NOT plain fields there, only on some
+-- subclasses) are confirmed via df.item.xml. Frequency 4 is a judgment
+-- call, not backed by a real-usage precedent -- manageItemCreationEvent
+-- (EventManager.cpp) is a cheap incremental check (tracks the last-seen
+-- item id rather than scanning all items), so it isn't cost-sensitive the
+-- way UNIT_DEATH's full-unit-list scan is.
+eventful.enableEvent(eventful.eventType.ITEM_CREATED, 4)
+
+eventful.onItemCreated.fortress_logger = function(item_id)
+    local item = df.item.find(item_id)
+    if not item then
+        return
+    end
+
+    if not item.flags.artifact then
+        return
+    end
+
+    write_event('artifact_creation', {
+        item_id = item_id,
+        item_type = df.item_type[item:getType()],
+        item_subtype = item:getSubtype(),
+        creator_hf_id = item:getMaker(),
+        quality = item:getQuality(),
+    })
+end
+
+-- ============================================================
 -- New session on world load
 -- ============================================================
 
@@ -248,4 +289,4 @@ if dfhack.isWorldLoaded() then
     start_new_session_log()
 end
 
-print('fortress-logger: loaded (unit_arrival + unit_death active)')
+print('fortress-logger: loaded (unit_arrival + unit_death + artifact_creation active)')

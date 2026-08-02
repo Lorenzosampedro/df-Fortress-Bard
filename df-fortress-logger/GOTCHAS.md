@@ -35,3 +35,21 @@ pipeline; add an entry here immediately whenever a new one turns up.
   invalid token in the environment silently overrides a working keyring
   login and every `gh` call 401s until `unset GITHUB_TOKEN` is run first
   in that shell.
+- **DFHack's Lua item bindings mix real fields and virtual methods with no
+  visual cue for which is which** — `item.flags` is a real field (dot
+  access), but `quality`/`creator` are NOT fields on the base `df.item`
+  class; they only exist as raw fields on some item *subclasses*
+  (`item_weaponst`, etc). The safe, always-available accessors are the
+  virtual methods declared on the base `item` class in `df.item.xml`:
+  `item:getType()`, `item:getSubtype()`, `item:getMaker()` (returns a
+  **historical figure** id, not a unit id — `get_creator_hfid`), and
+  `item:getQuality()`. Colon (`:`) call, not dot access. Bit us writing
+  `artifact_creation`: an early draft used `item.creator`/`item.quality`
+  as plain fields, neither of which exists that way on the base class.
+- **`dfhack.items.getSubtypeDef` takes `(item_type, subtype)` ints, not an
+  item object** — `Lua API.rst` line ~2134. Passing an `item` directly
+  (as in an early `artifact_creation` draft) is a signature mismatch. It
+  also returns a raw-definition table, not a plain name/string, so
+  resolving a subtype to something readable needs an extra step either
+  way — simplest is to just log the raw `item:getSubtype()` int and
+  resolve it in Python.

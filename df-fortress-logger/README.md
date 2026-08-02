@@ -59,6 +59,15 @@ not decided in Lua. Payload: `unit_id`, `name`, `race`, `caste`, `civ_id`,
 of death, since this can't be looked up later from just the JSONL),
 `killer_unit_id`/`killer_race` (if a killer was recorded).
 
+**`artifact_creation`** (from `eventful.onItemCreated`, filtered to
+`item.flags.artifact`) — `onItemCreated` fires for every item creation
+(except traders/migrants/invaders/spider webs), so the Lua handler filters
+to artifacts before logging. Payload: `item_id`, `item_type`,
+`item_subtype` (raw subtype int — resolving to a readable name is left to
+Python, same "Lua stays dumb" principle as arrival classification),
+`creator_hf_id` (a **historical figure** id, not a unit id — from
+`item:getMaker()`), `quality`.
+
 ## Setup
 
 ### 1. Configure and install the Lua script into DFHack
@@ -137,4 +146,4 @@ Built in phases:
 1. ✅ Scaffold folder structure, README, requirements.txt
 2. ✅ Lua script: unit arrival + unit death events
 3. ⬜ `ingest.py`: load JSONL into pandas
-4. ⬜ Remaining event types (moods, combat, artifacts, tantrums, nobility, trade)
+4. 🔶 Remaining event types — artifact creation ✅ done; moods, combat, tantrums, nobility, trade still ⬜
