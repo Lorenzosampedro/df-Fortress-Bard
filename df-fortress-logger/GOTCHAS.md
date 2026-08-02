@@ -53,3 +53,13 @@ pipeline; add an entry here immediately whenever a new one turns up.
   resolving a subtype to something readable needs an extra step either
   way — simplest is to just log the raw `item:getSubtype()` int and
   resolve it in Python.
+- **DF unit names can contain non-UTF-8 bytes** — real session data has
+  names like `` `Sarveen Hamm' Gamil\x8cton "Trusthalls"`` where byte
+  `0x8c` isn't valid UTF-8 (likely a leftover CP437-era special character
+  from DF's internal string handling). The JSON itself is otherwise valid;
+  only the `name` string's bytes are affected. Bit us in phase 3:
+  `open(file, encoding='utf-8')` raised `UnicodeDecodeError` and refused
+  to read the whole file over one bad byte in one row. Fixed by opening
+  with `errors='replace'` in `ingest.py` (swaps just the bad byte for
+  U+FFFD) — acceptable since nothing analytical depends on `name` being
+  byte-perfect, only on `unit_id`/`race`/`cause`/etc.

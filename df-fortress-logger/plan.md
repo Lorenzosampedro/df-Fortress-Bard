@@ -13,7 +13,7 @@ Status as of 2026-07-31. See CLAUDE.md for the working-style rules
    working in-game — `logs/raw/session_region2.jsonl` exists and is
    receiving events.
 
-## Phase 3 — `analysis/ingest.py` + `analysis/schema.py`
+## Phase 3 — `analysis/ingest.py` + `analysis/schema.py` (done)
 
 Goal: load one or many `logs/raw/*.jsonl` files into pandas, with
 `unit_arrival`/`unit_death` parsed into typed sub-dataframes ready for
@@ -59,6 +59,13 @@ just these two.
 **Proof of round-trip**: once built, run it against the real
 `session_region2.jsonl` this repo already has, not just synthetic data.
 
+**Result:** built and verified against the real `session_region2.jsonl`.
+Turned up one unplanned issue: some DF unit names contain non-UTF-8 bytes,
+which crashed a plain `utf-8` file read — fixed with `errors='replace'`
+in `ingest.py` (see GOTCHAS.md). Real data in that session has 6 deaths
+but only 1 arrival logged, so 5 of 6 `duration` values are `NaN` (no
+matching arrival) — correctly kept as censored rows rather than dropped.
+
 ## Phase 4 — Remaining event types
 
 Add to `fortress-logger.lua`, one event type at a time, each cited per
@@ -96,6 +103,36 @@ For each: research first (cite sources, flag anything unverified),
 explain the approach before writing code (CLAUDE.md working-style rule),
 implement, update README, then stop for review before moving to the next
 one — don't batch all of phase 4 into one uninterrupted pass.
+
+## Phase 5 — Presentation (survivability visualization)
+
+Goal: answer "how survivable is each unit type, and what's killing them" with
+an actual chart, not just a dataframe. Kept as its own phase, separate from
+phase 3's data plumbing, so the ingestion layer stays presentation-agnostic
+(same reasoning as Lua staying "dumb" and pushing interpretation to Python —
+each layer does one job).
+
+- Survival curve per unit type/race, using `lifelines`' `KaplanMeierFitter`
+  fit on the phase-3 deaths dataframe's `duration` column, grouped by
+  `race` (one curve per race, showing fraction still alive over time since
+  arrival). Censored units (no death yet, or death with no matched
+  arrival) handled via `lifelines`' built-in censoring support, not dropped.
+- Bar chart of most common `cause` values, overall and optionally broken
+  down by race.
+- First pass: plain/functional plotting in `analysis/notebooks/exploration.ipynb`
+  (`plotly`, already in requirements.txt). Confirm the chart actually
+  answers the survivability/cause-of-death question before investing in
+  styling.
+- Stretch, only after the plain version works: a Dwarf-Fortress-flavored
+  visual skin (color/font/framing choices reminiscent of the game) layered
+  on top of the working plain chart — not baked into the data layer, and
+  not a blocker for calling phase 5 "done."
+- Known limitation to flag, not solve here: `race` is logged as DF's raw
+  integer race id (see a real `session_region2.jsonl` line — `"race":637`),
+  not a readable name. Resolving it to something like "dwarf"/"giant rat
+  man" needs the creature raws, which are mod/world-dependent and not
+  captured by the Lua script today. Group/plot by raw race id unless this
+  gets revisited.
 
 ## Ongoing / not phase-bound
 

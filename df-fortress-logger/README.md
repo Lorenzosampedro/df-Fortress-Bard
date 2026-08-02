@@ -131,10 +131,25 @@ Load session logs into dataframes:
 ```python
 from analysis.ingest import load_sessions
 
-df = load_sessions("logs/raw/")          # all sessions
+dfs = load_sessions("logs/raw/")          # all sessions
 # or
-df = load_sessions("logs/raw/session_myfort.jsonl")  # a single session
+dfs = load_sessions("logs/raw/session_myfort.jsonl")  # a single session
 ```
+
+`load_sessions` returns a dict of dataframes: one raw table per event type
+as logged (`dfs["unit_arrival"]`, `dfs["unit_death"]`, ...), plus two
+derived views built for analysis:
+
+- `dfs["arrivals"]` — `unit_arrival` rows plus `absolute_tick`
+  (`year * 403200 + tick`, since `tick` alone resets every year) and a
+  first-pass `arrival_type` classification (`migrant` / `born_in_fort` /
+  `visitor` / `merchant` / `diplomat`), decided in Python per this
+  project's "Lua stays dumb" principle.
+- `dfs["deaths"]` — `unit_death` rows joined back to `arrivals` by
+  `unit_id`, adding `duration` (ticks from arrival to death) for use with
+  `lifelines`. Deaths with no matching arrival (embark-starting dwarves,
+  or units that arrived before logging started) are kept with `duration`
+  as `NaN` rather than dropped — `lifelines` treats that as censored data.
 
 Then explore in `analysis/notebooks/exploration.ipynb`, or run survival
 analysis on the deaths dataframe with `lifelines`.
@@ -145,5 +160,6 @@ Built in phases:
 
 1. ✅ Scaffold folder structure, README, requirements.txt
 2. ✅ Lua script: unit arrival + unit death events
-3. ⬜ `ingest.py`: load JSONL into pandas
+3. ✅ `ingest.py`/`schema.py`: load JSONL into pandas, with `deaths`/`arrivals` views ready for survival analysis
 4. 🔶 Remaining event types — artifact creation ✅ done; moods, combat, tantrums, nobility, trade still ⬜
+5. ⬜ Presentation — survival curves + cause-of-death charts, DF-flavored styling as a stretch goal
