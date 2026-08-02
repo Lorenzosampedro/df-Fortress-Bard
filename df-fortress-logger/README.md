@@ -70,7 +70,27 @@ to artifacts before logging. Payload: `item_id`, `item_type`,
 Python, same "Lua stays dumb" principle as arrival classification),
 `creator_hf_id` (a **historical figure** id, not a unit id — from
 `item:getMaker()`), `quality`, `description` (the full translated/decorated
-description string, via `dfhack.items.getReadableDescription()`).
+description string, via `dfhack.items.getReadableDescription()` — this is
+the item's *name*, e.g. "Dolil Tokthat, The Locks of Scorning (Crown)",
+not the engraved scene described below).
+
+**`artifact_image`** (from the same `onItemCreated` handler, fired
+alongside `artifact_creation` when present) — the engraved/decorated
+scene on the item (e.g. "a lion killing a dwarf, commemorating..."),
+which lives in a genuinely different place than the item's own
+description: `item.improvements` → the entry where
+`imp:getType() == ART_IMAGE` → `art_image_chunk`/`art_image`
+(`elements`/`properties`/`event`). Only covers items whose image comes
+via `.improvements` (weapons, armor, crowns, etc.) — statues/figurines
+carry an `.image` field directly instead, not yet handled. Payload:
+`item_id`, `elements` (rendered text per depicted subject, e.g. `["a
+lion", "a dwarf"]`), `properties` (rendered verb text, e.g. `["killing"]`
+— matches up with `elements` by position/index, not resolved further
+here), `artist_hf_id`, `image_year`, `quality`, `event_type`/`event_year`
+(the linked historical event's type name and year only — DF's
+history-event system has dozens of polymorphic subtypes with their own
+specific fields, so fully resolving "commemorating the death of X" is
+left as a known follow-up, not attempted here).
 
 **Fort reports** (from `eventful.onReport`) — DF generates a `report` for
 almost everything notable that happens, each with a `.type` category and
@@ -92,8 +112,10 @@ logged, and their `event_type`:
   high volume during a fight, logged in full rather than sampled),
   `combat_grab_tear`
 - Tantrums: `tantrum`
-- Nobility: `noble_arrival` (a noble arriving from outside only —
-  internal promotion isn't covered, see Known limitations below)
+- Nobility: `noble_arrival` (a noble arriving from outside), plus
+  `noble_position_change`/`election_results` (an existing citizen's
+  position changing — added after the original `announcement_type` scan
+  turned out to be incomplete, see GOTCHAS.md)
 - Trade: `caravan_arrival`, `diplomat_arrival`, `trade_diplomat_arrival`
 - Bonus flavor: `birth_citizen`, `masterpiece_construction`
 
@@ -102,6 +124,19 @@ report system above, since nothing in the report categories signals "a
 siege force has arrived" as one macro event. Payload: `invasion_id`,
 `civ_id` (attacking historical entity), `size` (invader count at start),
 `is_siege`, `mission` (`"NONE"`/`"SUPPORT_THIEVES"`/`"KILL_ALL_AT_SITE"`).
+
+**`bard_requested`** (from `gui/bard`, see Setup step 3 below) — payload
+empty; the envelope's own `tick`/`year`/`season` already capture *when*
+the player asked for a recap. Not fired by `fortress-logger.lua` at all —
+this is the only event type written by a different, player-run script.
+
+**`session_started`** / **`session_ended`** (from `fortress-logger.lua`'s
+own `SC_WORLD_LOADED`/`SC_WORLD_UNLOADED` handling) — payload empty. A
+single fort's log file can span multiple separate play sessions (the
+file is opened in append mode, keyed only by the save's world-folder
+name), so these mark where one sitting ends and the next begins within
+that same file — needed for Phase 5's Bard to scope "this session"
+rather than a fort's entire history.
 
 **Known limitations, deliberately deferred (see `plan.md` phase 4):**
 mood failure outcomes (insanity/ghosts) have no clean report category to
@@ -112,37 +147,56 @@ than solved at the logging layer.
 
 ## Setup
 
-### 1. Configure and install the Lua script into DFHack
+### 1. Configure and install the Lua scripts into DFHack
 
-First, open `dfhack_script/fortress-logger.lua` and edit the `LOG_DIR`
-constant near the top to the **absolute path** of this repo's `logs/raw`
-folder on your machine. The script runs inside DFHack's own process, whose
-working directory is the DF install — not this repo — so this path can't
-be resolved automatically and must be set once per machine.
+First, open `dfhack_script/fortress_logger_common.lua` and edit the
+`LOG_DIR` constant near the top to the **absolute path** of this repo's
+`logs/raw` folder on your machine. The scripts run inside DFHack's own
+process, whose working directory is the DF install — not this repo — so
+this path can't be resolved automatically and must be set once per
+machine. (Both `fortress-logger.lua` and `gui/bard.lua` read `LOG_DIR`
+from this one shared file — you only need to set it here, not per script.)
 
-DFHack loads scripts from folders configured in `dfhack-config/script-paths.txt`,
-or you can copy/symlink directly into your DFHack install's `scripts/` folder.
+This repo's `dfhack_script/` folder now has more than one file
+(`fortress-logger.lua`, `fortress_logger_common.lua`, and `gui/bard.lua`
+in a subfolder), so it needs to be made available to DFHack as a whole
+folder, not symlinked file-by-file.
 
-**Option A — symlink (recommended, keeps the script in sync with this repo):**
+**Option A — register the folder as a script path (recommended):** add a
+line to your DFHack install's `dfhack-config/script-paths.txt`:
+
+```
++C:/path/to/df-fortress-logger/dfhack_script
+```
+
+(The leading `+` searches this path before DFHack's built-in ones; see
+`docs/Core.rst` "Custom script paths" in DFHack's own source. This scans
+subfolders like `gui/` automatically, and — per DFHack's own documented
+tip for this exact workflow — changes in this repo take effect
+immediately without any copying.) Requires a DFHack restart after editing
+this file, since it's only read at startup.
+
+**Option B — symlink the whole folder:**
 
 Windows (run as Administrator, from this repo's root):
 
 ```powershell
 New-Item -ItemType SymbolicLink `
-  -Path "C:\path\to\Dwarf Fortress\hack\scripts\fortress-logger.lua" `
-  -Target "$PWD\df-fortress-logger\dfhack_script\fortress-logger.lua"
+  -Path "C:\path\to\Dwarf Fortress\hack\scripts\df-fortress-logger" `
+  -Target "$PWD\df-fortress-logger\dfhack_script"
 ```
 
 macOS/Linux:
 
 ```bash
-ln -s "$(pwd)/df-fortress-logger/dfhack_script/fortress-logger.lua" \
-  "/path/to/Dwarf Fortress/hack/scripts/fortress-logger.lua"
+ln -s "$(pwd)/df-fortress-logger/dfhack_script" \
+  "/path/to/Dwarf Fortress/hack/scripts/df-fortress-logger"
 ```
 
-**Option B — copy:** just copy `fortress-logger.lua` into your DFHack
-install's `hack/scripts/` (or `dfhack-config/scripts/`) folder. You'll need
-to re-copy it after making changes.
+**Option C — copy:** copy the entire `dfhack_script/` folder (keeping
+`gui/bard.lua` nested inside it) into your DFHack install's
+`hack/scripts/` folder. You'll need to re-copy the whole folder after
+making any changes.
 
 ### 2. Run it in-game
 
@@ -160,7 +214,24 @@ to re-copy it after making changes.
    `logs/raw/session_<fort-name-or-timestamp>.jsonl` in this repo as they
    happen.
 
-### 3. Run the Python ingestion
+### 3. Ask the Bard for a recap (optional)
+
+Whenever you want a recap of the current session (Phase 5, "The Bard" —
+see `plan.md`), run in the DFHack console:
+
+```
+gui/bard
+```
+
+This shows an in-game confirmation dialog; accepting it logs one more
+`bard_requested` event into the current session's log — nothing more
+happens on the DFHack side (DFHack's Lua can't run the Python analysis
+itself, see GOTCHAS.md), so the actual recap is produced later, from
+Python, whenever you get to it. You can also bind `gui/bard` to a hotkey
+via DFHack's built-in `gui/hotkeys` menu instead of typing the command
+each time.
+
+### 4. Run the Python ingestion
 
 Install dependencies (Python 3.9+ recommended):
 

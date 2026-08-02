@@ -72,8 +72,11 @@ moods/possessions (start + outcome: artifact/death/insanity), combat
 nobility/leadership changes, trade caravan arrival/departure (lower priority).
 
 ### Repo layout
-- `dfhack_script/` — the Lua script, installed into a DFHack install's
-  `scripts/` folder (symlinked or copied — see README).
+- `dfhack_script/` — `fortress-logger.lua` (continuous event capture),
+  `fortress_logger_common.lua` (shared config/helpers, loaded via
+  `reqscript`), and `gui/bard.lua` (the player-run Bard trigger command).
+  The whole folder is installed into a DFHack install's script path
+  (symlinked, copied, or registered in `script-paths.txt` — see README).
 - `logs/raw/` — one `.jsonl` per fort session; gitignored except `.gitkeep`.
 - `analysis/` — Python ingestion (`ingest.py`), schema/validation
   (`schema.py`), and notebooks.

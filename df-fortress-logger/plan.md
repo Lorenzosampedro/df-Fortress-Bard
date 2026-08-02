@@ -145,11 +145,72 @@ is running, not before:**
 - Mood failure outcomes (insanity, becoming a ghost, etc.) — no clean
   `report.type` category sits next to `STRANGE_MOOD`/`MADE_ARTIFACT` for
   this; needs its own research pass when it's actually blocking something.
-- Nobility *promotion* (an existing citizen elected/appointed to a noble
-  position) vs. `NOBLE_ARRIVAL`'s narrower "a noble arrived from outside"
-  — no report category found for the internal case.
 - Trade caravan *departure* — lower priority, unchanged from the original
   phase 4 note; may not need a dedicated signal at all.
+
+**Resolved (2026-08-02):** nobility *promotion* was listed above as
+unsolved ("no report category found for the internal case") — that was
+wrong, not actually true. The original `announcement_type` scan only
+covered 121 of the enum's real 357 categories (a fixed grep line-window
+that happened to stop partway through, with no signal at the time that
+it was incomplete — see GOTCHAS.md). `FORT_POSITION_SUCCESSION` and
+`ELECTION_RESULTS` were sitting past that cutoff and cover exactly this.
+Found only by playing the game and noticing a real mayor election never
+got logged — not by re-reading the source more carefully on purpose.
+Added as `noble_position_change`/`election_results` (kept as two separate
+event_types rather than merged, since both are tagged
+`alert_type='NOBLE'` with no comment distinguishing them further).
+**Open question this raises:** the same incomplete scan likely missed
+other categories worth having (marriages, more tantrum-spectrum states,
+crime/rumor events, military rank changes were all spotted in the
+now-complete 357-item list but not yet evaluated for inclusion) — a
+decision for whenever phase 4's category list gets revisited again, not
+resolved here.
+
+**Also added this session, from real in-game play:**
+- `session_started`/`session_ended` events (`fortress-logger.lua`'s
+  `SC_WORLD_LOADED`/`SC_WORLD_UNLOADED` handlers) — a single fort's log
+  can span multiple separate sittings (append-mode, keyed only by save
+  name), so these mark session boundaries within one file. Needed before
+  Phase 5's Bard can know what "this session" even means.
+- Confirmed (not assumed) that `artifact_creation`'s `description` field
+  (added earlier in phase 4) is working correctly in real logged data —
+  see `session_region2.jsonl`, e.g. `"description":"Dolil Tokthat, The
+  Locks of Scorning (Crown)"`. If it's not visible in-game, the likely
+  cause is an install still running an older copy of the script (see
+  README's updated Setup section — the whole `dfhack_script/` folder
+  needs to be on DFHack's script path now, not a single symlinked file).
+- **`artifact_image`** — a new event type, distinct from the above. That
+  `description` field is the item's translated *name*, not the
+  engraved/decorated scene an artifact often carries (e.g. "a crown made
+  of gold with an image of a lion killing a dwarf, commemorating the
+  death of Tulon McUrist in the year 4" — this was the actual, specific
+  ask that led to this research). Real chain confirmed via
+  `df-structures`: `item.improvements` → the entry where
+  `imp:getType() == df.improvement_type.ART_IMAGE` → `imp.id`/`imp.subid`
+  → `df.art_image_chunk.find(id).images[subid].art_image` → that
+  `art_image`'s `.elements`/`.properties`/`.event`/`.artist`/`.year`.
+  Rendering an element/property to text needs
+  `df.new('string')` + `obj:getName(str, ...)` + `str.value` (the C++
+  string-output-parameter calling convention, confirmed via
+  `DFHack/scripts/feature.lua` — wrapped in `dfhack.with_temp_object` for
+  guaranteed cleanup). One real correction made mid-research: a
+  same-looking traversal in `Tachytaenius/df-hacking-modding/
+  megabeast-source-ritual.lua` looked like precedent at first, but that
+  script's own relevant code path is gated behind a top-level
+  `qerror("TODO: Properly load art image")` that fires immediately — its
+  author never actually exercised that code either, so it was evidence
+  of plausible shape, not proof; the final implementation follows
+  `df.art_image.xml`'s actual struct definition instead (`chunk.images[i]`
+  is an `art_image_chunk_memberst` wrapper with one field, `.art_image`
+  — not the image itself, which that script's version assumed).
+  **Scope boundary, deliberately not solved:** the linked `.event` is a
+  `history_event`, whose polymorphic subtypes (dozens of them, each with
+  their own specific fields) have no generic "describe this event"
+  function — only the cheap base-class fields (`getType()` name, `year`)
+  are logged; fully resolving "commemorating the death of X" is a
+  follow-up. Also not covered: statues/figurines carry an `.image` field
+  directly rather than via `.improvements` — a second follow-up case.
 
 For each category actually implemented: cite the source (CLAUDE.md's
 API-accuracy rule), explain the approach before writing code, implement,
@@ -183,9 +244,44 @@ Goal: a manually-triggered, player-run command ("sing me a song of this
 session") that presents a fort's recent history back to the player, with
 multiple output modes. Trigger is deliberately manual, not automatic on
 `SC_WORLD_UNLOADED` — the player decides when the bard performs, same
-reasoning as any other opt-in tool. Exact command mechanism (DFHack
-console command vs. a Python CLI entry point) is undecided — a design
-question for when this phase starts, not fixed here.
+reasoning as any other opt-in tool.
+
+**Trigger mechanism (decided and implemented, 2026-08-02):** `gui/bard`
+(`dfhack_script/gui/bard.lua`), a DFHack console command (or bindable to
+a hotkey via DFHack's own `gui/hotkeys` menu). Two things were confirmed
+live in-game before settling on this shape, not guessed:
+- `os.execute`/`io.popen` both return `nil` in DFHack's embedded Lua —
+  confirmed via the `:lua` console. This rules out Lua shelling out to
+  run the Python pipeline directly (see GOTCHAS.md). The bridge instead
+  reuses the exact envelope mechanism already built: on accepting the
+  in-game `showYesNoPrompt` confirmation, `gui/bard` writes one more
+  `bard_requested` event into the same session's JSONL log — no new file
+  format, no new bridge. The Python side reads that event later, run
+  separately by the player on their own schedule (not yet built).
+- Auto-popping the confirmation dialog automatically at `SC_WORLD_UNLOADED`
+  was considered and set aside: every real `showYesNoPrompt` usage found
+  in `DFHack/scripts` triggers it from a player-run command, none from a
+  state-change callback during world teardown — untested territory, and
+  there's a real sequencing risk (the log file closes in the same
+  handler before an interactive dialog could resolve). Went with the
+  fully-precedented shape instead: a plain player-run command, matching
+  every real example found.
+
+Shipped alongside this: `dfhack_script/fortress_logger_common.lua`, a
+`reqscript()`-shared module (`require()` is for `hack/lua/` library
+modules, not sibling scripts — see GOTCHAS.md) holding `LOG_DIR`, envelope
+encoding, and `current_log_path` (the currently-open session file, set by
+`fortress-logger.lua`, read by `gui/bard.lua` — avoids a second,
+independently-recomputed guess at the path that could drift from the
+real one). `fortress-logger.lua` refactored to use it; behavior/output
+format unchanged. README's setup instructions updated accordingly (the
+whole `dfhack_script/` folder now needs to be on DFHack's script path,
+not just `fortress-logger.lua` symlinked alone, since `gui/` and the
+common module both need to be discoverable too).
+
+**Not yet built:** the Python-side consumption of `bard_requested` — i.e.
+modes (a)/(b)/(c) themselves. That's the next real design pass for this
+phase.
 
 Kept as its own phase, separate from phase 3's data plumbing, so the
 ingestion layer stays presentation-agnostic (same reasoning as Lua staying

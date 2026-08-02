@@ -66,6 +66,58 @@ pipeline; add an entry here immediately whenever a new one turns up.
   `df.dfhack.xml` line 606-609) as DF's "unset/invalid" sentinel — a
   report with no real location logs this rather than `nil`. Don't treat
   `-30000` as a real map coordinate downstream.
+- **DFHack's embedded Lua has no `os.execute`/`io.popen`** — confirmed
+  live via the in-game `:lua` console (`print(os.execute)` and
+  `print(io.popen)` both returned `nil`), not just an absence of
+  precedent in the source. This rules out having a Lua script shell out
+  to run the Python analysis pipeline directly. Design consequence (see
+  `plan.md` Phase 5): a DFHack-side trigger can only *record* that the
+  player wants something (as a normal logged event), never run Python
+  itself — the Python side has to be run separately, by the player, on
+  its own schedule.
+- **`require()` is for `hack/lua/` library modules; sibling *scripts*
+  need `reqscript()` instead** — confirmed via `docs/dev/Lua API.rst`
+  "Importing scripts" (~line 7553) and a real example
+  (`DFHack/scripts/remove-stress.lua`). A script meant to be imported by
+  another script (like `fortress_logger_common.lua`) needs a literal
+  `--@module = true` line (no leading whitespace) and must guard any
+  side-effecting code behind `if not dfhack_flags.module then ... end` —
+  otherwise the importing script's own invocation re-triggers those side
+  effects. Also: DFHack scripts that show a GUI (`showYesNoPrompt`, etc.)
+  live in a `gui/` subfolder and are invoked as `gui/name` — matches
+  every real precedent found in `DFHack/scripts`.
+- **The phase-4 `announcement_type` scan was incomplete — 121 of 357 real
+  categories, not the whole enum.** The original research pass grepped a
+  fixed line window in `df.g_src.basics.xml` that happened to stop partway
+  through the enum, with no indication at the time that it was cut short
+  (no error, just... fewer results than actually exist). This wasn't
+  caught by design review, only by playing the game and noticing a real
+  mayor election never got logged — `FORT_POSITION_SUCCESSION` and
+  `ELECTION_RESULTS` (both `alert_type='NOBLE'`) were sitting past line
+  400, along with ~230 other categories never reviewed at all (marriages,
+  more tantrum-spectrum states, crime/rumor events, military promotions,
+  and more). When grepping a large enum/struct definition, confirm the
+  match count against the enum's actual size (or grep for the closing
+  `</enum-type>` tag) rather than trusting an arbitrary line-range dump
+  looks complete just because it stopped producing output.
+- **A community script that "looks like" precedent may never have
+  actually run.** `Tachytaenius/df-hacking-modding/megabeast-source-ritual.lua`
+  appeared to demonstrate the exact `art_image_chunk`/`art_image`
+  traversal needed for `artifact_image` — but its relevant code path sits
+  behind a top-level `qerror("TODO: Properly load art image")` that fires
+  immediately on every invocation, meaning the traversal logic below it
+  was never actually exercised by its own author. It got one real detail
+  wrong as a result (see next entry). When citing a real script as
+  precedent, check whether its relevant lines are actually reachable at
+  runtime, not just present in the file — a script existing on GitHub is
+  not the same as a script having ever successfully run.
+- **`art_image_chunk.images[i]` is a one-field wrapper, not the image
+  itself.** Its type is `art_image_chunk_memberst`
+  (`df.art_image.xml`), which has exactly one field: `.art_image` (a
+  pointer to the real `art_image`). The unverified script above treated
+  `chunk.images[i]` as if it directly had `art_image`'s fields
+  (`.subid`, `.elements`, etc.) — wrong per the struct definition.
+  Correct access: `chunk.images[i].art_image`.
 - **DF unit names can contain non-UTF-8 bytes** — real session data has
   names like `` `Sarveen Hamm' Gamil\x8cton "Trusthalls"`` where byte
   `0x8c` isn't valid UTF-8 (likely a leftover CP437-era special character

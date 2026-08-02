@@ -3,6 +3,11 @@
 -- as JSONL. Phase 2: unit_arrival + unit_death. Phase 4: artifact_creation,
 -- onReport-based events (moods/combat/tantrums/nobility/trade), and
 -- onInvasion added (see CLAUDE.md and plan.md for the phased build plan).
+-- Phase 5: LOG_DIR/envelope-building/current-session-path moved into
+-- fortress_logger_common.lua (loaded via reqscript, not require -- see
+-- that file's header comment) so gui/bard.lua can share them without
+-- duplicating a machine-specific path the README already says to set
+-- "once per machine".
 -- No filtering/scoring here -- Lua just records raw fields; classification
 -- (e.g. "was this a migrant or born-in-fort") happens later in Python.
 --
@@ -10,39 +15,57 @@
 -- cited inline per this repo's CLAUDE.md accuracy rule.
 
 local eventful = require('plugins.eventful')
-local json = require('json')
+local common = reqscript('fortress_logger_common')
 
 -- ============================================================
--- Config
+-- Envelope
 -- ============================================================
+-- Defined before the session log handling below (which calls it to log
+-- session_started/session_ended) since Lua's `local function`s aren't
+-- visible until after their definition point.
 
--- Absolute path to this repo's logs/raw folder. The script runs inside
--- DFHack's own process (working directory is the DF install, not this
--- repo), so this can't be resolved automatically from the script's own
--- location -- set it once for your machine. Forward slashes work fine
--- on Windows.
-local LOG_DIR = 'C:/Users/LENOVO/Documents/GitHub/df-Fortress-Bard/df-fortress-logger/logs/raw'
+local log_file = nil
 
-if not dfhack.filesystem.isdir(LOG_DIR) then
-    dfhack.printerr('fortress-logger: LOG_DIR does not exist or is not a directory: ' .. LOG_DIR)
-    dfhack.printerr('fortress-logger: edit LOG_DIR at the top of fortress-logger.lua')
+local function write_event(event_type, payload)
+    if not log_file then
+        return
+    end
+
+    local line = common.encode_event(event_type, payload)
+    log_file:write(line .. '\n')
+    log_file:flush()
 end
 
 -- ============================================================
 -- Session log file handling
 -- ============================================================
 
-local log_file = nil
+-- session_started/session_ended: the same fort's log file can span
+-- multiple separate play sessions (load, play, quit, reload...), since
+-- start_new_session_log() opens the file in APPEND mode keyed only by
+-- the save's world-folder name -- without an explicit marker, there'd be
+-- no way to tell where one sitting ends and the next begins within that
+-- one file. Needed so Phase 5's Bard can scope "this session" instead of
+-- guessing from the first/last event in the whole fort's history.
+--
+-- Forward-declared as locals first (Lua idiom for functions that
+-- reference each other before both are defined) -- start_new_session_log
+-- calls stop_session_log, defined further down. A plain
+-- `local function start_new_session_log() ... end` here would compile
+-- its call to stop_session_log() as a global-variable lookup instead of
+-- the local defined below, since that local doesn't exist yet at this
+-- point in the file -- it would fail at runtime with "attempt to call a
+-- nil value" the first time a session actually starts.
+local start_new_session_log
+local stop_session_log
 
-local function sanitize_for_filename(s)
-    return (s:gsub('[^%w%-_]', '_'))
-end
-
-local function start_new_session_log()
-    if log_file then
-        log_file:close()
-        log_file = nil
-    end
+function start_new_session_log()
+    -- Reuses stop_session_log() rather than closing log_file inline, so
+    -- a session_ended marker always gets written for whatever file this
+    -- replaces -- e.g. if a new world loads without an intervening
+    -- SC_WORLD_UNLOADED (a save loaded directly, or this script reloaded
+    -- manually mid-session).
+    stop_session_log()
 
     -- dfhack.world.ReadWorldFolder(): "Returns the name of the directory
     -- the current saved game is under, or an empty string if no game was
@@ -50,68 +73,32 @@ local function start_new_session_log()
     local folder = dfhack.world.ReadWorldFolder()
     local name
     if folder and folder ~= '' then
-        name = sanitize_for_filename(folder)
+        name = common.sanitize_for_filename(folder)
     else
         name = tostring(os.time())
     end
 
-    local path = LOG_DIR .. '/session_' .. name .. '.jsonl'
+    local path = common.LOG_DIR .. '/session_' .. name .. '.jsonl'
     log_file = io.open(path, 'a')
     if not log_file then
         dfhack.printerr('fortress-logger: could not open log file at ' .. path)
     else
         dfhack.println('fortress-logger: logging to ' .. path)
+        -- Shared with gui/bard.lua so it always targets the exact file
+        -- this session is actually writing to, rather than an
+        -- independently recomputed (and possibly drifted) guess.
+        common.current_log_path = path
+        write_event('session_started', {})
     end
 end
 
-local function stop_session_log()
+function stop_session_log()
     if log_file then
+        write_event('session_ended', {})
         log_file:close()
         log_file = nil
     end
-end
-
--- ============================================================
--- Envelope
--- ============================================================
-
--- Standard DF calendar: 12 months/year (0-11), 3 months per season.
-local SEASON_NAMES = {
-    'spring', 'spring', 'spring',
-    'summer', 'summer', 'summer',
-    'autumn', 'autumn', 'autumn',
-    'winter', 'winter', 'winter',
-}
-
-local function write_event(event_type, payload)
-    if not log_file then
-        return
-    end
-
-    -- dfhack.world.ReadCurrentYear/ReadCurrentMonth/ReadCurrentTick:
-    -- source docs/dev/Lua API.rst, World module. NOTE: ReadCurrentTick()
-    -- is ticks since the start of the CURRENT YEAR (it resets every
-    -- year), not an absolute game tick -- anything computing a duration
-    -- across a year boundary (e.g. survival analysis in Python) needs to
-    -- combine `year` and `tick` itself, not just diff two tick values.
-    local year = dfhack.world.ReadCurrentYear()
-    local month = dfhack.world.ReadCurrentMonth()
-    local tick = dfhack.world.ReadCurrentTick()
-
-    local envelope = {
-        tick = tick,
-        year = year,
-        season = SEASON_NAMES[month + 1],
-        event_type = event_type,
-        payload = payload,
-    }
-
-    -- json.encode(data, {pretty=false}): source library/lua/json.lua.
-    -- The wrapper's encode_defaults sets pretty=true, so pretty=false
-    -- must be passed explicitly to get single-line output for JSONL.
-    local line = json.encode(envelope, {pretty = false})
-    log_file:write(line .. '\n')
-    log_file:flush()
+    common.current_log_path = nil
 end
 
 -- ============================================================
@@ -286,6 +273,107 @@ eventful.onItemCreated.fortress_logger = function(item_id)
         quality = item:getQuality(),
         description = dfhack.items.getReadableDescription(item),
     })
+
+    -- ------------------------------------------------------------
+    -- Artifact image (the engraved/decorated scene, if any) -- a
+    -- SEPARATE event_type, not folded into artifact_creation's payload,
+    -- so Python can compose "an image of a lion killing a dwarf,
+    -- commemorating..." from structured facts rather than this script
+    -- guessing at prose. Design settled after research established:
+    --
+    -- 1. `dfhack.items.getReadableDescription()` above returns the
+    --    item's translated NAME + material/quality, not this -- they are
+    --    genuinely different data (real logged example: "Dolil Tokthat,
+    --    The Locks of Scorning (Crown)" has no scene description in it).
+    -- 2. The chain to reach it: item.improvements (item_constructed's
+    --    field) -> find one where imp:getType() ==
+    --    df.improvement_type.ART_IMAGE (enum in df.d_basics.xml) ->
+    --    imp.id/imp.subid -> df.art_image_chunk.find(id).images[subid]
+    --    .art_image -- that member is an art_image_chunk_memberst
+    --    wrapper with exactly one field (.art_image), NOT the art_image
+    --    itself -- confirmed from df.art_image.xml's struct definition
+    --    directly, not from Tachytaenius/df-hacking-modding/
+    --    megabeast-source-ritual.lua's similar-looking traversal, which
+    --    looked like precedent for this at first glance but turned out
+    --    to be gated behind a top-level `qerror("TODO: Properly load
+    --    art image")` that fires immediately -- that script's own author
+    --    never actually got this code path to run, so it's evidence of
+    --    plausible shape, not proof of correctness. The .elements/
+    --    .properties/.event/.artist/.year fields below are read off the
+    --    unwrapped art_image, per df.art_image.xml.
+    -- 3. Rendering an element/property to readable text
+    --    (element:getName(str, definite, full_desc, do_markup)) needs a
+    --    pre-allocated native string passed by reference, not a normal
+    --    Lua string -- confirmed via the real calling convention in
+    --    DFHack/scripts/feature.lua (`local name = df.new('string');
+    --    feat:getName(name); ...; name.value`). dfhack.with_temp_object
+    --    guarantees the allocated string is freed even on error.
+    -- 4. Scope boundary, not solved here: the linked `.event` is a
+    --    history_event, and DF's history-event system has dozens of
+    --    polymorphic subtypes with their own specific fields -- no
+    --    generic "describe this event" function exists (checked; not
+    --    documented anywhere). Only the cheap, reliable base-class
+    --    fields are logged (getType() name, year) -- fully resolving
+    --    "commemorating the death of Tulon McUrist" needs per-subtype
+    --    handling as a follow-up, not guessed at here. Also not covered:
+    --    statues/figurines carry an `.image` field directly rather than
+    --    via `.improvements` -- a second case for that follow-up too.
+    local art_image = nil
+    if item.improvements then
+        for _, imp in ipairs(item.improvements) do
+            if imp:getType() == df.improvement_type.ART_IMAGE then
+                local chunk = df.art_image_chunk.find(imp.id)
+                if chunk then
+                    local member = chunk.images[imp.subid]
+                    if member then
+                        art_image = member.art_image
+                    end
+                end
+                break
+            end
+        end
+    end
+
+    if art_image then
+        local function render(obj, ...)
+            local args = {...}
+            return dfhack.with_temp_object(df.new('string'), function(str)
+                obj:getName(str, table.unpack(args))
+                return str.value
+            end)
+        end
+
+        local elements = {}
+        for _, element in ipairs(art_image.elements) do
+            table.insert(elements, render(element, true, true, false))
+        end
+
+        local properties = {}
+        for _, property in ipairs(art_image.properties) do
+            table.insert(properties, render(property, art_image, true, false))
+        end
+
+        local event_type_name = nil
+        local event_year = nil
+        if art_image.event and art_image.event ~= -1 then
+            local event = df.history_event.find(art_image.event)
+            if event then
+                event_type_name = df.history_event_type[event:getType()]
+                event_year = event.year
+            end
+        end
+
+        write_event('artifact_image', {
+            item_id = item_id,
+            elements = elements,
+            properties = properties,
+            artist_hf_id = art_image.artist,
+            image_year = art_image.year,
+            quality = df.item_quality[art_image.quality],
+            event_type = event_type_name,
+            event_year = event_year,
+        })
+    end
 end
 
 -- ============================================================
@@ -305,7 +393,9 @@ end
 -- instance-vector `$global.world.status.reports`, key-field `id` --
 -- df.announcement.xml lines 39-70) has `.text` (the exact human-readable
 -- line DF itself generated) and `.type` (enum `announcement_type`,
--- df.g_src.basics.xml, ~121 categories). NOTE: `report` has NO direct
+-- df.g_src.basics.xml, 357 categories total -- an earlier scan of this
+-- enum stopped partway through and only reviewed 121 of them, see
+-- GOTCHAS.md). NOTE: `report` has NO direct
 -- pointer to the unit/item involved (only `speaker_id` for conversation
 -- speaker and `activity_id`/`activity_event_id`) -- unlike unit_death or
 -- artifact_creation, these events can't be enriched with a live
@@ -363,9 +453,16 @@ local REPORT_EVENT_NAMES = {
     -- Tantrums
     [df.announcement_type.BERSERK_CITIZEN] = 'tantrum',
 
-    -- Nobility (arrival only -- internal promotion has no report
-    -- category, see plan.md's known-unsolved list)
+    -- Nobility. The original phase-4 scan of announcement_type stopped
+    -- partway through the enum (~121 of the real 357 categories) and
+    -- missed these two -- found later once a real mayor election wasn't
+    -- being captured in-game. Both are tagged alert_type='NOBLE' in
+    -- df.g_src.basics.xml with no further distinguishing comment, so
+    -- they're kept as separate event_types rather than guessed to be
+    -- interchangeable:
     [df.announcement_type.NOBLE_ARRIVAL] = 'noble_arrival',
+    [df.announcement_type.FORT_POSITION_SUCCESSION] = 'noble_position_change',
+    [df.announcement_type.ELECTION_RESULTS] = 'election_results',
 
     -- Trade
     [df.announcement_type.CARAVAN_ARRIVAL] = 'caravan_arrival',
