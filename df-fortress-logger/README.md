@@ -46,12 +46,15 @@ duration across a year boundary needs to combine `year` and `tick` itself.
 ### Event types implemented so far
 
 **`unit_arrival`** (from `eventful.onUnitNewActive`) — fires for any unit
-becoming active: migrants, born-in-fort, visitors, merchants, diplomats.
-The Lua script logs raw fields only; deciding *which* of those categories
-an arrival belongs to is left to Python (`analysis/schema.py`, phase 3+),
-not decided in Lua. Payload: `unit_id`, `name`, `race`, `caste`, `civ_id`,
-`birth_year`, `birth_time`, `is_visitor`, `is_visitor_uninvited`,
-`is_merchant`, `is_diplomat`, `is_resident`.
+becoming active: migrants, born-in-fort, visitors, merchants, diplomats,
+wildlife, invaders. The Lua script logs raw fields only; deciding *which*
+of those categories an arrival belongs to is left to Python
+(`analysis/schema.py`, phase 3+), not decided in Lua. Payload: `unit_id`,
+`name`, `race`, `caste`, `race_description` (species/caste flavor text
+from the creature raws, e.g. "This gigantic reptilian is often mistaken
+for a wingless dragon..." — logged for every arrival, not just notable
+ones), `civ_id`, `birth_year`, `birth_time`, `is_visitor`,
+`is_visitor_uninvited`, `is_merchant`, `is_diplomat`, `is_resident`.
 
 **`unit_death`** (from `eventful.onUnitDeath`) — payload: `unit_id`,
 `name`, `race`, `caste`, `civ_id`, `birth_year`, `death_year`,
@@ -66,7 +69,46 @@ to artifacts before logging. Payload: `item_id`, `item_type`,
 `item_subtype` (raw subtype int — resolving to a readable name is left to
 Python, same "Lua stays dumb" principle as arrival classification),
 `creator_hf_id` (a **historical figure** id, not a unit id — from
-`item:getMaker()`), `quality`.
+`item:getMaker()`), `quality`, `description` (the full translated/decorated
+description string, via `dfhack.items.getReadableDescription()`).
+
+**Fort reports** (from `eventful.onReport`) — DF generates a `report` for
+almost everything notable that happens, each with a `.type` category and
+a pre-written `.text` line. Rather than one dedicated EventManager hook
+per category, the Lua script filters `report.type` to a curated allow-list
+and emits **one `event_type` per category** (see `plan.md` phase 4 for the
+full design reasoning from the `/grilling` pass that settled this).
+Every report-based event shares this payload shape: `report_id`,
+`report_type` (the raw DF category name, e.g. `"AMBUSH_THIEF"` — kept
+even when several categories map to the same `event_type`), `text` (DF's
+own generated line), `pos_x`/`pos_y`/`pos_z` (map tile; `-30000` is DF's
+"no location" sentinel, not a real coordinate). Categories currently
+logged, and their `event_type`:
+- Moods: `strange_mood`, `artifact_begun`, `made_artifact`, `named_artifact`
+- Combat: `beast_ambush`, `megabeast_arrival`, `werebeast_arrival`,
+  `ambush` (consolidates 14 raw `AMBUSH_*` categories — thief/snatcher/
+  ambusher variants — under one type; the specific variant survives in
+  `report_type`), `combat_strike` (wound/dismemberment flavor text —
+  high volume during a fight, logged in full rather than sampled),
+  `combat_grab_tear`
+- Tantrums: `tantrum`
+- Nobility: `noble_arrival` (a noble arriving from outside only —
+  internal promotion isn't covered, see Known limitations below)
+- Trade: `caravan_arrival`, `diplomat_arrival`, `trade_diplomat_arrival`
+- Bonus flavor: `birth_citizen`, `masterpiece_construction`
+
+**`invasion`** (from `eventful.onInvasion`) — a separate hook from the
+report system above, since nothing in the report categories signals "a
+siege force has arrived" as one macro event. Payload: `invasion_id`,
+`civ_id` (attacking historical entity), `size` (invader count at start),
+`is_siege`, `mission` (`"NONE"`/`"SUPPORT_THIEVES"`/`"KILL_ALL_AT_SITE"`).
+
+**Known limitations, deliberately deferred (see `plan.md` phase 4):**
+mood failure outcomes (insanity/ghosts) have no clean report category to
+key off; nobility *promotion* of an existing citizen isn't covered, only
+arrival; pairing a `combat_strike` report with the death it caused means
+correlating two separate report lines, left to Phase 5 curation rather
+than solved at the logging layer.
 
 ## Setup
 
@@ -161,5 +203,12 @@ Built in phases:
 1. ✅ Scaffold folder structure, README, requirements.txt
 2. ✅ Lua script: unit arrival + unit death events
 3. ✅ `ingest.py`/`schema.py`: load JSONL into pandas, with `deaths`/`arrivals` views ready for survival analysis
-4. 🔶 Remaining event types — artifact creation ✅ done; moods, combat, tantrums, nobility, trade still ⬜
-5. ⬜ Presentation — survival curves + cause-of-death charts, DF-flavored styling as a stretch goal
+4. ✅ Remaining event types — artifact creation, plus `onReport`-based
+   moods/combat/tantrums/nobility/trade and `onInvasion` (see Event types
+   above; a few outcomes deliberately deferred, see Known limitations)
+5. ⬜ The Bard — a player-run command, manually triggered, with three modes:
+   (a) a curated, copyable event log for the player's own narrative or an
+   LLM of their choice, (b) survival curves + cause-of-death charts
+   (extensible as new event types/questions come up), (c) tentative
+   stretch — an actual AI-generated song, undecided pending an API/cost
+   decision

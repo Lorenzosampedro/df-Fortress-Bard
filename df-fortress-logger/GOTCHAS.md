@@ -53,6 +53,19 @@ pipeline; add an entry here immediately whenever a new one turns up.
   resolving a subtype to something readable needs an extra step either
   way — simplest is to just log the raw `item:getSubtype()` int and
   resolve it in Python.
+- **`df.report` (behind `onReport`) has no direct pointer to the
+  unit/item involved** — only `speaker_id` (conversation speaker) and
+  `activity_id`/`activity_event_id`. Unlike `unit_death` or
+  `artifact_creation`, report-based events (moods, combat, tantrums,
+  nobility, trade — phase 4) can't be enriched with a live unit/item
+  lookup at logging time; getting "which dwarf had this mood" means
+  either parsing `report.text` (fragile) or correlating against other
+  logged events by tick/position downstream in Python. Deliberately left
+  unsolved at the Lua layer, see `plan.md` phase 4/5.
+- **`coord` fields default to `-30000`** (`x`/`y`/`z` on `df.report.pos`,
+  `df.dfhack.xml` line 606-609) as DF's "unset/invalid" sentinel — a
+  report with no real location logs this rather than `nil`. Don't treat
+  `-30000` as a real map coordinate downstream.
 - **DF unit names can contain non-UTF-8 bytes** — real session data has
   names like `` `Sarveen Hamm' Gamil\x8cton "Trusthalls"`` where byte
   `0x8c` isn't valid UTF-8 (likely a leftover CP437-era special character

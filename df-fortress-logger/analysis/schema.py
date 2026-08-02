@@ -58,10 +58,38 @@ def parse_unit_death(envelope):
 
 
 # Maps event_type string -> the function that flattens that event's payload
-# into a row. Add one entry here per new event type (phase 4) instead of
-# growing an if/elif chain -- ingest.py looks functions up by name rather
-# than needing to know every event type that exists.
+# into a row. Add one entry here per new event type instead of growing an
+# if/elif chain -- ingest.py looks functions up by name rather than needing
+# to know every event type that exists. Anything missing from this dict is
+# silently dropped by ingest.py's _build_event_dataframes, so every
+# event_type the Lua script can emit needs an entry here.
+#
+# Phase 4's report-based event types (moods/combat/tantrums/nobility/trade,
+# see plan.md and README) and artifact_creation all use the generic
+# _flatten directly -- none of them need special reshaping yet, unlike
+# unit_arrival/unit_death which have dedicated parser functions as a
+# placeholder for reshaping that hasn't been needed so far either, but
+# keeps the door open per event type without changing this dict's shape.
 EVENT_PARSERS = {
     "unit_arrival": parse_unit_arrival,
     "unit_death": parse_unit_death,
+    "artifact_creation": _flatten,
+    "strange_mood": _flatten,
+    "artifact_begun": _flatten,
+    "made_artifact": _flatten,
+    "named_artifact": _flatten,
+    "beast_ambush": _flatten,
+    "megabeast_arrival": _flatten,
+    "werebeast_arrival": _flatten,
+    "ambush": _flatten,
+    "combat_strike": _flatten,
+    "combat_grab_tear": _flatten,
+    "tantrum": _flatten,
+    "noble_arrival": _flatten,
+    "caravan_arrival": _flatten,
+    "diplomat_arrival": _flatten,
+    "trade_diplomat_arrival": _flatten,
+    "birth_citizen": _flatten,
+    "masterpiece_construction": _flatten,
+    "invasion": _flatten,
 }
