@@ -64,7 +64,26 @@ def _add_absolute_tick(df):
     return df
 
 
-def _classify_arrival(row):
+def classify_arrival(row):
+    """Label one arrival (migrant/born_in_fort/visitor/merchant/diplomat).
+
+    Public because the Bard's curation layer classifies arrivals too, and
+    two independent definitions of "migrant" would inevitably drift apart.
+    Takes a dict-like with the unit_arrival payload fields plus `year`.
+
+    Order matters. The visitor/merchant/diplomat flags are all false for
+    wildlife AND for livestock, so testing those first would file a
+    vulture as a migrant -- which is exactly what real logged data did
+    before is_animal/is_citizen were added to the Lua script.
+    """
+    if row.get("is_animal"):
+        return "animal"
+    # civ_id -1 means the unit belongs to no civilization at all: wild
+    # creatures that wandered onto the map. Confirmed against real logged
+    # arrivals (vultures, cave crocodiles and giant cave spiders all -1,
+    # while dwarves and tame camels shared the fort's civ_id of 255).
+    if row.get("civ_id") == -1:
+        return "wildlife"
     if row.get("is_visitor"):
         return "visitor"
     if row.get("is_merchant"):
@@ -73,12 +92,18 @@ def _classify_arrival(row):
         return "diplomat"
     if row.get("birth_year") == row.get("year"):
         return "born_in_fort"
+    # is_citizen is absent in logs written before it was added, so a
+    # missing value falls through to "migrant" (the old behaviour) rather
+    # than being treated as False, which would misfile every historic
+    # migrant as "other".
+    if row.get("is_citizen") is False:
+        return "other"
     return "migrant"
 
 
 def _build_arrivals(unit_arrival_df):
     arrivals = _add_absolute_tick(unit_arrival_df)
-    arrivals["arrival_type"] = arrivals.apply(_classify_arrival, axis=1)
+    arrivals["arrival_type"] = arrivals.apply(classify_arrival, axis=1)
     return arrivals
 
 
@@ -101,6 +126,190 @@ def _build_deaths(unit_death_df, arrivals_df):
     deaths = deaths.merge(arrival_lookup, on="unit_id", how="left")
     deaths["duration"] = deaths["absolute_tick"] - deaths["arrival_absolute_tick"]
     return deaths
+
+
+def load_timeline(path):
+    """Every event in chronological order, as one dataframe.
+
+    The per-event-type dataframes load_sessions() returns are the right
+    shape for analysis (one table per thing you're measuring), but the
+    wrong shape for narrative: telling the story of a fort means walking
+    events of MIXED types in the order they happened. This is that view.
+
+    `payload` is deliberately kept as a dict column rather than exploded
+    into columns. Payload fields are heterogeneous across ~28 event types,
+    so flattening them into one table gives a very wide, mostly-empty
+    frame; narrative code wants each event's own fields intact anyway.
+
+    Columns: absolute_tick, year, season, tick, event_type, payload.
+    """
+    envelopes = _read_envelopes(_find_session_files(path))
+    rows = [
+        {
+            "tick": e["tick"],
+            "year": e["year"],
+            "season": e["season"],
+            "event_type": e["event_type"],
+            # Empty Lua tables serialize as [] rather than {} (Lua can't
+            # tell an empty list from an empty map), so normalize here --
+            # payload consumers should always get a dict.
+            "payload": e["payload"] if isinstance(e["payload"], dict) else {},
+        }
+        for e in envelopes
+    ]
+    timeline = pd.DataFrame(rows, columns=["tick", "year", "season", "event_type", "payload"])
+    if timeline.empty:
+        timeline["absolute_tick"] = []
+        return timeline
+
+    timeline = _add_absolute_tick(timeline)
+    # Stable sort: events logged at the same tick keep their file order,
+    # which is the order the game actually fired them.
+    return timeline.sort_values("absolute_tick", kind="stable").reset_index(drop=True)
+
+
+def split_sessions(timeline):
+    """Split a timeline into play sessions, using the session_started /
+    session_ended markers the Lua script writes.
+
+    One fort's log file accumulates across many separate sittings (it's
+    opened in append mode, keyed only by the save name), so "sing of this
+    session" needs boundaries. Returns a list of dicts, oldest first:
+    {label, start_tick, end_tick, events (a timeline slice), complete}.
+
+    Two real cases this has to survive, both present in the actual logs:
+    - Events logged BEFORE the first session_started, because the markers
+      were added to the script partway through an existing fort. Those are
+      returned as a leading "unmarked early history" entry rather than
+      being silently dropped.
+    - A session_started with no matching session_ended, because the game
+      is still running (or crashed). That session runs to the end of the
+      file and is flagged complete=False.
+    """
+    if timeline.empty:
+        return []
+
+    starts = timeline.index[timeline["event_type"] == "session_started"].tolist()
+    ends = timeline.index[timeline["event_type"] == "session_ended"].tolist()
+
+    sessions = []
+
+    def _make(slice_df, label_prefix, complete):
+        if slice_df.empty:
+            return None
+        first, last = slice_df.iloc[0], slice_df.iloc[-1]
+        return {
+            "label": (
+                f"{label_prefix}: {first['season']} {first['year']}"
+                f" → {last['season']} {last['year']}"
+            ),
+            "start_tick": int(first["absolute_tick"]),
+            "end_tick": int(last["absolute_tick"]),
+            "events": slice_df.reset_index(drop=True),
+            "complete": complete,
+        }
+
+    if not starts:
+        # No markers at all -- the whole file is one unmarked stretch.
+        entry = _make(timeline, "Unmarked history", False)
+        return [entry] if entry else []
+
+    early = _make(timeline.iloc[: starts[0]], "Unmarked early history", False)
+    if early:
+        sessions.append(early)
+
+    for n, start in enumerate(starts):
+        # This session ends at the first session_ended after its start,
+        # or at the next session_started, or at the end of the file.
+        following_end = next((i for i in ends if i > start), None)
+        next_start = starts[n + 1] if n + 1 < len(starts) else None
+
+        stop = len(timeline)
+        complete = False
+        if following_end is not None and (next_start is None or following_end < next_start):
+            stop = following_end + 1  # inclusive of the marker itself
+            complete = True
+        elif next_start is not None:
+            stop = next_start
+
+        entry = _make(timeline.iloc[start:stop], f"Session {n + 1}", complete)
+        if entry:
+            sessions.append(entry)
+
+    return sessions
+
+
+def build_survival_table(arrivals_df, deaths_df, observed_until_tick=None):
+    """One row per unit, shaped for lifelines: duration + observed.
+
+    Kaplan-Meier needs BOTH units that died and units that are still alive
+    -- a survivor isn't missing data, it's a censored observation ("lived
+    at least this long"). The deaths dataframe alone can't express that:
+    it only contains units that died, so fitting on it would answer "how
+    long did the dead live", not "how long do dwarves live", and would
+    badly understate survival.
+
+    So the population at risk here is everyone we watched ARRIVE (the only
+    units whose clock start we know). Each is matched to a death if one
+    was logged; if not, they're censored at the last tick observed.
+
+    Deaths with no matching arrival are excluded -- with no arrival tick
+    there's no duration to measure. They're still valid for cause-of-death
+    counts, just not for survival. In practice this drops most invaders and
+    wildlife, which is arguably the right population to exclude anyway.
+
+    Columns: unit_id, name, race, race_name, arrival_tick, duration,
+    observed (1 = died, 0 = still alive at the end of observation).
+    """
+    columns = [
+        "unit_id", "name", "race", "race_name",
+        "arrival_tick", "duration", "observed",
+    ]
+    if arrivals_df.empty:
+        return pd.DataFrame(columns=columns)
+
+    if observed_until_tick is None:
+        candidates = [arrivals_df["absolute_tick"].max()]
+        if not deaths_df.empty:
+            candidates.append(deaths_df["absolute_tick"].max())
+        observed_until_tick = max(candidates)
+
+    death_lookup = {}
+    if not deaths_df.empty:
+        for unit_id, tick in zip(deaths_df["unit_id"], deaths_df["absolute_tick"]):
+            # Keep the earliest death per unit; a duplicate death row for
+            # one unit would otherwise pick an arbitrary one.
+            if unit_id not in death_lookup or tick < death_lookup[unit_id]:
+                death_lookup[unit_id] = tick
+
+    rows = []
+    seen = set()
+    for record in arrivals_df.to_dict("records"):
+        unit_id = record.get("unit_id")
+        if unit_id in seen:
+            continue  # one row per unit, even if onUnitNewActive re-fired
+        seen.add(unit_id)
+
+        arrival_tick = record["absolute_tick"]
+        death_tick = death_lookup.get(unit_id)
+        end_tick = death_tick if death_tick is not None else observed_until_tick
+
+        rows.append({
+            "unit_id": unit_id,
+            "name": record.get("name"),
+            "race": record.get("race"),
+            "race_name": record.get("race_name"),
+            "arrival_tick": arrival_tick,
+            "duration": end_tick - arrival_tick,
+            "observed": 1 if death_tick is not None else 0,
+        })
+
+    table = pd.DataFrame(rows, columns=columns)
+    # lifelines rejects negative durations. A negative one means the clocks
+    # disagree (e.g. a death logged before its own arrival, possible when a
+    # log spans a script restart), which is bad data rather than a censored
+    # observation -- drop rather than clamp, so it can't silently distort a curve.
+    return table[table["duration"] >= 0].reset_index(drop=True)
 
 
 def load_sessions(path):

@@ -128,3 +128,46 @@ pipeline; add an entry here immediately whenever a new one turns up.
   with `errors='replace'` in `ingest.py` (swaps just the bad byte for
   U+FFFD) — acceptable since nothing analytical depends on `name` being
   byte-perfect, only on `unit_id`/`race`/`cause`/etc.
+- **Empty Lua tables serialize as `[]`, not `{}`.** `write_event('session_started', {})`
+  produces `"payload": []` in the JSONL, because Lua cannot distinguish an
+  empty list from an empty map and the JSON encoder guesses "list". Python
+  code that assumes `payload` is always a dict will silently get a list for
+  exactly those events. `ingest.load_timeline` normalizes non-dict payloads
+  to `{}`; anything else reading payloads directly needs the same guard.
+- **Arrival flags don't identify migrants — they're all false for wildlife
+  and livestock too.** `is_visitor`/`is_merchant`/`is_diplomat` are false
+  for a wandering vulture and for a tame camel just as they are for a real
+  migrant, so the obvious "not a visitor, not a merchant → migrant"
+  classification files cave crocodiles as new citizens. Confirmed in real
+  logged data. `civ_id == -1` separates wild creatures cleanly, but tame
+  animals share the fort's own `civ_id`, so it isn't enough on its own.
+  The real discriminators are `dfhack.units.isCitizen(unit)` and
+  `dfhack.units.isAnimal(unit)` (`Lua API.rst` lines 1505 and 1656) — both
+  now logged on `unit_arrival`/`unit_death`. `isAnimal` is the one that
+  separates dwarves from livestock; it tests the caste flags
+  CAN_LEARN/CAN_SPEAK/PET (`Units.cpp:560`).
+- **Migrant waves do not share a tick.** The first-cut plan was to group
+  arrivals by an exact `(year, tick)` match. Real data shows a single wave
+  trickling in roughly 100 ticks apart across ~550 ticks, so exact grouping
+  reports six waves of one dwarf. The Bard chains arrivals into a wave
+  while each is within one in-game day (1200 ticks) of the previous one.
+- **A deaths table alone cannot answer "how long do dwarves live".**
+  Fitting survival curves to `dfs["deaths"]` measures how long the *dead*
+  lived, which is a much grimmer and quite different question. Units still
+  alive when the log ends are censored observations, not missing data, and
+  Kaplan-Meier needs them present. `ingest.build_survival_table()` builds
+  the real population at risk: everyone whose arrival was logged, matched
+  to a death if one exists and censored at the last observed tick if not.
+  On real data this is the difference between 1 usable row and 28.
+- **Windows consoles can't print the curated log.** stdout defaults to
+  cp1252, which has no mapping for the U+FFFD that `ingest.py` substitutes
+  for DF's non-UTF-8 name bytes (see the entry above), so `python -m bard
+  --text` died with `UnicodeEncodeError` partway through. Fixed by
+  `sys.stdout.reconfigure(encoding='utf-8', errors='replace')` in
+  `bard/__main__.py`. Only affects text output — the TUI handles its own
+  encoding.
+- **`pip install -r requirements.txt` can fail on a system-wide Python.**
+  Installing jupyter writes into `C:\PythonNNN\etc\jupyter\...`, which
+  needs admin rights; the whole install then rolls back, including the
+  packages that would have succeeded. `pip install --user -r
+  requirements.txt` works without elevation.

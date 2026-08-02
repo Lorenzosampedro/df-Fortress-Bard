@@ -79,7 +79,11 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   (symlinked, copied, or registered in `script-paths.txt` — see README).
 - `logs/raw/` — one `.jsonl` per fort session; gitignored except `.gitkeep`.
 - `analysis/` — Python ingestion (`ingest.py`), schema/validation
-  (`schema.py`), and notebooks.
+  (`schema.py`), and notebooks. Presentation-agnostic.
+- `bard/` — The Bard, a standalone `textual` terminal app
+  (`python -m bard`): `curate.py` (mode a, the curated event log),
+  `charts.py` (mode b, chart data), `prompt.py` (the bundled LLM prompt
+  template), `app.py` (the UI). Depends on `analysis/`, never the reverse.
 
 ### Build phases
 This project is built incrementally, reviewed after each phase:

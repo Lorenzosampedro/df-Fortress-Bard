@@ -1,4 +1,16 @@
+# Data layer (phase 3 ingestion + phase 5 mode (b) analysis)
 pandas
 lifelines
+
+# Phase 5 -- The Bard, a standalone terminal app.
+# textual: the TUI framework the app is built on.
+# plotext + textual-plotext: charts drawn with unicode inside the terminal,
+#   so mode (b) never has to leave the app (see plan.md, phase 5).
+textual
+plotext
+textual-plotext
+
+# Deep/ad-hoc analysis outside the app (analysis/notebooks/exploration.ipynb).
+# plotly stays for the interactive notebook pass; the TUI uses plotext.
 plotly
 jupyter

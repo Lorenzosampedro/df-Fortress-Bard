@@ -1,6 +1,9 @@
 # Session logs (raw JSONL is generated per fort session, not checked in)
 logs/raw/*.jsonl
 
+# The Bard's exported liner notes / prompts (regenerated from the logs)
+logs/bard/
+
 # Jupyter
 .ipynb_checkpoints/
 analysis/notebooks/.ipynb_checkpoints/

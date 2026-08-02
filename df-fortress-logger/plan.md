@@ -246,6 +246,30 @@ multiple output modes. Trigger is deliberately manual, not automatic on
 `SC_WORLD_UNLOADED` — the player decides when the bard performs, same
 reasoning as any other opt-in tool.
 
+**Product direction, settled 2026-08-02: a standalone Python app, not an
+embedded in-game companion.** The original vision was for the Bard to
+feel embedded in the game itself. That's not actually buildable — DFHack's
+Lua has no way to run Python (confirmed live: `os.execute`/`io.popen`
+both `nil`) and there's no reverse bridge either, so Lua and Python can
+only ever communicate through the JSONL file, asynchronously. Given that,
+the Bard is a standalone app the player opens themselves — before,
+during, or after a session — pointed at a log range, producing (a)/(b)/
+(c). `gui/bard`'s `bard_requested` bookmark is downgraded to an optional
+flourish, not a core mechanic: the app defaults to summarizing the most
+recent complete session (via `session_started`/`session_ended`) without
+needing any in-game step at all.
+
+**Interface: a terminal UI, via `textual`** (the same authors' library as
+`rich`, built on top of it, with actual interactive widgets/panels — not
+just colored print statements). Chosen over a local web app (Streamlit —
+better fit for `plotly`'s interactivity, but needs deliberate work to not
+look like a generic dashboard) or a full desktop GUI (Tkinter/PyQt — most
+effort, and the least natural fit, since DF itself has never been a
+windowed app) specifically because a curses-style terminal UI is the most
+authentic match to DF's own visual identity, and the cheapest real "GUI"
+of the options. Needs `textual` added to `requirements.txt` (not yet
+done).
+
 **Trigger mechanism (decided and implemented, 2026-08-02):** `gui/bard`
 (`dfhack_script/gui/bard.lua`), a DFHack console command (or bindable to
 a hotkey via DFHack's own `gui/hotkeys` menu). Two things were confirmed
@@ -293,12 +317,10 @@ curation rules — all should be able to slot in later without restructuring
 the mode itself.
 
 **(a) Curated event log ("liner notes")** — a readable, *curated* text
-pull of what happened (not a raw JSONL dump, not a dataframe). Needs a
-real design pass of its own: what counts as "notable enough to include"
-(e.g. first cut: all deaths + all artifacts, arrivals only if notable —
-expands as phase 4 adds event types). Output is plain text, copyable to
-clipboard, meant for the player to either read directly or paste into an
-LLM of their own choosing to generate a narrative.
+pull of what happened (not a raw JSONL dump, not a dataframe). Output is
+plain text, copyable to clipboard, meant for the player to either read
+directly or paste into an LLM of their own choosing to generate a
+narrative.
 - To make that second use case actually easy without requiring this
   project to hold an API key or incur any cost: bundle a **fixed,
   pre-written prompt template** alongside the curated log when the player
@@ -306,6 +328,40 @@ LLM of their own choosing to generate a narrative.
   template and the log into whatever LLM they already use. This is the
   low-cost workaround for mode (c) below, and should ship before (c) is
   ever attempted.
+
+**Curation rule, settled 2026-08-02 (first cut, to be sanity-checked
+against real data, not a final rule):**
+- Always include: `unit_death`, `artifact_creation`/`artifact_image`, the
+  mood arc (`strange_mood`→`artifact_begun`→`made_artifact`/`named_artifact`),
+  `megabeast_arrival`/`werebeast_arrival`/`beast_ambush`, `invasion`,
+  `tantrum`, `noble_arrival`/`noble_position_change`/`election_results`,
+  `birth_citizen`, `masterpiece_construction`, `population_change`.
+- `unit_arrival`: migrant waves are included after all (not filtered
+  out) — grouped by matching `(year, tick)` into one wave and reported as
+  a count ("a migrant wave of 6 dwarves arrived..."), rather than either
+  dropping them or listing each migrant as a separate line. Heuristic
+  assumes DF spawns a whole wave in one instant; needs checking against
+  real data. Non-migrant arrivals (visitor/diplomat/merchant) still
+  filtered to notable ones only.
+- `combat_strike`/`combat_grab_tear`/`ambush`: too high-volume to list
+  individually (a single fight can produce dozens). First cut: correlate
+  strikes landing within a few ticks of a `unit_death` (a proxy for "the
+  killing blow") and include only those, plus a plain count of the rest.
+- Excluded from the text itself, used only for scoping: `session_started`/
+  `session_ended` (define the range), `bard_requested` (optional
+  bookmark, downgraded to a flourish — see the product-direction note
+  above).
+
+**`population_change` deliberately isn't derived in Python from arrivals
+minus deaths.** That was the first idea, but it doesn't match "what the
+game considers population" (`dfhack.units.getCitizens()` — "all living,
+sane citizens and residents currently on the map") — a Python-side
+reconstruction would need correctly classifying every arrival as
+citizen-or-not, and would miss population changes this project doesn't
+otherwise capture (kidnapping, emigration). Logged directly in Lua
+instead, checked from the same `onUnitNewActive`/`onUnitDeath` handlers
+(the only two places population can change), only written when the count
+actually differs from the last-logged value.
 
 **(b) Data view** — survival curves per unit type/race (`lifelines`'
 `KaplanMeierFitter` on the phase-3 deaths dataframe's `duration` column,
@@ -340,3 +396,87 @@ necessary — (b) and (a) should both be considered "phase 5 done" without
 
 - Suggest `/session-report` after each major change lands (CLAUDE.md rule).
 - Keep README in sync as event types/payloads change.
+
+### Phase 5 (a) + (b) — implemented 2026-08-02
+
+Shipped as `bard/`, a standalone package run with `python -m bard`
+(`--text` prints mode (a) without the UI, which keeps the curation logic
+testable without driving a TUI and gives dumb terminals a fallback).
+Layering is one-directional — `bard` depends on `analysis`, never the
+reverse — so the ingestion layer stays presentation-agnostic, the same
+principle as Lua staying dumb.
+
+**New in `analysis/ingest.py`**, because mode (a) and (b) each needed a
+view that didn't exist:
+- `load_timeline()` — all events in order, `payload` left as a dict
+  column. The per-type dataframes are the right shape for *measuring* one
+  thing and the wrong shape for *narrating*, where the whole point is that
+  types interleave.
+- `split_sessions()` — splits on the `session_started`/`session_ended`
+  markers, handling both messes real logs have: events before the first
+  marker (the markers were added mid-fort) and a session with no end
+  marker (game still running).
+- `build_survival_table()` — see below.
+- `_classify_arrival` promoted to public `classify_arrival`, since the
+  Bard classifies arrivals too and two definitions of "migrant" would drift.
+
+**Three plan assumptions that real data falsified**, all found by running
+against `session_region2.jsonl` rather than by re-reading anything:
+1. *Migrant waves don't share a tick.* The curation rule above said group
+   by exact `(year, tick)`. Real waves trickle in ~100 ticks apart over
+   ~550 ticks, so exact grouping reported six waves of one dwarf. Now
+   chained on a one-in-game-day (1200 tick) window.
+2. *Arrival flags don't identify migrants.* `is_visitor`/`is_merchant`/
+   `is_diplomat` are false for vultures and tame camels exactly as they
+   are for real migrants, so wildlife was being counted into migrant
+   waves. `civ_id == -1` separates wild creatures but livestock share the
+   fort's civ_id. Fixed at the Lua layer with `dfhack.units.isCitizen` and
+   `isAnimal` (`Lua API.rst` 1505/1656) — a raw-lookup, not
+   interpretation, so it doesn't breach "Lua stays dumb".
+3. *`dfs["deaths"]` cannot support survival analysis.* Only 1 of 35 real
+   deaths had a non-null `duration`, and the table has no censored rows at
+   all — units still alive simply aren't in it. Fitting it would measure
+   how long the *dead* lived. `build_survival_table()` builds the real
+   population at risk (everyone whose arrival was logged, censored at the
+   last observed tick if they didn't die): 28 usable rows instead of 1.
+
+Also added to the Lua script while there: `race_name` and
+`killer_race_name`, resolving DF's raw integer race id via
+`creature_raw.name[0]` (`df.creature.xml` ~1490). plan.md previously said
+to live with integer ids "unless this gets revisited at the Lua layer" —
+this is that revisit. Ids are unresolvable after the fact (the raws live
+in the game process, never in the JSONL), so this only fixes data logged
+from now on.
+
+**Curation decisions made during implementation, not settled beforehand:**
+- Combat: a per-battle blow count placed at the battle's first blow
+  (battles chained on a one-day gap), with killing blows — strikes within
+  100 ticks before a death — quoted verbatim. The plan said "a plain count
+  of the rest"; per-battle reads far better than one global number and is
+  still bounded.
+- `population_change`: one line per season, not one per change. Population
+  is checked on every arrival and death, so a busy season yields dozens;
+  the story only needs where it landed. Still "always included", just
+  collapsed.
+- Report-based events use DF's own `payload["text"]` verbatim. The game
+  already writes the prose and there's no improving on its voice; only
+  struct-derived events (deaths, arrivals, artifacts, population) are
+  composed here.
+- Mode (b) is always fort-wide, mode (a) is session-scoped. Survival
+  curves fitted to one sitting are too thin to mean anything. Both scopes
+  are labelled in the UI so it's never ambiguous.
+
+**Extensibility, per the "built to grow" principle:** mode (a) has a
+`FORMATTERS` registry keyed by event type (same pattern as
+`schema.EVENT_PARSERS`) plus separate aggregators for high-volume types;
+mode (b) has a `CHARTS` list of builder functions. Adding an event to the
+story, or a chart to the data view, is one function and one registry entry
+with no UI changes.
+
+**Not yet done:** none of this has been driven from a real terminal — the
+UI is verified through Textual's headless `run_test()` harness (session
+list, chart mounting, tab switching, session re-selection and save all
+pass), not by a human looking at it. The new Lua fields
+(`race_name`, `is_citizen`, `is_animal`, `killer_race_name`) are sourced
+and cited but, like the rest of phase 4/5's Lua, haven't been seen firing
+in-game yet. Mode (c) remains deliberately unbuilt.

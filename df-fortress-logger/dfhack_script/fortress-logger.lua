@@ -37,6 +37,37 @@ local function write_event(event_type, payload)
 end
 
 -- ============================================================
+-- Population tracking (dfhack.units.getCitizens())
+-- ============================================================
+
+-- Source: docs/dev/Lua API.rst -- dfhack.units.getCitizens([exclude_residents[,include_insane]]):
+-- "Returns a list of all living, sane citizens and residents that are
+-- currently on the map." This is DF's own notion of population, not a
+-- reconstruction from arrival/death events -- deliberately chosen after
+-- discussion: deriving population from unit_arrival minus unit_death
+-- would need to correctly classify every arrival as citizen-or-not and
+-- would miss things this project doesn't otherwise log (kidnapping,
+-- emigration), where just asking DFHack directly does not.
+--
+-- Checked from the two handlers that can actually change it
+-- (onUnitNewActive, onUnitDeath) rather than a separate polled event --
+-- only writes population_change when the count actually differs from
+-- the last-logged value, so a wildlife/visitor arrival (which doesn't
+-- change citizen count) correctly produces no event.
+local last_population = nil
+
+local function check_population_change()
+    local population = #dfhack.units.getCitizens()
+    if population ~= last_population then
+        write_event('population_change', {
+            population = population,
+            previous = last_population,
+        })
+        last_population = population
+    end
+end
+
+-- ============================================================
 -- Session log file handling
 -- ============================================================
 
@@ -89,6 +120,10 @@ function start_new_session_log()
         -- independently recomputed (and possibly drifted) guess.
         common.current_log_path = path
         write_event('session_started', {})
+        -- Reset so a stale count from a previous fort (if DFHack has
+        -- been running across multiple loads) can't suppress or
+        -- misreport this fort's first real population_change.
+        last_population = nil
     end
 end
 
@@ -99,6 +134,34 @@ function stop_session_log()
         log_file = nil
     end
     common.current_log_path = nil
+end
+
+-- ============================================================
+-- Shared raw lookups
+-- ============================================================
+
+-- Resolve a raw integer race id to its readable species name.
+-- Source: df.creature.xml line ~1490 -- `creature_raw` has
+-- `<static-array type-name='stl-string' name='name' original-name='str_NAME'
+-- count='3'/>`, the raw file's NAME token: [0] singular, [1] plural,
+-- [2] adjective. Singular is what reads correctly in a sentence about one
+-- unit ("a rodent woman died"), so that's the one logged.
+--
+-- This is a raw id -> raw string lookup, not interpretation, so it doesn't
+-- break the "Lua stays dumb" rule (same shape as race_description below).
+-- It has to happen here regardless: the raws live in the game process, and
+-- Python only ever sees the JSONL file, so an unresolved id is unresolvable
+-- later. Guarded with a nil check since DFHack doesn't validate race
+-- indices.
+local function race_name_of(race_id)
+    if not race_id or race_id == -1 then
+        return nil
+    end
+    local creature_raw = df.global.world.raws.creatures.all[race_id]
+    if not creature_raw then
+        return nil
+    end
+    return creature_raw.name[0]
 end
 
 -- ============================================================
@@ -148,6 +211,7 @@ eventful.onUnitNewActive.fortress_logger = function(unit_id)
         unit_id = unit_id,
         name = dfhack.units.getReadableName(unit),
         race = unit.race,
+        race_name = race_name_of(unit.race),
         caste = unit.caste,
         race_description = race_description,
         civ_id = unit.civ_id,
@@ -158,7 +222,23 @@ eventful.onUnitNewActive.fortress_logger = function(unit_id)
         is_merchant = unit.flags1.merchant,
         is_diplomat = unit.flags1.diplomat,
         is_resident = unit.flags2.resident,
+        -- Without these, Python can't tell an arriving migrant from a
+        -- wandering vulture or a newborn camel: the raw flags above are
+        -- all false for every one of them, and civ_id only separates
+        -- wildlife (-1) from the fort -- tame livestock share the fort's
+        -- civ_id. Real logged data confirmed this misfiled camels and
+        -- cave crocodiles as migrants.
+        -- Sources, both documented Lua functions: docs/dev/Lua API.rst
+        -- line 1505 `dfhack.units.isCitizen(unit[,include_insane])` and
+        -- line 1656 `dfhack.units.isAnimal(unit)`. isCitizen is
+        -- Units::isOwnGroup plus sanity/exclusion flags; isAnimal tests
+        -- the caste flags CAN_LEARN/CAN_SPEAK/PET (Units.cpp:560), which
+        -- is what actually separates dwarves from livestock.
+        is_citizen = dfhack.units.isCitizen(unit),
+        is_animal = dfhack.units.isAnimal(unit),
     })
+
+    check_population_change()
 end
 
 -- ============================================================
@@ -216,6 +296,7 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
         unit_id = unit_id,
         name = dfhack.units.getReadableName(unit),
         race = unit.race,
+        race_name = race_name_of(unit.race),
         caste = unit.caste,
         civ_id = unit.civ_id,
         birth_year = unit.birth_year,
@@ -224,7 +305,15 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
         cause = cause_name,
         killer_unit_id = killer_unit_id,
         killer_race = killer_race,
+        killer_race_name = race_name_of(killer_race),
+        -- Same reasoning as unit_arrival: lets the analysis layer separate
+        -- "a dwarf died" from "a vulture died", which matters a lot for
+        -- survival curves (see analysis/ingest.py build_survival_table).
+        is_citizen = dfhack.units.isCitizen(unit),
+        is_animal = dfhack.units.isAnimal(unit),
     })
+
+    check_population_change()
 end
 
 -- ============================================================

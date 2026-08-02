@@ -24,6 +24,10 @@ while you play. Those logs can later be used to:
   JSONL session files into pandas dataframes, with per-event-type parsing
   into typed sub-dataframes (e.g. a dedicated deaths dataframe with
   `unit_id`/`duration`/`cause`, ready for survival analysis).
+- The Bard (`bard/`) is a standalone terminal app on top of that: it turns
+  a session into a readable account and into charts. It depends on
+  `analysis/`, never the reverse — `analysis/` stays presentation-agnostic
+  for the same reason the Lua script stays dumb.
 
 ### Log line envelope
 
@@ -53,14 +57,35 @@ of those categories an arrival belongs to is left to Python
 `name`, `race`, `caste`, `race_description` (species/caste flavor text
 from the creature raws, e.g. "This gigantic reptilian is often mistaken
 for a wingless dragon..." — logged for every arrival, not just notable
-ones), `civ_id`, `birth_year`, `birth_time`, `is_visitor`,
-`is_visitor_uninvited`, `is_merchant`, `is_diplomat`, `is_resident`.
+ones), `race_name` (readable species name from the raws, e.g. "dwarf" —
+without it the raw integer `race` id is unresolvable later, since the raws
+live in the game process and never reach the JSONL), `civ_id`,
+`birth_year`, `birth_time`, `is_visitor`, `is_visitor_uninvited`,
+`is_merchant`, `is_diplomat`, `is_resident`, `is_citizen`, `is_animal`.
+
+The last two matter more than they look: the visitor/merchant/diplomat
+flags are all false for a wandering vulture and a tame camel just as they
+are for a real migrant, so without `is_citizen`/`is_animal`
+(`dfhack.units.isCitizen`/`isAnimal`) Python cannot tell a migrant wave
+from local wildlife — and in real logged data it didn't.
+
+**`population_change`** (checked from the same `onUnitNewActive`/
+`onUnitDeath` handlers, only written when the count actually differs from
+the last-logged value) — DF's own notion of population
+(`dfhack.units.getCitizens()`, "all living, sane citizens and residents
+currently on the map"), not reconstructed from arrivals minus deaths.
+Deliberately not derived in Python: that would need correctly classifying
+every arrival as citizen-or-not and would miss things this project
+doesn't otherwise log (kidnapping, emigration) — asking DFHack directly
+sidesteps both. Payload: `population`, `previous`.
 
 **`unit_death`** (from `eventful.onUnitDeath`) — payload: `unit_id`,
-`name`, `race`, `caste`, `civ_id`, `birth_year`, `death_year`,
-`cause_id`/`cause` (resolved from `unit.counters.death_cause` at the time
-of death, since this can't be looked up later from just the JSONL),
-`killer_unit_id`/`killer_race` (if a killer was recorded).
+`name`, `race`, `race_name`, `caste`, `civ_id`, `birth_year`,
+`death_year`, `cause_id`/`cause` (resolved from
+`unit.counters.death_cause` at the time of death, since this can't be
+looked up later from just the JSONL),
+`killer_unit_id`/`killer_race`/`killer_race_name` (if a killer was
+recorded), `is_citizen`, `is_animal`.
 
 **`artifact_creation`** (from `eventful.onItemCreated`, filtered to
 `item.flags.artifact`) — `onItemCreated` fires for every item creation
@@ -200,19 +225,27 @@ making any changes.
 
 ### 2. Run it in-game
 
-1. Launch Dwarf Fortress with DFHack.
-2. Load or start a fort.
-3. In the DFHack console, run:
+`fortress-logger` isn't a step you run alongside the Bard — it's the
+entire point of the project (every event type this repo captures goes
+through it). If it isn't running, nothing gets logged for that session at
+all, silently. So the recommended setup auto-starts it rather than
+relying on remembering to type a command every time:
+
+1. Add this single line to your DFHack install's
+   `dfhack-config/init/onMapLoad.init`:
 
    ```
    fortress-logger
    ```
 
-   (Or add it to your `dfhack-config/init/onMapLoad.init` to auto-start every
-   session.)
-4. Play. Events will be appended to
-   `logs/raw/session_<fort-name-or-timestamp>.jsonl` in this repo as they
-   happen.
+   (Requires a DFHack restart to take effect, same as `script-paths.txt`.)
+2. Launch Dwarf Fortress with DFHack, load or start a fort, and play —
+   events append to `logs/raw/session_<fort-name-or-timestamp>.jsonl`
+   automatically, no command needed.
+
+If you'd rather not auto-start it, you can instead run `fortress-logger`
+manually from the DFHack console each time you load a fort — just know
+that if you forget, that session's events won't be captured at all.
 
 ### 3. Ask the Bard for a recap (optional)
 
@@ -237,6 +270,8 @@ Install dependencies (Python 3.9+ recommended):
 
 ```bash
 pip install -r requirements.txt
+# on a system-wide Python install without admin rights, use:
+pip install --user -r requirements.txt
 ```
 
 Load session logs into dataframes:
@@ -256,16 +291,69 @@ derived views built for analysis:
 - `dfs["arrivals"]` — `unit_arrival` rows plus `absolute_tick`
   (`year * 403200 + tick`, since `tick` alone resets every year) and a
   first-pass `arrival_type` classification (`migrant` / `born_in_fort` /
-  `visitor` / `merchant` / `diplomat`), decided in Python per this
-  project's "Lua stays dumb" principle.
+  `visitor` / `merchant` / `diplomat` / `animal` / `wildlife` / `other`),
+  decided in Python per this project's "Lua stays dumb" principle.
 - `dfs["deaths"]` — `unit_death` rows joined back to `arrivals` by
-  `unit_id`, adding `duration` (ticks from arrival to death) for use with
-  `lifelines`. Deaths with no matching arrival (embark-starting dwarves,
-  or units that arrived before logging started) are kept with `duration`
-  as `NaN` rather than dropped — `lifelines` treats that as censored data.
+  `unit_id`, adding `duration` (ticks from arrival to death). Deaths with
+  no matching arrival (embark-starting dwarves, or units that arrived
+  before logging started) are kept with `duration` as `NaN` rather than
+  dropped, so no death is lost from cause-of-death counts.
 
-Then explore in `analysis/notebooks/exploration.ipynb`, or run survival
-analysis on the deaths dataframe with `lifelines`.
+Three more functions cover the views the Bard needs:
+
+```python
+from analysis.ingest import load_timeline, split_sessions, build_survival_table
+
+timeline = load_timeline("logs/raw/session_myfort.jsonl")  # all events, in order
+sessions = split_sessions(timeline)                        # one entry per sitting
+survival = build_survival_table(dfs["arrivals"], dfs["deaths"])
+```
+
+- `load_timeline` — every event of every type in one dataframe, in the
+  order it happened, with `payload` kept as a dict column. The per-type
+  tables above are the right shape for measuring one thing; this is the
+  shape you need to *narrate* a fort, where the point is that events of
+  different types interleave.
+- `split_sessions` — splits that timeline on the `session_started` /
+  `session_ended` markers. Handles both real-world messes: events logged
+  before the first marker (returned as "unmarked early history" rather
+  than dropped) and a session with no end marker because the game is still
+  running.
+- `build_survival_table` — one row per unit with `duration` and `observed`,
+  which is what `lifelines` actually needs. **Don't fit survival curves to
+  `dfs["deaths"]` directly**: it contains only units that died, so it
+  measures how long the dead lived, not how long dwarves live. Units still
+  alive at the end of the log are censored observations — real evidence,
+  not missing data — and this function includes them.
+
+Then explore in `analysis/notebooks/exploration.ipynb`.
+
+### 5. Ask the Bard (the standalone app)
+
+```bash
+python -m bard                    # newest log in logs/raw/
+python -m bard logs/raw/session_myfort.jsonl
+python -m bard --text             # print the curated log, no UI
+python -m bard --text --prompt    # ...wrapped in the LLM prompt template
+```
+
+A terminal app (built with `textual`) that reads the logs and tells you
+what happened. It never talks to the running game — DFHack's Lua can't
+launch a process and there's no reverse bridge, so the JSONL file is the
+only channel between the two halves of this project. Run it during or
+after a session, whenever you like.
+
+- **Liner notes** — a curated, chronological account of the session you
+  pick from the sidebar. Curated, not a dump: a real session is ~75%
+  combat spam, so fights collapse into a blow count with the killing blows
+  quoted, migrant waves become one line with a headcount, and DF's own
+  announcement wording is used verbatim wherever it exists. Press `c` to
+  copy it, `p` to copy it wrapped in a ready-made "dwarven bard" prompt for
+  whatever LLM you already use, or `s` to save both to `logs/bard/`.
+- **Data** — survival curves per race and cause/victim breakdowns, drawn
+  inside the terminal with `plotext`. Always fort-wide across every session
+  in the log (survival statistics fitted to a single sitting are too thin
+  to mean anything), which the UI labels explicitly.
 
 ## Project status
 
@@ -277,9 +365,11 @@ Built in phases:
 4. ✅ Remaining event types — artifact creation, plus `onReport`-based
    moods/combat/tantrums/nobility/trade and `onInvasion` (see Event types
    above; a few outcomes deliberately deferred, see Known limitations)
-5. ⬜ The Bard — a player-run command, manually triggered, with three modes:
-   (a) a curated, copyable event log for the player's own narrative or an
-   LLM of their choice, (b) survival curves + cause-of-death charts
-   (extensible as new event types/questions come up), (c) tentative
-   stretch — an actual AI-generated song, undecided pending an API/cost
-   decision
+5. 🟡 The Bard — a standalone `textual` terminal app (`python -m bard`),
+   not an embedded in-game companion (DFHack's Lua can't reach Python, so
+   that was never buildable). (a) ✅ curated, copyable event log with a
+   bundled LLM prompt template, (b) ✅ survival curves + cause/victim
+   charts drawn in-terminal, built as an open registry so new charts slot
+   in, (c) ⬜ tentative stretch — an actual AI-generated song, still
+   undecided pending an API/cost decision, and deliberately optional:
+   (a)'s copy-paste workflow gets the same result at no cost.

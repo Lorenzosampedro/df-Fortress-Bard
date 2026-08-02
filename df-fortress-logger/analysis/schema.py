@@ -98,4 +98,5 @@ EVENT_PARSERS = {
     "session_started": _flatten,
     "session_ended": _flatten,
     "artifact_image": _flatten,
+    "population_change": _flatten,
 }
