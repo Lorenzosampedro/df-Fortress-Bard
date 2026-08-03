@@ -19,7 +19,7 @@ from pathlib import Path
 
 from rich.text import Text
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal, VerticalScroll
+from textual.containers import Horizontal, ScrollableContainer, VerticalScroll
 from textual.widgets import (
     Footer, Header, Label, ListItem, ListView, Static, TabbedContent, TabPane,
 )
@@ -33,6 +33,26 @@ from bard.prompt import build_prompt
 DEFAULT_LOG_DIR = Path(__file__).resolve().parent.parent / "logs" / "raw"
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "logs" / "bard"
 
+# Below this a plot stops being a plot: the axes and legend eat the columns
+# and the data has nowhere left to go.
+MIN_CHART_WIDTH = 80
+
+
+def chart_width(chart):
+    """The number of columns this chart needs before plotext crushes it.
+
+    plotext draws at exactly the width it is handed -- PlotextPlot.render()
+    calls plotsize(self.size.width, ...) and plotext applies no minimum of
+    its own -- so a chart in a narrow pane silently squeezes instead of
+    overflowing. Claiming a floor here is what gives the container something
+    to scroll horizontally in the first place.
+    """
+    if chart.kind == "bars" and chart.labels:
+        widest = max(len(str(label)) for label in chart.labels)
+        # Axis gutter, then enough room per bar for its label to sit under it.
+        return max(MIN_CHART_WIDTH, 12 + len(chart.labels) * (widest + 2))
+    return MIN_CHART_WIDTH
+
 
 class ChartPanel(PlotextPlot):
     """One chart, drawn inside the terminal with plotext."""
@@ -42,16 +62,17 @@ class ChartPanel(PlotextPlot):
         self._chart = chart
 
     def on_mount(self):
+        self.styles.min_width = chart_width(self._chart)
         self._draw()
 
     def _draw(self):
         chart = self._chart
         plt = self.plt
         plt.clear_figure()
-        title = chart.title
-        if chart.note:
-            title = f"{title}  —  {chart.note}"
-        plt.title(title)
+        # Title only -- plotext drops a title that doesn't fit the plot width
+        # rather than wrapping it, and the notes are long enough to trigger
+        # that at any sane terminal size. The note is a caption instead.
+        plt.title(chart.title)
 
         if chart.kind == "lines" and chart.series:
             for series in chart.series:
@@ -63,8 +84,9 @@ class ChartPanel(PlotextPlot):
             plt.xlabel(chart.x_label)
             plt.ylabel(chart.y_label)
         else:
-            # Nothing to draw -- the note in the title explains why.
-            plt.text(chart.note or "not enough data yet", 0.5, 0.5)
+            # Nothing to draw. The caption underneath explains why, so keep
+            # this short rather than repeating the whole note inside the box.
+            plt.text("not enough data yet", 0.5, 0.5)
 
 
 class BardApp(App):
@@ -84,14 +106,35 @@ class BardApp(App):
     #sessions > ListItem { padding: 0 1; }
     #sessions > ListItem.--highlight { background: #4a3b22; }
 
-    #panes { border: round #7a6a4f; }
+    /* 1fr, not the inherited 100%: TabbedContent sized itself to the full
+       Horizontal and hung its right-hand 38 columns -- the session list's
+       width -- off the edge of the screen, clipping every chart. */
+    #panes {
+        width: 1fr;
+        height: 1fr;
+        border: round #7a6a4f;
+    }
 
     #liner-notes {
         padding: 1 2;
         color: #d8c9a3;
     }
 
+    /* Charts claim their own width (see chart_width) and the container
+       pans across them, rather than every chart squashing to fit. */
+    #charts { overflow-x: auto; }
+    #charts:focus { border: none; }
+
     .chart { height: 22; margin: 0 1; }
+
+    /* Captions stay pinned to the pane width so they wrap and stay readable
+       instead of sliding away when you pan the charts. */
+    .chart-note {
+        width: 100%;
+        height: auto;
+        color: #8a7a5a;
+        padding: 0 2 1 2;
+    }
 
     #scope-note {
         color: #8a7a5a;
@@ -122,15 +165,17 @@ class BardApp(App):
             yield ListView(id="sessions")
             with TabbedContent(id="panes"):
                 with TabPane("Liner notes", id="tab-notes"):
-                    with VerticalScroll():
+                    with VerticalScroll(id="notes-scroll"):
                         yield Static(id="liner-notes")
                 with TabPane("Data", id="tab-data"):
                     yield Static(
                         "Fort-wide — every session in this log, not just the "
-                        "one selected.",
+                        "one selected.   ↑↓ scroll · ←→ pan",
                         id="scope-note",
                     )
-                    yield VerticalScroll(id="charts")
+                    # ScrollableContainer, not VerticalScroll: the latter is
+                    # overflow-x: hidden, which is exactly what we need here.
+                    yield ScrollableContainer(id="charts")
         yield Footer()
 
     # -- data ------------------------------------------------------
@@ -166,13 +211,15 @@ class BardApp(App):
             )
 
     def _build_charts(self):
-        container = self.query_one("#charts", VerticalScroll)
+        container = self.query_one("#charts", ScrollableContainer)
         built = charts_module.build_all(self.dataframes, self.survival)
         if not built:
             container.mount(Static("No chartable data in this log yet."))
             return
         for chart in built:
             container.mount(ChartPanel(chart, classes="chart"))
+            if chart.note:
+                container.mount(Static(Text(chart.note), classes="chart-note"))
 
     def _show_session(self, index):
         if not (0 <= index < len(self.sessions)):
@@ -197,6 +244,17 @@ class BardApp(App):
     def on_list_view_highlighted(self, event: ListView.Highlighted):
         if event.list_view.id == "sessions" and event.list_view.index is not None:
             self._show_session(event.list_view.index)
+
+    def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated):
+        """Hand the arrow keys to whatever the open tab is showing.
+
+        Without this, focus stays on the session list, which binds up/down --
+        so on the Data tab the arrows changed the selected session instead of
+        moving around the charts. On the notes tab picking a session *is* the
+        navigation, so focus goes back to the list there.
+        """
+        target = "#charts" if event.pane.id == "tab-data" else "#sessions"
+        self.query_one(target).focus()
 
     # -- actions ---------------------------------------------------
 

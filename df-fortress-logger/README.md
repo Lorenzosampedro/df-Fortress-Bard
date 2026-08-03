@@ -183,7 +183,8 @@ machine. (Both `fortress-logger.lua` and `gui/bard.lua` read `LOG_DIR`
 from this one shared file — you only need to set it here, not per script.)
 
 This repo's `dfhack_script/` folder now has more than one file
-(`fortress-logger.lua`, `fortress_logger_common.lua`, and `gui/bard.lua`
+(`fortress-logger.lua`, `fortress_logger_common.lua`,
+`dump-creature-raws.lua`, and `gui/bard.lua`
 in a subfolder), so it needs to be made available to DFHack as a whole
 folder, not symlinked file-by-file.
 
@@ -264,6 +265,28 @@ Python, whenever you get to it. You can also bind `gui/bard` to a hotkey
 via DFHack's built-in `gui/hotkeys` menu instead of typing the command
 each time.
 
+### 3b. Dump the creature raws (only for old logs)
+
+Every event carries `race` as an integer, and `fortress-logger.lua`
+resolves it to a readable `race_name` as it logs. If you have logs from
+before that landed, they only have the bare id, and charts show
+`creature #637` instead of `rodent woman`.
+
+The id can't be resolved after the fact from the log alone: it's an index
+into the creature raws *that world* loaded, so it means different things
+under different mod sets. With the world loaded, run once in the DFHack
+console:
+
+```
+dump-creature-raws
+```
+
+That writes `logs/raw/creature_raws_<world>.json` next to the session
+logs. `ingest.py` picks it up automatically and fills in any missing
+`race_name`. Re-run it if you change your mods. Names the Lua script
+logged at the time always take precedence over the dump, since the raws
+could have shifted in between.
+
 ### 4. Run the Python ingestion
 
 Install dependencies (Python 3.9+ recommended):
@@ -319,6 +342,12 @@ survival = build_survival_table(dfs["arrivals"], dfs["deaths"])
   before the first marker (returned as "unmarked early history" rather
   than dropped) and a session with no end marker because the game is still
   running.
+- `load_creature_names` — reads a `creature_raws_<world>.json` dump (see
+  setup step 3b) into `{race_id: name}`. `load_sessions` calls it
+  automatically to fill in `race_name` on logs old enough to lack it; you
+  only need it directly if you're resolving a bare id yourself (a
+  `killer_race`, say). Returns `{}` when there's no dump, which is the
+  normal case for current logs.
 - `build_survival_table` — one row per unit with `duration` and `observed`,
   which is what `lifelines` actually needs. **Don't fit survival curves to
   `dfs["deaths"]` directly**: it contains only units that died, so it
@@ -353,7 +382,12 @@ after a session, whenever you like.
 - **Data** — survival curves per race and cause/victim breakdowns, drawn
   inside the terminal with `plotext`. Always fort-wide across every session
   in the log (survival statistics fitted to a single sitting are too thin
-  to mean anything), which the UI labels explicitly.
+  to mean anything), which the UI labels explicitly. Each chart claims a
+  minimum width instead of squashing to the pane, so a breakdown with a
+  dozen races stays legible; use `←`/`→` to pan across it and `↑`/`↓` to
+  move between charts. Switching tabs moves the keyboard focus with you —
+  arrows pick sessions on the Liner notes tab and move the charts on the
+  Data tab.
 
 ## Project status
 

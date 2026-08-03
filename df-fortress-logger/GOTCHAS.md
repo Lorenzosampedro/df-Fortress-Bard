@@ -171,3 +171,46 @@ pipeline; add an entry here immediately whenever a new one turns up.
   needs admin rights; the whole install then rolls back, including the
   packages that would have succeeded. `pip install --user -r
   requirements.txt` works without elevation.
+- **A `race` id is meaningless without the world that produced it.**
+  `race` is an index into `df.global.world.raws.creatures.all`, a vector
+  built from whatever raws that world loaded — so id 637 is a different
+  creature under a different mod set, and no static table can be shipped
+  with the repo. An id in an old log is genuinely unresolvable from the
+  log alone. `fortress-logger.lua` resolves names inline at log time now
+  (`race_name`), but logs written before that landed need
+  `dump-creature-raws` run against the same world to produce
+  `logs/raw/creature_raws_<world>.json`, which `ingest.load_creature_names()`
+  reads back. Backfill only fills gaps — a name logged at the time always
+  wins over one resolved from a dump taken later, since the raws could
+  have changed in between.
+- **An event type missing from a log entirely used to crash `load_sessions()`.**
+  A session with deaths but no logged arrivals is ordinary (logging
+  started mid-fort), but the resulting empty dataframe has no `year`/`tick`
+  columns at all, so `_add_absolute_tick` raised `KeyError('year')` and
+  took the whole load down. Empty frames now short-circuit and just
+  declare the derived column. Worth remembering for any new derived view:
+  `pd.DataFrame()` has no columns, not empty columns.
+- **A `plotext` chart can never overflow, so there is nothing to scroll.**
+  `PlotextPlot.render()` calls `plotsize(self.size.width, ...)` and
+  plotext's `_set_size` just stores the number — it applies no minimum of
+  its own. A chart in a narrow pane therefore silently squeezes to fit
+  instead of running off the edge, so "let me scroll sideways to read the
+  bars" is not a thing you can enable by itself. `bard/app.py`'s
+  `chart_width()` claims a floor per chart (wider when there are more
+  bars) via `styles.min_width`; only then does horizontal scrolling have
+  any content to move.
+- **`VerticalScroll` is `overflow-x: hidden`, not just "vertical by
+  default".** Setting a child wider than the container does nothing inside
+  one — the overflow is clipped and unreachable. `ScrollableContainer`
+  (`overflow: auto auto`) is the one that scrolls both ways.
+- **`plotext` drops a title that doesn't fit; it does not wrap or
+  truncate.** A long title just renders as a blank line, which reads as a
+  glitch rather than as "too narrow". This is why chart notes are rendered
+  as a Textual caption widget under the plot instead of being appended to
+  `plt.title()`.
+- **Textual widgets default to `width: 100%` of their container, not to
+  "whatever space is left".** In `bard/app.py` the `TabbedContent` sat
+  beside a 38-column `ListView` inside a `Horizontal` and took 100% of the
+  *Horizontal's* width, so its right-hand 38 columns rendered off the edge
+  of the screen at every terminal size, quietly clipping every chart.
+  Siblings that should share a row need an explicit `width: 1fr`.

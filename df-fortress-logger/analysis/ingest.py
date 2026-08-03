@@ -7,6 +7,7 @@
 # table ready for lifelines survival analysis, an arrivals table with a
 # first-pass classification).
 
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -24,6 +25,77 @@ def _find_session_files(path):
     if path.is_dir():
         return sorted(path.glob("session_*.jsonl"))
     return [path]
+
+
+def load_creature_names(path):
+    """Race id -> readable name, from `dump-creature-raws` output.
+
+    `race` in a log line is an index into the world's loaded creature raws,
+    so the same id means different creatures in different worlds/mod sets
+    and no static table can be shipped. `dfhack_script/dump-creature-raws.lua`
+    dumps the mapping for one world; this reads it back.
+
+    Files are matched by world: session_<world>.jsonl pairs with
+    creature_raws_<world>.json, so two forts with different mods can't
+    resolve each other's ids. Given a directory, every dump in it is
+    merged. Returns {} when there's nothing to read -- an absent dump is
+    the normal case, not an error, since logs written by the current Lua
+    script already carry `race_name` inline.
+    """
+    path = Path(path)
+    if path.is_dir():
+        dumps = sorted(path.glob("creature_raws_*.json"))
+    else:
+        dumps = [path.parent / f"creature_raws_{path.stem[len('session_'):]}.json"]
+        if not path.stem.startswith("session_") or not dumps[0].exists():
+            # Fall back to any dump sitting beside the log. A single-fort
+            # logs/raw is the common case and shouldn't need exact naming.
+            dumps = sorted(path.parent.glob("creature_raws_*.json"))
+
+    names = {}
+    for dump in dumps:
+        if not dump.exists():
+            continue
+        try:
+            # errors="replace" for the same reason _read_envelopes uses it.
+            with open(dump, "r", encoding="utf-8", errors="replace") as f:
+                payload = json.load(f)
+        except (OSError, ValueError):
+            continue  # a corrupt dump shouldn't break loading the logs
+        creatures = payload.get("creatures")
+        # Lua can't distinguish an empty list from an empty map, so an
+        # empty dump encodes as [] rather than {}. See GOTCHAS.md.
+        if not isinstance(creatures, dict):
+            continue
+        for race_id, entry in creatures.items():
+            name = entry.get("name") if isinstance(entry, dict) else entry
+            if name:
+                try:
+                    names[int(race_id)] = name
+                except (TypeError, ValueError):
+                    continue
+    return names
+
+
+def _backfill_race_names(df, creature_names):
+    """Fill in `race_name` from a raws dump wherever the log didn't carry it.
+
+    Logs written before race_name was added to fortress-logger.lua have the
+    integer `race` but no name, which is what turns a chart into a wall of
+    "creature #637". Only fills gaps -- a name the Lua script logged at the
+    time is always more trustworthy than one resolved from a dump taken
+    later, since the raws could have changed in between.
+    """
+    if df.empty or not creature_names or "race" not in df:
+        return df
+
+    df = df.copy()
+    resolved = df["race"].map(creature_names)
+    if "race_name" in df:
+        df["race_name"] = df["race_name"].fillna(resolved)
+    else:
+        df["race_name"] = resolved
+    return df
 
 
 def _read_envelopes(session_files):
@@ -60,6 +132,13 @@ def _build_event_dataframes(envelopes):
 
 def _add_absolute_tick(df):
     df = df.copy()
+    if df.empty:
+        # An event type can be absent from a log entirely -- a session with
+        # deaths but no logged arrivals is ordinary, not an error. Such a
+        # frame has no `year`/`tick` columns at all, so compute nothing and
+        # just declare the column, keeping the shape valid for callers.
+        df["absolute_tick"] = pd.Series(dtype="int64")
+        return df
     df["absolute_tick"] = df["year"] * TICKS_PER_YEAR + df["tick"]
     return df
 
@@ -103,21 +182,33 @@ def classify_arrival(row):
 
 def _build_arrivals(unit_arrival_df):
     arrivals = _add_absolute_tick(unit_arrival_df)
+    if arrivals.empty:
+        arrivals["arrival_type"] = pd.Series(dtype="object")
+        return arrivals
     arrivals["arrival_type"] = arrivals.apply(classify_arrival, axis=1)
     return arrivals
 
 
 def _build_deaths(unit_death_df, arrivals_df):
     deaths = _add_absolute_tick(unit_death_df)
+    if deaths.empty:
+        deaths["duration"] = pd.Series(dtype="int64")
+        return deaths
 
     # A unit could in principle have more than one arrival row logged
     # (e.g. re-triggered onUnitNewActive); keep the first one so the merge
     # below can't fan a single death out into duplicate rows.
-    arrival_lookup = (
-        arrivals_df[["unit_id", "absolute_tick"]]
-        .drop_duplicates(subset="unit_id", keep="first")
-        .rename(columns={"absolute_tick": "arrival_absolute_tick"})
-    )
+    if arrivals_df.empty or "unit_id" not in arrivals_df:
+        # No arrivals logged at all: every death is unmatched, which the
+        # left join below already handles as a null duration. Build the
+        # lookup explicitly so the column selection can't KeyError.
+        arrival_lookup = pd.DataFrame(columns=["unit_id", "arrival_absolute_tick"])
+    else:
+        arrival_lookup = (
+            arrivals_df[["unit_id", "absolute_tick"]]
+            .drop_duplicates(subset="unit_id", keep="first")
+            .rename(columns={"absolute_tick": "arrival_absolute_tick"})
+        )
 
     # Left join: keep every death, even ones with no matching arrival
     # (embark-starting dwarves, or arrivals logged before this script ran).
@@ -322,10 +413,18 @@ def load_sessions(path):
       arrival_type classification (migrant/born_in_fort/visitor/merchant/diplomat)
     - "deaths": unit_death rows plus absolute_tick and duration (ticks from
       arrival to death; null if no matching arrival was found)
+
+    If a `creature_raws_<world>.json` dump sits alongside the logs (written
+    by the `dump-creature-raws` DFHack command), any row missing `race_name`
+    has it filled in from there -- see load_creature_names().
     """
     session_files = _find_session_files(path)
     envelopes = _read_envelopes(session_files)
     dataframes = _build_event_dataframes(envelopes)
+
+    creature_names = load_creature_names(path)
+    for event_type, frame in dataframes.items():
+        dataframes[event_type] = _backfill_race_names(frame, creature_names)
 
     empty = pd.DataFrame()
     arrivals = _build_arrivals(dataframes.get("unit_arrival", empty))

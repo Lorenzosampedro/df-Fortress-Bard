@@ -1,6 +1,11 @@
 # Session logs (raw JSONL is generated per fort session, not checked in)
 logs/raw/*.jsonl
 
+# Creature raw dumps (dump-creature-raws): generated per world, and the
+# ids inside are only valid for the raws that world loaded, so they're
+# machine/save-specific rather than something to share.
+logs/raw/creature_raws_*.json
+
 # The Bard's exported liner notes / prompts (regenerated from the logs)
 logs/bard/
 

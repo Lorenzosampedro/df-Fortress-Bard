@@ -74,7 +74,9 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
 ### Repo layout
 - `dfhack_script/` — `fortress-logger.lua` (continuous event capture),
   `fortress_logger_common.lua` (shared config/helpers, loaded via
-  `reqscript`), and `gui/bard.lua` (the player-run Bard trigger command).
+  `reqscript`), `gui/bard.lua` (the player-run Bard trigger command), and
+  `dump-creature-raws.lua` (one-shot race id → name dump, for logs written
+  before `race_name` was logged inline).
   The whole folder is installed into a DFHack install's script path
   (symlinked, copied, or registered in `script-paths.txt` — see README).
 - `logs/raw/` — one `.jsonl` per fort session; gitignored except `.gitkeep`.
