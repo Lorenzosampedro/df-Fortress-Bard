@@ -410,9 +410,11 @@ only channel between the two halves of this project. Run it during or
 after a session, whenever you like.
 
 - **Liner notes** — a curated, chronological account of the session you
-  pick from the sidebar. Curated, not a dump: a real session is ~75%
-  combat spam, so fights collapse into a blow count with the killing blows
-  quoted, migrant waves become one line with a headcount, anonymous
+  pick from the sidebar. Curated, not a dump: a real session is ~90%
+  combat spam, so each fight collapses into a blow count, a roster of who
+  fought whom, and at most three quoted blows (the last one struck before
+  a death, ranked by how decisive the wound sounds — see "Reading a
+  battle" below), migrant waves become one line with a headcount, anonymous
   casualties become one line per species ("7 rodent men died.") while
   named units keep their own line, and DF's own announcement wording is
   used verbatim wherever it exists. Press `c` to
@@ -427,6 +429,30 @@ after a session, whenever you like.
   move between charts. Switching tabs moves the keyboard focus with you —
   arrows pick sessions on the Liner notes tab and move the charts on the
   Data tab.
+
+### Reading a battle
+
+A siege writes thousands of strike reports; the account gives each fight
+three things instead:
+
+```
+⚔ Fighting broke out — 1016 blows struck.
+   Blows traded — olm woman spearman vs stray kitten (137), Spearmaster vs
+   olm woman spearman (129), champion vs olm woman spearman (108), and 39
+   other pairings.
+The champion stabs the olm woman spearman in the lower body with his
+(steel spear) and it is mostly cut away from the rest of the torso!
+```
+
+The roster is the part worth reading. Reports carry no unit ids (see
+Gotchas), so combatants are read from DF's own wording and pairings are
+unordered — "A struck B" and "B struck A" are one fight, not two. It's
+also where the story usually is: a fort's 3,834 strike reports are only 67
+pairings, and lines like *militia commander vs Spearmaster (186)* are a
+mutiny that no single quoted strike would tell you about.
+
+Two knobs in `bard/curate.py`, if a fight reads too thin or too noisy:
+`MAX_QUOTED_BLOWS_PER_BATTLE` and `MAX_COMBATANT_PAIRS`.
 
 ## Running the tests
 

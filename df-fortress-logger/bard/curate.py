@@ -22,6 +22,9 @@ no improving on the game's own voice. Only events built from struct
 fields (deaths, arrivals, artifacts, population) need composing here.
 """
 
+import bisect
+import re
+
 from analysis.ingest import TICKS_PER_YEAR, classify_arrival
 
 # Fortress mode runs 1200 ticks per day (403,200 ticks / 336 days).
@@ -32,10 +35,26 @@ TICKS_PER_DAY = 1200
 # within a day of the previous arrival is treated as the same wave.
 WAVE_WINDOW_TICKS = TICKS_PER_DAY
 
-# A strike is treated as the killing blow if a death follows within this
-# many ticks. A proxy, not ground truth: combat reports and death events
+# A death is attributed to the last blow struck within this many ticks
+# before it. A proxy, not ground truth: combat reports and death events
 # aren't linked by unit id, so this correlates them by time alone.
+#
+# Read it as "the last blow before the death", NOT "any blow near a death".
+# The difference is the whole ballgame during a siege: in a real 351-death
+# fort the median gap between deaths mid-fight is ~92 ticks, shorter than
+# this window, so "any blow near a death" matched 3300 of 3834 strikes and
+# quoted essentially the entire log.
 KILLING_BLOW_WINDOW_TICKS = 100
+
+# Even one-blow-per-death is too many to quote when a siege kills hundreds,
+# so each battle contributes at most this many quoted blows, chosen by how
+# decisive the wound sounds. A bound, not a filter: the count in the battle
+# summary still accounts for every blow struck.
+MAX_QUOTED_BLOWS_PER_BATTLE = 3
+
+# How many combatant pairings the battle roster names before summarising
+# the remainder as "and N other pairings".
+MAX_COMBATANT_PAIRS = 6
 
 # Combat separated by more than a day is a separate fight.
 BATTLE_GAP_TICKS = TICKS_PER_DAY
@@ -332,36 +351,220 @@ def _aggregate_arrivals(rows, has_birth_events):
     return entries
 
 
-def _aggregate_combat(rows, death_ticks):
-    """Killing blows are quoted; everything else becomes a per-battle count.
+# A continuation names no actor -- it describes what the previous blow did.
+# "The force bends the right upper leg...", "An artery has been opened by
+# the attack!", "Many nerves have been severed!"
+_CONTINUATION_TEXT = re.compile(
+    r"^(?:The force\b"
+    r"|(?:An?|The|Many)\b.*\b(?:has|have) been\b)"
+)
 
-    A single fight produces dozens of strike reports (193 of 253 events in
-    a real log), so listing them individually would bury every other event.
+# "The champion stabs the olm woman spearman in the upper body with her
+# -silver spear-, tearing the muscle!" -> ("champion", "olm woman spearman").
+# The actor stops at the verb, the target at whatever follows the pair.
+# Possessives are excluded on both sides ("The stray kitten's left front
+# leg takes the full force of the blow") -- those are body parts being
+# described, not a combatant acting.
+_BLOW_PAIR = re.compile(
+    r"^The (?P<actor>[^',]+?) \w+ the (?P<target>[^',]+?)"
+    r"(?= in the | with | and |[,!.])"
+)
+
+# DF's own escalation vocabulary. Used only to rank which blows are worth
+# quoting when a battle produces more killing blows than there's room for.
+_DECISIVE_WOUNDS = (
+    "explodes into gore",
+    "is torn apart",
+    "mostly cut away",
+    "severed",
+    "shatter",
+    "collaps",
+    "ripped away",
+)
+
+
+def _is_continuation(payload):
+    """Does this report continue the previous blow rather than land a new one?
+
+    DF splits one strike across several report lines: the blow itself, then
+    its follow-through and the wounds it opened. Only the first is a blow;
+    the rest are that blow's consequences and say nothing standing alone --
+    a bare "An artery has been opened by the attack!" has no subject.
+
+    DF marks these with `report.flags.continuation` (df.announcement.xml:32,
+    "When split into multiple lines, set on all but the first"), which is
+    exactly what DFHack's own manageUnitAttackEvent skips on
+    (EventManager.cpp:1146). fortress-logger.lua doesn't capture that flag
+    yet, so this recognises the same lines by their shape instead. Swap it
+    for the flag once it's logged -- this is an approximation of a fact the
+    game already knows.
+    """
+    return bool(_CONTINUATION_TEXT.match(str(payload.get("text", "")).strip()))
+
+
+def _fold_continuations(rows):
+    """Collapse each blow and its continuation lines into a single blow.
+
+    Consecutive report ids are what ties them together: DF writes a blow and
+    its continuations as consecutive reports, so a continuation belongs to
+    whatever sits at `report_id - 1`. Chained, because the line after a
+    continuation continues the same original blow.
+
+    An orphan -- a continuation whose parent was an announcement category
+    this project doesn't log -- is dropped rather than counted, since
+    without its blow there's nothing for it to describe.
+    """
+    blows = []
+    by_report_id = {}
+
+    for row in sorted(rows, key=lambda r: (r["payload"].get("report_id") or 0)):
+        payload = row["payload"]
+        report_id = payload.get("report_id")
+
+        if _is_continuation(payload):
+            parent = by_report_id.get(report_id - 1) if report_id is not None else None
+            if parent is not None and report_id is not None:
+                by_report_id[report_id] = parent
+            continue
+
+        blow = {
+            "row": row,
+            "absolute_tick": row["absolute_tick"],
+            "text": _fmt_report_text(payload),
+        }
+        blows.append(blow)
+        if report_id is not None:
+            by_report_id[report_id] = blow
+
+    blows.sort(key=lambda b: b["absolute_tick"])
+    return blows
+
+
+def _combatant_pair(text):
+    """The two creatures a blow is between, or None if it can't be read.
+
+    Unordered: "A strikes B" and "B strikes A" are the same pairing, and a
+    roster of who fought whom is more useful than a tally of who swung
+    first. Returned alphabetically so both directions land on one key.
+    """
+    match = _BLOW_PAIR.match(str(text or "").strip())
+    if not match:
+        return None
+    actor = match.group("actor").strip()
+    target = match.group("target").strip()
+    # "The force bends the right upper leg" parses cleanly but is a physics
+    # follow-through, not a combatant.
+    if not actor or not target or actor == "force" or actor == target:
+        return None
+    return tuple(sorted((actor, target)))
+
+
+def _killing_blows(blows, death_ticks):
+    """The last blow struck before each death, as a set of blow indices.
+
+    One candidate per death, not per blow. Correlating the other way round
+    -- asking of each blow "did a death follow soon after" -- degenerates
+    the moment deaths come faster than the window is wide, which is exactly
+    what a siege does.
+    """
+    ticks = [blow["absolute_tick"] for blow in blows]
+    chosen = set()
+    for death in sorted(death_ticks):
+        # Rightmost blow at or before the death.
+        index = bisect.bisect_right(ticks, death) - 1
+        if index >= 0 and death - ticks[index] <= KILLING_BLOW_WINDOW_TICKS:
+            chosen.add(index)
+    return chosen
+
+
+def _decisiveness(text):
+    """How final a blow sounds, by DF's own wording. Ranking only."""
+    lowered = str(text or "").lower()
+    return sum(1 for marker in _DECISIVE_WOUNDS if marker in lowered)
+
+
+def _fmt_combatant_roster(blows):
+    """Who fought whom, as a line under the battle summary.
+
+    This is the compaction that matters. A real siege's 3,834 strike
+    reports are 67 pairings -- and the pairings are the story the wall of
+    text was hiding ("the militia commander fought the Spearmaster 186
+    times" is a mutiny; no single quoted strike says so).
+    """
+    tally = {}
+    for blow in blows:
+        pair = _combatant_pair(blow["text"])
+        if pair:
+            tally[pair] = tally.get(pair, 0) + 1
+    if not tally:
+        return None
+
+    ranked = sorted(tally.items(), key=lambda item: (-item[1], item[0]))
+    shown = ranked[:MAX_COMBATANT_PAIRS]
+    parts = [f"{a} vs {b} ({count})" for (a, b), count in shown]
+
+    line = "   Blows traded — " + ", ".join(parts)
+    remaining = len(ranked) - len(shown)
+    if remaining:
+        line += f", and {remaining} other pairing{'' if remaining == 1 else 's'}"
+    return line + "."
+
+
+def _aggregate_combat(rows, death_ticks):
+    """A battle becomes a count, a roster of who fought whom, and a few
+    quoted blows -- never the raw strike log.
+
+    Three things happen here, in order:
+
+    1. Continuation lines are folded back into the blow they describe, so a
+       blow is counted once rather than once per line DF split it across.
+    2. Every blow is tallied into a per-battle roster of combatant pairs.
+    3. At most MAX_QUOTED_BLOWS_PER_BATTLE blows are quoted verbatim: the
+       ones that immediately preceded a death, ranked by how decisive the
+       wound sounds.
+
+    The bound in (3) is the point. The previous rule quoted any blow within
+    KILLING_BLOW_WINDOW_TICKS of a death, which is unbounded in a siege --
+    on a real 351-death log it quoted 3,300 of 3,834 strikes and buried
+    every other event in the account.
     """
     entries = []
-    sorted_deaths = sorted(death_ticks)
 
     for battle in _chain_group(rows, BATTLE_GAP_TICKS):
-        first = battle[0]
-        for row in battle:
-            tick = row["absolute_tick"]
-            # Was a death logged just after this blow landed?
-            if any(tick <= d <= tick + KILLING_BLOW_WINDOW_TICKS for d in sorted_deaths):
-                text = _fmt_report_text(row["payload"])
-                if text:
-                    entries.append(Entry(tick, row["year"], row["season"], text, "combat"))
+        blows = _fold_continuations(battle)
+        if not blows:
+            continue
+
+        first = blows[0]["row"]
+        total = len(blows)
 
         # Placed at the battle's first blow, so it introduces the fight
-        # rather than trailing it. Counts every blow in the fight, quoted
-        # ones included -- "12 blows struck" then a quoted killing blow
-        # reads as a fight and its decisive moment, which is the intent.
-        total = len(battle)
+        # rather than trailing it. Counts every blow, quoted ones included.
         entries.append(Entry(
             first["absolute_tick"], first["year"], first["season"],
             f"⚔ Fighting broke out — {total} "
             f"{'blow' if total == 1 else 'blows'} struck.",
             "combat",
         ))
+
+        roster = _fmt_combatant_roster(blows)
+        if roster:
+            entries.append(Entry(
+                first["absolute_tick"], first["year"], first["season"],
+                roster, "combat",
+            ))
+
+        candidates = sorted(
+            _killing_blows(blows, death_ticks),
+            key=lambda i: (-_decisiveness(blows[i]["text"]), i),
+        )
+        for index in sorted(candidates[:MAX_QUOTED_BLOWS_PER_BATTLE]):
+            blow = blows[index]
+            if blow["text"]:
+                entries.append(Entry(
+                    blow["absolute_tick"], blow["row"]["year"],
+                    blow["row"]["season"], blow["text"], "combat",
+                ))
 
     return entries
 

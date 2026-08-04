@@ -5,6 +5,39 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **One combat "blow" is several report lines, and only the first has a
+  subject.** DF splits a strike across consecutive reports: the blow, then
+  its follow-through (`The force bends the right upper leg...`) and the
+  wounds it opened (`An artery has been opened by the attack!`). In a real
+  log that's **32% of all combat reports** (1,223 of 3,835) — so counting
+  report lines over-counts blows by half again, and any line taken in
+  isolation may have no actor in it at all. DF marks these with
+  `report.flags.continuation` (`df.announcement.xml:32`, "When split into
+  multiple lines, set on all but the first"), and DFHack's own
+  `manageUnitAttackEvent` skips exactly on that flag
+  (`EventManager.cpp:1146`). **`fortress-logger.lua` does not log the flag
+  yet**, so `bard/curate.py` re-derives it from text shape plus contiguous
+  `report_id` — worth replacing with the flag when it's captured, since
+  it's an approximation of something the game already knows.
+- **Time-correlating two event streams breaks silently when one gets
+  dense.** Combat curation paired a strike with a death by asking of each
+  strike "did a death follow within 100 ticks?". Fine on a small log. In a
+  real siege the median gap between deaths is ~92 ticks — *shorter than
+  the window* — so every strike matched and 3,300 of 3,834 were quoted
+  verbatim. Nothing errored; the curation just quietly stopped curating.
+  Correlate from the scarcer stream to the denser one (per death, find the
+  last preceding blow — at most one candidate each) and cap the result,
+  rather than the other way round.
+- **`eventful.onUnitAttack` does NOT pass the report id to Lua.** The C++
+  `UnitAttackData` struct has a `report_id` field and fills it in, but
+  `ev_mng_unitAttack` forwards only `(attacker, defender, wound)`
+  (`plugins/eventful.cpp:211`, `DEFINE_LUA_EVENT_NH_3` at :106). So
+  `onUnitAttack` is the only way to get real attacker/defender **unit
+  ids** for a strike — `df.report` has no unit pointer (see below) — but
+  there is **no way to join it back to that strike's text** except by
+  tick. Also note it only fires for strikes resolvable to exactly two
+  units (`EventManager.cpp:1175`), so it sees fewer events than `onReport`
+  does, not more.
 - **`dfhack.onStateChange` listeners don't fire retroactively.** If a
   fort is already loaded when `fortress-logger` is (re)run manually from
   the DFHack console, `SC_WORLD_LOADED` already happened before the
