@@ -153,7 +153,17 @@ siege force has arrived" as one macro event. Payload: `invasion_id`,
 **`bard_requested`** (from `gui/bard`, see Setup step 3 below) — payload
 empty; the envelope's own `tick`/`year`/`season` already capture *when*
 the player asked for a recap. Not fired by `fortress-logger.lua` at all —
-this is the only event type written by a different, player-run script.
+one of two event types written by a different, player-run script.
+
+**`player_note`** (from `gui/bard-note`, see Setup step 3c) — payload
+`text` (one line, verbatim). The only event type in the project that
+isn't an *observation*: every other one is the game reporting what
+happened, this one is the player asserting what mattered. "The Grand Hall
+is finished" isn't derivable from any DF struct, and a fort's real story
+is full of things like it. The envelope timestamps it at the in-game
+moment it was written, so it sorts into the account alongside everything
+else. The Bard never aggregates, counts or filters notes the way it does
+combat and casualties — a note arrives already curated.
 
 **`session_started`** / **`session_ended`** (from `fortress-logger.lua`'s
 own `SC_WORLD_LOADED`/`SC_WORLD_UNLOADED` handling) — payload empty. A
@@ -286,6 +296,29 @@ logs. `ingest.py` picks it up automatically and fills in any missing
 `race_name`. Re-run it if you change your mods. Names the Lua script
 logged at the time always take precedence over the dump, since the raws
 could have shifted in between.
+
+### 3c. Write your own notes (optional, but the best thing in the log)
+
+Whenever something happens that the game won't record — a hall finished, a
+decision made, a plan that went wrong — run in the DFHack console:
+
+```
+gui/bard-note
+```
+
+A text box appears; type one line and press Enter. It's logged as a
+`player_note` at the current in-game moment, and shows up in the Bard's
+account marked `✎`, in chronological order with everything else. Escape
+cancels, and an empty box logs nothing.
+
+Worth binding to a hotkey via `gui/hotkeys` — the whole value depends on
+it being fast enough to use in the moment, without breaking play to type a
+command.
+
+The input is a single line (DFHack's `showInputPrompt` is built on a
+one-line edit field). That's deliberate rather than a limitation to work
+around: a note is a headline, and the Bard's job is to expand headlines
+into prose. If you want paragraphs, write several notes.
 
 ### 4. Run the Python ingestion
 

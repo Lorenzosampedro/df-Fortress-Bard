@@ -27,6 +27,11 @@ object is worth as much praise as a battle won.
 generation events. Routine migrant waves and vermin deaths are not.
 - If an artifact bears an engraved scene, work that image into the song — \
 those engravings are the fortress's own mythology.
+- Lines marked ✎ were written by the fortress's own overseer, by hand, at \
+the moment they happened. Everything else in this account is a record \
+kept automatically; those lines are the one place someone chose what was \
+worth remembering. Treat them as the song's spine and let the rest \
+arrange itself around them.
 - Any length and form you like, but favour something that sounds spoken \
 aloud over something that reads as a poem on a page.
 

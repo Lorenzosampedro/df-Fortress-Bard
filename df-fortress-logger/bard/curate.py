@@ -227,6 +227,21 @@ def _fmt_invasion(payload):
     return line + "."
 
 
+def _fmt_player_note(payload):
+    """The player's own line, verbatim.
+
+    Not punctuated, capitalised or otherwise tidied. Every other composed
+    line in this file is assembled from struct fields and has to be made
+    readable; this one arrived readable, written by a person who was there.
+    Same reasoning that uses DF's announcement text verbatim rather than
+    rephrasing it -- there's no improving on the author's voice.
+    """
+    text = payload.get("text")
+    if not text or not str(text).strip():
+        return None
+    return f"✎ {str(text).strip()}"
+
+
 def _fmt_arrival_single(payload):
     """A single notable (non-migrant) arrival."""
     kind = payload.get("_arrival_type")
@@ -247,6 +262,12 @@ FORMATTERS = {
     "artifact_creation": _fmt_artifact_creation,
     "artifact_image": _fmt_artifact_image,
     "invasion": _fmt_invasion,
+
+    # Written by the player, not the game. Goes through the per-event path
+    # rather than an aggregator on purpose -- notes are never collapsed,
+    # counted or dropped, because the player already decided this one
+    # mattered enough to stop playing and type it.
+    "player_note": _fmt_player_note,
 
     # DF already wrote the sentence -- use its own voice.
     "strange_mood": _fmt_report_text,
@@ -546,6 +567,7 @@ def summarize(events):
         "arrivals": int(counts.get("unit_arrival", 0)),
         "artifacts": int(counts.get("artifact_creation", 0)),
         "combat_reports": int(sum(counts.get(t, 0) for t in COMBAT_EVENTS)),
+        "notes": int(counts.get("player_note", 0)),
     }
 
 

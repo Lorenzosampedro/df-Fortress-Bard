@@ -99,4 +99,10 @@ EVENT_PARSERS = {
     "session_ended": _flatten,
     "artifact_image": _flatten,
     "population_change": _flatten,
+
+    # The only event type the game doesn't produce: written by the player
+    # through gui/bard-note. Payload is {text}. Flattened like the rest --
+    # it needs no special parsing, only special *treatment* downstream
+    # (bard/curate.py never aggregates or filters it).
+    "player_note": _flatten,
 }

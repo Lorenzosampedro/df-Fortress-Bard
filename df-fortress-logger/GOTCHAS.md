@@ -171,6 +171,19 @@ pipeline; add an entry here immediately whenever a new one turns up.
   needs admin rights; the whole install then rolls back, including the
   packages that would have succeeded. `pip install --user -r
   requirements.txt` works without elevation.
+- **`dialogs.showInputPrompt` is single-line, and there's no multi-line
+  variant of it.** `InputBox:init` builds one `widgets.EditField` with
+  `frame = {l=0, r=0, h=1}` (`library/lua/gui/dialogs.lua:258-269`), so
+  `gui/bard-note` captures a headline, not a paragraph. `gui.widgets.TextArea`
+  (`library/lua/gui/widgets/text_area.lua`) does multi-line but is a widget,
+  not a one-call dialog — it needs a custom screen class. Note that
+  `gui.script.showInputPrompt` is a *different*, coroutine-based function
+  with a different signature; don't mix the two up.
+- **Player-typed text can't break the JSONL one-line invariant.** DFHack's
+  JSON encoder escapes `"`, `\`, `/`, null and all control characters
+  `\001-\031` (`library/lua/json/internal.lua:1371-1379`), so quotes,
+  backslashes and even a stray newline become escapes rather than a broken
+  line. Verified end to end with braces, tabs, emoji and 300-char input.
 - **`split_sessions` silently dropped everything after the last marker.**
   It had a rescue path for events logged *before* the first
   `session_started` ("unmarked early history") but none for events logged

@@ -235,6 +235,11 @@ class BardApp(App):
             f"{summary.get('artifacts', 0)} artifacts  ·  "
             f"{summary.get('combat_reports', 0)} combat reports"
         )
+        if summary.get("notes"):
+            # Only shown when there are any -- a zero here would read as a
+            # nag to write notes rather than a fact about the session.
+            count = summary["notes"]
+            header += f"  ·  {count} {'note' if count == 1 else 'notes'}"
         body = curate_module.render(entries, f"The Bard sings of {session['label']}")
         self.current_text = body
         # rich Text rather than markup: DF's own report strings contain
