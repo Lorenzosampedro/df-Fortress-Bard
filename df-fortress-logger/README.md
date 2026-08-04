@@ -338,12 +338,16 @@ survival = build_survival_table(dfs["arrivals"], dfs["deaths"])
   shape you need to *narrate* a fort, where the point is that events of
   different types interleave.
 - `split_sessions` — splits that timeline on the `session_started` /
-  `session_ended` markers. Handles both real-world messes: events logged
-  before the first marker (returned as "unmarked early history" rather
-  than dropped) and a session with no end marker because the game is still
-  running.
+  `session_ended` markers. Handles three real-world messes, and is
+  guaranteed to place **every** event in exactly one entry: events logged
+  before the first marker ("unmarked early history"), events logged after
+  the last one ("unmarked later history" — play continued past a
+  `session_ended`), and a session with no end marker because the game is
+  still running.
 - `load_creature_names` — reads a `creature_raws_<world>.json` dump (see
-  setup step 3b) into `{race_id: name}`. `load_sessions` calls it
+  setup step 3b) into `{race_id: name}`. Pass `form="name_plural"` for
+  DF's own plurals ("rodent men", "ibexes"), which the Bard uses when
+  collapsing casualties. `load_sessions` and `load_timeline` both call it
   automatically to fill in `race_name` on logs old enough to lack it; you
   only need it directly if you're resolving a bare id yourself (a
   `killer_race`, say). Returns `{}` when there's no dump, which is the
@@ -375,8 +379,10 @@ after a session, whenever you like.
 - **Liner notes** — a curated, chronological account of the session you
   pick from the sidebar. Curated, not a dump: a real session is ~75%
   combat spam, so fights collapse into a blow count with the killing blows
-  quoted, migrant waves become one line with a headcount, and DF's own
-  announcement wording is used verbatim wherever it exists. Press `c` to
+  quoted, migrant waves become one line with a headcount, anonymous
+  casualties become one line per species ("7 rodent men died.") while
+  named units keep their own line, and DF's own announcement wording is
+  used verbatim wherever it exists. Press `c` to
   copy it, `p` to copy it wrapped in a ready-made "dwarven bard" prompt for
   whatever LLM you already use, or `s` to save both to `logs/bard/`.
 - **Data** — survival curves per race and cause/victim breakdowns, drawn

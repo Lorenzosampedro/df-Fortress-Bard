@@ -27,8 +27,13 @@ def _find_session_files(path):
     return [path]
 
 
-def load_creature_names(path):
+def load_creature_names(path, form="name"):
     """Race id -> readable name, from `dump-creature-raws` output.
+
+    `form` picks which of the raws' three NAME strings to return: "name"
+    (singular), "name_plural", or "name_adjective". Plurals matter because
+    English can't be guessed reliably -- DF's raws say "rodent men" and
+    "ibexes", which no naive rule produces.
 
     `race` in a log line is an index into the world's loaded creature raws,
     so the same id means different creatures in different worlds/mod sets
@@ -68,7 +73,12 @@ def load_creature_names(path):
         if not isinstance(creatures, dict):
             continue
         for race_id, entry in creatures.items():
-            name = entry.get("name") if isinstance(entry, dict) else entry
+            # A bare string entry only ever carries the singular, so any
+            # other form is simply unavailable from that shape of dump.
+            if isinstance(entry, dict):
+                name = entry.get(form)
+            else:
+                name = entry if form == "name" else None
             if name:
                 try:
                     names[int(race_id)] = name
@@ -77,24 +87,32 @@ def load_creature_names(path):
     return names
 
 
-def _backfill_race_names(df, creature_names):
-    """Fill in `race_name` from a raws dump wherever the log didn't carry it.
+def _backfill_race_names(df, creature_names, creature_plurals=None):
+    """Fill in `race_name`/`race_name_plural` from a raws dump.
 
     Logs written before race_name was added to fortress-logger.lua have the
     integer `race` but no name, which is what turns a chart into a wall of
     "creature #637". Only fills gaps -- a name the Lua script logged at the
     time is always more trustworthy than one resolved from a dump taken
     later, since the raws could have changed in between.
+
+    `race_name_plural` is dump-only: the Lua script never logs it, so it is
+    absent unless dump-creature-raws has been run. Callers must cope with
+    that (bard/curate.py falls back to a rule-based plural).
     """
-    if df.empty or not creature_names or "race" not in df:
+    if df.empty or "race" not in df:
         return df
 
     df = df.copy()
-    resolved = df["race"].map(creature_names)
-    if "race_name" in df:
-        df["race_name"] = df["race_name"].fillna(resolved)
-    else:
-        df["race_name"] = resolved
+    for column, mapping in (("race_name", creature_names),
+                            ("race_name_plural", creature_plurals)):
+        if not mapping:
+            continue
+        resolved = df["race"].map(mapping)
+        if column in df:
+            df[column] = df[column].fillna(resolved)
+        else:
+            df[column] = resolved
     return df
 
 
@@ -219,6 +237,34 @@ def _build_deaths(unit_death_df, arrivals_df):
     return deaths
 
 
+# Payload fields that hold a bare race id, and the prefix their resolved
+# names use. Both the unit that died and whatever killed it need resolving.
+RACE_ID_PREFIXES = ("race", "killer_race")
+
+
+def _backfill_payload_names(payload, creature_names, creature_plurals):
+    """Resolve race ids inside one event's payload dict, in place.
+
+    The dataframe backfill can't reach these: load_timeline keeps `payload`
+    as a dict on purpose (see its docstring), so the narrative path in
+    bard/curate.py reads raw payload fields rather than columns. Without
+    this, liner notes say "creature #637" on logs the charts render fine.
+    """
+    for prefix in RACE_ID_PREFIXES:
+        race_id = payload.get(prefix)
+        if race_id in (None, -1):
+            continue
+        if not payload.get(prefix + "_name") and creature_names:
+            name = creature_names.get(race_id)
+            if name:
+                payload[prefix + "_name"] = name
+        if not payload.get(prefix + "_name_plural") and creature_plurals:
+            plural = creature_plurals.get(race_id)
+            if plural:
+                payload[prefix + "_name_plural"] = plural
+    return payload
+
+
 def load_timeline(path):
     """Every event in chronological order, as one dataframe.
 
@@ -235,6 +281,8 @@ def load_timeline(path):
     Columns: absolute_tick, year, season, tick, event_type, payload.
     """
     envelopes = _read_envelopes(_find_session_files(path))
+    creature_names = load_creature_names(path)
+    creature_plurals = load_creature_names(path, form="name_plural")
     rows = [
         {
             "tick": e["tick"],
@@ -244,7 +292,10 @@ def load_timeline(path):
             # Empty Lua tables serialize as [] rather than {} (Lua can't
             # tell an empty list from an empty map), so normalize here --
             # payload consumers should always get a dict.
-            "payload": e["payload"] if isinstance(e["payload"], dict) else {},
+            "payload": _backfill_payload_names(
+                e["payload"] if isinstance(e["payload"], dict) else {},
+                creature_names, creature_plurals,
+            ),
         }
         for e in envelopes
     ]
@@ -268,7 +319,7 @@ def split_sessions(timeline):
     session" needs boundaries. Returns a list of dicts, oldest first:
     {label, start_tick, end_tick, events (a timeline slice), complete}.
 
-    Two real cases this has to survive, both present in the actual logs:
+    Three real cases this has to survive, all present in the actual logs:
     - Events logged BEFORE the first session_started, because the markers
       were added to the script partway through an existing fort. Those are
       returned as a leading "unmarked early history" entry rather than
@@ -276,6 +327,15 @@ def split_sessions(timeline):
     - A session_started with no matching session_ended, because the game
       is still running (or crashed). That session runs to the end of the
       file and is flagged complete=False.
+    - Events logged AFTER the last marker of either kind, because play
+      continued past a session_ended (the logger stays hooked when a world
+      unload fires without a matching reload, so the next fort-mode events
+      land outside any marked session). These get a trailing "unmarked
+      later history" entry, mirroring the leading one. This is not a corner
+      case: in a real 367-event log it was 318 of them, silently discarded,
+      which emptied the Bard's account of everything but the first sitting.
+
+    Every event ends up in exactly one entry -- nothing is dropped.
     """
     if timeline.empty:
         return []
@@ -309,6 +369,8 @@ def split_sessions(timeline):
     if early:
         sessions.append(early)
 
+    covered_until = starts[0]
+
     for n, start in enumerate(starts):
         # This session ends at the first session_ended after its start,
         # or at the next session_started, or at the end of the file.
@@ -326,6 +388,14 @@ def split_sessions(timeline):
         entry = _make(timeline.iloc[start:stop], f"Session {n + 1}", complete)
         if entry:
             sessions.append(entry)
+        covered_until = max(covered_until, stop)
+
+    # Anything past the final marker. Ends the file, so it can't be known
+    # to be finished -- flagged incomplete, same as a session whose end
+    # marker never arrived.
+    trailing = _make(timeline.iloc[covered_until:], "Unmarked later history", False)
+    if trailing:
+        sessions.append(trailing)
 
     return sessions
 
@@ -423,8 +493,11 @@ def load_sessions(path):
     dataframes = _build_event_dataframes(envelopes)
 
     creature_names = load_creature_names(path)
+    creature_plurals = load_creature_names(path, form="name_plural")
     for event_type, frame in dataframes.items():
-        dataframes[event_type] = _backfill_race_names(frame, creature_names)
+        dataframes[event_type] = _backfill_race_names(
+            frame, creature_names, creature_plurals
+        )
 
     empty = pd.DataFrame()
     arrivals = _build_arrivals(dataframes.get("unit_arrival", empty))

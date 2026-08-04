@@ -40,6 +40,11 @@ KILLING_BLOW_WINDOW_TICKS = 100
 # Combat separated by more than a day is a separate fight.
 BATTLE_GAP_TICKS = TICKS_PER_DAY
 
+# Deaths further apart than this belong to different events, and shouldn't
+# be summed into one line. Matched to BATTLE_GAP_TICKS because the runs
+# worth collapsing are almost always one siege's worth of casualties.
+DEATH_RUN_GAP_TICKS = TICKS_PER_DAY
+
 SEASON_ORDER = {"spring": 0, "summer": 1, "autumn": 2, "winter": 3}
 
 COMBAT_EVENTS = ("combat_strike", "combat_grab_tear", "ambush")
@@ -81,6 +86,52 @@ def _race_label(payload, prefix="race_"):
 
 def _who(payload):
     return payload.get("name") or _race_label(payload) or "someone"
+
+
+def _is_named_individual(payload):
+    """Does this unit have a personal name, or just a species label?
+
+    DF writes a named unit as `Åleamena "Vigorsprings", Rodent Woman
+    Spearman` -- personal name, optional nickname in quotes, then the
+    species after a comma. An anonymous one is the bare species-and-
+    profession label: `Rodent Man Spearman`, `Ibex (tame)`. So the comma or
+    the quote is the marker; a species label carries neither.
+
+    Deliberately not "does the name contain the race name": the race name
+    is the species token, and DF's gendered castes don't match it -- a
+    "Rodent Woman Spearman" is race "rodent man".
+    """
+    name = payload.get("name")
+    if not name:
+        return False
+    return "," in str(name) or '"' in str(name)
+
+
+def _pluralize(word):
+    """Rule-based plural, used only when the real one isn't available.
+
+    DF's raws carry the true plural (`name_plural`: "rodent men",
+    "ibexes"), which ingest backfills as race_name_plural when a
+    dump-creature-raws file exists. This covers logs without one. The
+    "-man" case is first because it's the single most common shape in a
+    fort's casualty list.
+    """
+    if word.endswith("man"):
+        return word[:-3] + "men"
+    if word.endswith(("s", "x", "z", "ch", "sh")):
+        return word + "es"
+    if word.endswith("y") and not word.endswith(("ay", "ey", "iy", "oy", "uy")):
+        return word[:-1] + "ies"
+    return word + "s"
+
+
+def _race_plural(payload):
+    """The species name in plural form, preferring DF's own wording."""
+    plural = payload.get("race_name_plural")
+    if plural and str(plural) != "nan":
+        return str(plural)
+    singular = _race_label(payload)
+    return _pluralize(singular) if singular else "creatures"
 
 
 def _readable_cause(cause):
@@ -181,8 +232,9 @@ def _fmt_arrival_single(payload):
 
 
 FORMATTERS = {
-    # Composed from struct fields.
-    "unit_death": _fmt_unit_death,
+    # Composed from struct fields. unit_death is absent on purpose: like
+    # unit_arrival it goes through an aggregator (_aggregate_deaths), which
+    # calls _fmt_unit_death itself for the deaths that stay individual.
     "artifact_creation": _fmt_artifact_creation,
     "artifact_image": _fmt_artifact_image,
     "invasion": _fmt_invasion,
@@ -284,6 +336,51 @@ def _aggregate_combat(rows, death_ticks):
     return entries
 
 
+def _aggregate_deaths(rows):
+    """Anonymous casualties collapse into per-species counts; named units
+    keep their own line.
+
+    A siege prints "Rodent Man Spearman died." seven times in a row, which
+    reads as noise rather than as a battle's cost. Named dwarves are the
+    opposite -- each one is a character the fort knew, and the whole point
+    of the account is that their deaths land individually.
+
+    Grouped by race rather than by the name string, because DF's gendered
+    castes ("Rodent Woman Spearman" / "Rodent Man Spearman") are one
+    species and splitting them would report two smaller massacres.
+    """
+    entries = []
+
+    for cluster in _chain_group(rows, DEATH_RUN_GAP_TICKS):
+        anonymous = {}
+
+        for row in cluster:
+            payload = row["payload"]
+            if _is_named_individual(payload):
+                entries.append(Entry(
+                    row["absolute_tick"], row["year"], row["season"],
+                    _fmt_unit_death(payload), "death",
+                ))
+            else:
+                anonymous.setdefault(payload.get("race"), []).append(row)
+
+        for group in anonymous.values():
+            first = group[0]
+            count = len(group)
+            if count == 1:
+                # One anonymous death is still a sentence, not a tally --
+                # keep the cause and killer the single formatter adds.
+                text = _fmt_unit_death(first["payload"])
+            else:
+                text = f"{count} {_race_plural(first['payload'])} died."
+            entries.append(Entry(
+                first["absolute_tick"], first["year"], first["season"],
+                text, "death",
+            ))
+
+    return entries
+
+
 def _aggregate_population(rows):
     """One population line per season, not one per change.
 
@@ -349,14 +446,19 @@ def curate(events):
     has_birth_events = bool(by_type.get("birth_citizen"))
     entries += _aggregate_arrivals(by_type.get("unit_arrival", []), has_birth_events)
 
+    death_rows = by_type.get("unit_death", [])
+    entries += _aggregate_deaths(death_rows)
+
     combat_rows = [r for t in COMBAT_EVENTS for r in by_type.get(t, [])]
-    death_ticks = [r["absolute_tick"] for r in by_type.get("unit_death", [])]
+    death_ticks = [r["absolute_tick"] for r in death_rows]
     entries += _aggregate_combat(combat_rows, death_ticks)
 
     entries += _aggregate_population(by_type.get("population_change", []))
 
     # Everything else, one entry per event, via the formatter registry.
-    handled = set(COMBAT_EVENTS) | {"unit_arrival", "population_change"} | set(SCOPING_EVENTS)
+    handled = (set(COMBAT_EVENTS)
+               | {"unit_arrival", "unit_death", "population_change"}
+               | set(SCOPING_EVENTS))
     for event_type, type_rows in by_type.items():
         if event_type in handled:
             continue

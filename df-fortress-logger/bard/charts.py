@@ -19,9 +19,18 @@ from analysis.ingest import TICKS_PER_YEAR
 
 TICKS_PER_DAY = 1200
 
+# Calendar order, matching the SEASON_NAMES table the Lua script assigns
+# seasons from (dfhack_script/fortress_logger_common.lua) -- they describe
+# the same calendar, so they have to agree.
+SEASON_ORDER = ["spring", "summer", "autumn", "winter"]
+
 # A Kaplan-Meier curve fitted to one or two units is noise dressed up as a
 # statistic. Groups smaller than this are pooled out of the chart.
 MIN_UNITS_PER_CURVE = 3
+
+# Below this, an artifact timeline is a record of individual events rather
+# than evidence of a rate. The chart still draws -- it just says so.
+MIN_ARTIFACTS_FOR_PACE = 3
 
 
 class ChartData:
@@ -163,6 +172,121 @@ def population_over_time(dataframes, survival):
         }],
     )
 
+def _log_start_tick(dataframes):
+    """The earliest absolute tick anywhere in the log, or None if empty.
+
+    Every event type carries year/tick from the shared envelope, so this
+    works without caring which event types a given log happens to have.
+    """
+    starts = []
+    for frame in dataframes.values():
+        if frame is None or frame.empty:
+            continue
+        if "year" not in frame or "tick" not in frame:
+            continue
+        starts.append(int((frame["year"] * TICKS_PER_YEAR + frame["tick"]).min()))
+    return min(starts) if starts else None
+
+
+def artifacts_over_time(dataframes, survival):
+    """Running total of artifacts the fort has produced.
+
+    Cumulative rather than a per-year count, because artifacts are rare
+    enough that per-year bars are mostly empty and read as "nothing
+    happened" rather than "this is a rare event". A total that only ever
+    climbs shows both the pace and the tally in one line.
+
+    Drawn as a staircase -- two points per artifact, at the old total and
+    the new one -- since an artifact appears at an instant. Joining the
+    points directly would slope between them and imply the fort was
+    slowly accruing a crown.
+
+    Uses artifact_creation, not made_artifact: they are two records of the
+    same event (the structured item hook and DF's announcement text), so
+    counting both would double every artifact.
+    """
+    artifacts = dataframes.get("artifact_creation")
+    if artifacts is None or artifacts.empty:
+        return None
+
+    frame = artifacts.copy()
+    frame["absolute_tick"] = frame["year"] * TICKS_PER_YEAR + frame["tick"]
+    frame = frame.sort_values("absolute_tick")
+
+    x, y = [], []
+    # Anchor at the log's own start so a fort with one artifact still draws
+    # a line with a visible step, rather than a single stranded dot. Skipped
+    # when the first artifact IS the earliest thing logged, which would
+    # otherwise emit two identical points and read as a glitch later.
+    start_tick = _log_start_tick(dataframes)
+    first_tick = int(frame["absolute_tick"].iloc[0])
+    if start_tick is not None and start_tick < first_tick:
+        x.append(float(start_tick) / TICKS_PER_DAY)
+        y.append(0.0)
+
+    for count, tick in enumerate(frame["absolute_tick"]):
+        day = float(tick) / TICKS_PER_DAY
+        x.extend([day, day])
+        y.extend([float(count), float(count + 1)])
+
+    total = len(frame)
+    note = None
+    if total < MIN_ARTIFACTS_FOR_PACE:
+        note = (
+            f"Only {total} artifact(s) so far — this shows when they happened, "
+            "not yet a rate worth reading a trend into."
+        )
+
+    return ChartData("lines", "Artifacts over time", "days", "artifacts",
+                     series=[{"label": f"artifacts (total {total})", "x": x, "y": y}],
+                     note=note)
+
+
+def deaths_per_season(dataframes, survival):
+    """How many deaths happen in each season, pooled across the log.
+
+    Calendar order, not frequency order like deaths_by_cause: causes have
+    no natural sequence so ranking them IS the story, whereas seasons do,
+    and the shape across that sequence is what's worth reading.
+
+    Seasons with no deaths are kept at zero rather than dropped -- a
+    quiet summer is a fact about the fort, and omitting the bar would
+    make three deadly seasons look like a continuous massacre.
+    """
+    deaths = dataframes.get("deaths")
+    if deaths is None or deaths.empty or "season" not in deaths:
+        return None
+
+    counts = deaths["season"].fillna("unknown").value_counts()
+
+    # Look each season's count up BY NAME. Building labels and values as
+    # two independently-ordered lists lets them drift out of alignment,
+    # which mislabels every bar without failing.
+    labels = list(SEASON_ORDER)
+    values = [int(counts.get(season, 0)) for season in SEASON_ORDER]
+
+    # Deaths whose season didn't parse aren't one of the four, so they'd
+    # vanish from a chart keyed strictly to the calendar. Shown only when
+    # they exist, so a clean log isn't cluttered with an empty category.
+    unknown = int(counts.get("unknown", 0))
+    note = None
+    if unknown:
+        labels.append("unknown")
+        values.append(unknown)
+        note = f"{unknown} death(s) have no season recorded."
+
+    total_years = deaths["year"].nunique()
+    if total_years < 2:
+        # Pooling by season answers "which time of year is dangerous
+        # here", which needs several years of it before it means much.
+        note = ((note + "  ") if note else "") + (
+            f"Only {total_years} year(s) logged — this is closer to a "
+            "timeline than a seasonal pattern so far."
+        )
+
+    return ChartData("bars", "Deaths per season", "season", "deaths",
+                     labels=labels, values=values, note=note)
+
 
 # The open slot. Order here is the order shown in the UI.
 CHARTS = [
@@ -170,6 +294,8 @@ CHARTS = [
     ("causes", deaths_by_cause),
     ("victims", deaths_by_race),
     ("population", population_over_time),
+    ("season deaths", deaths_per_season),
+    ("artifacts", artifacts_over_time),
 ]
 
 

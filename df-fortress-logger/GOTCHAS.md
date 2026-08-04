@@ -171,6 +171,36 @@ pipeline; add an entry here immediately whenever a new one turns up.
   needs admin rights; the whole install then rolls back, including the
   packages that would have succeeded. `pip install --user -r
   requirements.txt` works without elevation.
+- **`split_sessions` silently dropped everything after the last marker.**
+  It had a rescue path for events logged *before* the first
+  `session_started` ("unmarked early history") but none for events logged
+  *after* the final `session_ended` — and play does continue past one, since
+  the logger stays hooked when a world unload fires without a matching
+  reload. In a real 367-event log this discarded **318 events (87%)**,
+  including 37 deaths and 257 combat reports, which made the Bard's
+  account look nearly empty and `--text` print "nothing to sing of". Fixed
+  with a trailing "unmarked later history" entry mirroring the leading
+  one. Invariant to preserve: every event lands in exactly one entry.
+- **Backfilling a dataframe column does NOT reach the narrative path.**
+  `load_sessions` returns per-type dataframes (so a `race_name` column fix
+  works there), but `load_timeline` deliberately keeps `payload` as a dict
+  — see its docstring — and `bard/curate.py` reads those raw payload
+  fields. A fix applied only to the dataframes left liner notes saying
+  "creature #637" while the charts rendered fine. `_backfill_payload_names`
+  handles the dict side, for `race` *and* `killer_race`.
+- **DF creature plurals can't be guessed.** The raws say "rodent men" and
+  "ibexes"; `+s` gives "rodent mans". `dump-creature-raws` captures
+  `name_plural`, reachable via `load_creature_names(path,
+  form="name_plural")`. `bard/curate._pluralize` is a fallback for logs
+  with no dump, and gets `-man` → `-men` right because that's the most
+  common shape in a casualty list.
+- **A named unit is identified by punctuation, not by its race name.**
+  DF writes named units as `Åleamena "Vigorsprings", Rodent Woman
+  Spearman` — personal name, optional quoted nickname, species after a
+  comma; anonymous ones are a bare `Ibex (tame)`. The tempting test ("does
+  `name` contain `race_name`?") fails on gendered castes: a *Rodent Woman*
+  Spearman has race *rodent man*, so the substring never matches. Group
+  casualties by `race`, not by the name string, for the same reason.
 - **A `race` id is meaningless without the world that produced it.**
   `race` is an index into `df.global.world.raws.creatures.all`, a vector
   built from whatever raws that world loaded — so id 637 is a different
