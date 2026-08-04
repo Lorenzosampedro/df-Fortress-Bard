@@ -118,6 +118,11 @@ def _pluralize(word):
     """
     if word.endswith("man"):
         return word[:-3] + "men"
+    # dwarf -> dwarves, elf -> elves. Both show up constantly in a fort.
+    if word.endswith("f"):
+        return word[:-1] + "ves"
+    if word.endswith("fe"):
+        return word[:-2] + "ves"
     if word.endswith(("s", "x", "z", "ch", "sh")):
         return word + "es"
     if word.endswith("y") and not word.endswith(("ay", "ey", "iy", "oy", "uy")):
@@ -125,12 +130,16 @@ def _pluralize(word):
     return word + "s"
 
 
-def _race_plural(payload):
-    """The species name in plural form, preferring DF's own wording."""
-    plural = payload.get("race_name_plural")
+def _race_plural(payload, prefix="race_"):
+    """The species name in plural form, preferring DF's own wording.
+
+    Takes the same prefix as _race_label, so it works for the killer's
+    species as well as the victim's.
+    """
+    plural = payload.get(prefix + "name_plural")
     if plural and str(plural) != "nan":
         return str(plural)
-    singular = _race_label(payload)
+    singular = _race_label(payload, prefix=prefix)
     return _pluralize(singular) if singular else "creatures"
 
 
@@ -336,20 +345,45 @@ def _aggregate_combat(rows, death_ticks):
     return entries
 
 
+def _shared_value(group, extract):
+    """The one value every row in a group shares, or None if they differ.
+
+    A summary line may only claim what holds for the whole group, so
+    anything mixed stays unsaid rather than inheriting whichever value
+    happened to come first.
+    """
+    values = {extract(row["payload"]) for row in group}
+    return values.pop() if len(values) == 1 else None
+
+
 def _shared_cause(group):
     """The one cause every death in a group shares, or None.
 
-    A summary line may only claim what holds for the whole group, so a
-    mixed batch stays plain rather than inheriting whichever cause happened
-    to come first. Unrecorded causes read as None via _readable_cause, so a
-    group where nobody's cause was logged collapses to {None} and correctly
-    reports nothing -- and a group that's part recorded, part not is mixed,
-    which it genuinely is.
+    Unrecorded causes read as None via _readable_cause, so a group where
+    nobody's cause was logged collapses to {None} and correctly reports
+    nothing -- and a group that's part recorded, part not is mixed, which
+    it genuinely is.
     """
-    causes = {_readable_cause(row["payload"].get("cause")) for row in group}
-    if len(causes) != 1:
+    return _shared_value(group, lambda p: _readable_cause(p.get("cause")))
+
+
+def _shared_killer(group):
+    """How to describe the killer a whole group shares, or None.
+
+    Distinguishes one killer from several of the same species, which the
+    log can actually answer: fortress-logger.lua only sets killer_race
+    inside the branch that already set killer_unit_id (a df.incident's
+    `criminal`), so a known killer race guarantees a known killer id. Same
+    id throughout means literally one creature did all of it -- worth
+    saying, since "a forgotten beast killed three of them" is a different
+    story from "three of them fell to forgotten beasts".
+    """
+    race = _shared_value(group, lambda p: _race_label(p, prefix="killer_race_"))
+    if not race:
         return None
-    return causes.pop()
+    if _shared_value(group, lambda p: p.get("killer_unit_id")) is not None:
+        return f"a {race}"
+    return _race_plural(group[0]["payload"], prefix="killer_race_")
 
 
 def _aggregate_deaths(rows):
@@ -388,10 +422,15 @@ def _aggregate_deaths(rows):
                 # keep the cause and killer the single formatter adds.
                 text = _fmt_unit_death(first["payload"])
             else:
+                # Mirrors _fmt_unit_death's shape ("X died of Y, slain by
+                # a Z"), but only claims the parts the whole group agrees on.
                 text = f"{count} {_race_plural(first['payload'])} died"
                 cause = _shared_cause(group)
                 if cause:
                     text += f" of {cause}"
+                killer = _shared_killer(group)
+                if killer:
+                    text += f", slain by {killer}"
                 text += "."
             entries.append(Entry(
                 first["absolute_tick"], first["year"], first["season"],
