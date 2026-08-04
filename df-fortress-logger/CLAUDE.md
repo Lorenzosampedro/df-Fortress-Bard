@@ -83,6 +83,11 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
 - `logs/raw/` — one `.jsonl` per fort session; gitignored except `.gitkeep`.
 - `analysis/` — Python ingestion (`ingest.py`), schema/validation
   (`schema.py`), and notebooks. Presentation-agnostic.
+- `tests/` — pytest suite (`pytest` from the repo root). Covers the bugs
+  that fail silently rather than loudly: `split_sessions`' every-event-
+  accounted-for invariant, and the named-vs-anonymous unit heuristic in
+  `curate.py`. When fixing a bug of that kind, add the test that would
+  have caught it, and confirm it fails against the unfixed code.
 - `bard/` — The Bard, a standalone `textual` terminal app
   (`python -m bard`): `curate.py` (mode a, the curated event log),
   `charts.py` (mode b, chart data), `prompt.py` (the bundled LLM prompt

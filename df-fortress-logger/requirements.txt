@@ -14,3 +14,7 @@ textual-plotext
 # plotly stays for the interactive notebook pass; the TUI uses plotext.
 plotly
 jupyter
+
+# Tests (tests/). Not needed to run the logger or the Bard, only to check
+# them -- see README "Running the tests".
+pytest
