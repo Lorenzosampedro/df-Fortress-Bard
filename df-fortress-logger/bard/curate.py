@@ -336,6 +336,22 @@ def _aggregate_combat(rows, death_ticks):
     return entries
 
 
+def _shared_cause(group):
+    """The one cause every death in a group shares, or None.
+
+    A summary line may only claim what holds for the whole group, so a
+    mixed batch stays plain rather than inheriting whichever cause happened
+    to come first. Unrecorded causes read as None via _readable_cause, so a
+    group where nobody's cause was logged collapses to {None} and correctly
+    reports nothing -- and a group that's part recorded, part not is mixed,
+    which it genuinely is.
+    """
+    causes = {_readable_cause(row["payload"].get("cause")) for row in group}
+    if len(causes) != 1:
+        return None
+    return causes.pop()
+
+
 def _aggregate_deaths(rows):
     """Anonymous casualties collapse into per-species counts; named units
     keep their own line.
@@ -372,7 +388,11 @@ def _aggregate_deaths(rows):
                 # keep the cause and killer the single formatter adds.
                 text = _fmt_unit_death(first["payload"])
             else:
-                text = f"{count} {_race_plural(first['payload'])} died."
+                text = f"{count} {_race_plural(first['payload'])} died"
+                cause = _shared_cause(group)
+                if cause:
+                    text += f" of {cause}"
+                text += "."
             entries.append(Entry(
                 first["absolute_tick"], first["year"], first["season"],
                 text, "death",
