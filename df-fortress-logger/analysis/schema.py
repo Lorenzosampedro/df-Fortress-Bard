@@ -100,6 +100,19 @@ EVENT_PARSERS = {
     "artifact_image": _flatten,
     "population_change": _flatten,
 
+    # Not a thing that happened in the fort -- a bookkeeping event carrying
+    # the unit_id -> report_ids mapping the Lua script reads out of live DF
+    # memory on a timer (see fortress-logger.lua, "Combat report
+    # attribution"). It exists so combat reports, which carry no unit id of
+    # their own, can be joined to the units in them: that's what lets the
+    # narrative name actual dwarves instead of job titles, and what lets
+    # combat reach the survival table, which keys on unit_id.
+    #
+    # Payload is {unit_id, category, report_ids} -- report_ids is a LIST,
+    # so this row has a list-valued column. Nothing downstream should
+    # narrate it; bard/curate.py skips it explicitly.
+    "report_attribution": _flatten,
+
     # The only event type the game doesn't produce: written by the player
     # through gui/bard-note. Payload is {text}. Flattened like the rest --
     # it needs no special parsing, only special *treatment* downstream

@@ -1,0 +1,29 @@
+{
+	"active_units_peak": 540,
+	"batched_vs_scan_disagreements": 0,
+	"better_later": 0,
+	"filed_under_category": {
+		"Sparring": 898
+	},
+	"full_scan_samples": 44,
+	"full_vs_tail_disagreements": 0,
+	"index_rebuilds": 874,
+	"recheck_ticks": 10,
+	"rechecked": 0,
+	"reports_seen": 898,
+	"resolved_after_recheck": [],
+	"resolved_immediately": {
+		"2": 898
+	},
+	"scan_ms_batched_total": 3407,
+	"scan_ms_tail_total": 2486,
+	"scan_ms_total": 2088,
+	"snapshot_covered": 776,
+	"snapshot_disagreements": 0,
+	"snapshot_entries": 295944,
+	"snapshot_missed": 0,
+	"snapshot_ms_first": 188,
+	"snapshot_ms_later_total": 62,
+	"snapshot_ticks": 1200,
+	"snapshots": 13
+}

@@ -298,3 +298,43 @@ def test_a_siege_leaves_room_for_everything_else():
 
     assert sum(1 for e in entries if e.kind == "combat") <= 5
     assert any(e.kind == "named_artifact" for e in entries)
+
+
+# ------------------------------------------------------------------
+# report_attribution -- data, not story
+# ------------------------------------------------------------------
+
+def attribution(unit_id=1234, category="Combat", report_ids=(500, 501)):
+    return {
+        "absolute_tick": 1200, "year": 113, "season": "autumn",
+        "event_type": "report_attribution",
+        "payload": {"unit_id": unit_id, "category": category,
+                    "report_ids": list(report_ids)},
+    }
+
+
+def test_attribution_events_are_never_narrated():
+    """They carry the unit_id -> report_ids join, not something that
+    happened in the fort. A reader should never see one."""
+    rows = combat([strike()] * 3) + [attribution()]
+    entries = curate.curate(frame(rows))
+
+    assert all(e.kind != "report_attribution" for e in entries)
+    assert not any("1234" in e.text for e in entries)
+
+
+def test_attribution_events_do_not_inflate_the_event_count():
+    """A fort that sparred a lot would otherwise report thousands of
+    'events' that are really bookkeeping."""
+    rows = combat([strike()] * 3)
+    plain = curate.summarize(frame(rows))["events"]
+    padded = curate.summarize(frame(rows + [attribution()] * 20))["events"]
+
+    assert padded == plain
+
+
+def test_attribution_is_skipped_deliberately_not_by_omission():
+    """If someone adds a formatter for it later, this test should fail and
+    make them think about it rather than it silently starting to narrate."""
+    assert "report_attribution" in curate.DATA_EVENTS
+    assert "report_attribution" not in curate.FORMATTERS

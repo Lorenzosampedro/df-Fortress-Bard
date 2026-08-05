@@ -5,12 +5,47 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **`json.encode` writes fractional numbers using the machine's LOCALE
+  decimal separator, producing invalid JSON.** On a Spanish-locale Windows
+  box, `37.815` came out as `37,815`, and Python's `json.loads` rejects the
+  whole file. Caught in `probe-report-units.lua`'s bench output; the
+  session logs are unaffected **only because every value they currently
+  write is an integer or a string**, which is luck rather than design. Any
+  future payload field holding a real number (a duration in seconds, a
+  ratio, a coordinate mid-tile) would silently corrupt the JSONL on
+  affected machines, and the log can't be regenerated. Keep Lua-side values
+  integral and do the division in Python.
+- **Combat reports include military SPARRING, and nothing in the report
+  itself says so.** `COMBAT_STRIKE_DETAILS` is emitted for training bouts
+  exactly as it is for a siege — a probe run over 1,045 combat reports in
+  a fort with no siege found **100% of them were sparring**. The only
+  distinguishing fact is which per-unit log the report was filed under:
+  `unit.reports.log[Combat]` vs `[Sparring]` vs `[Hunting]`
+  (`df.unit.xml:2162-2167`). DFHack's own `manageUnitAttackEvent` skips
+  Sparring for this reason (`EventManager.cpp:1090`). Until the logger
+  records the category, `bard/curate.py` cannot tell a battle from weapon
+  drill, and battle summaries mix the two.
+- **An `index-enum` array is indexed by the enum's raw value, with no
+  offset — and negative enum items are not slots.** `unit.reports.log` is
+  a `static-array` with `index-enum='unit_report_type'`, an enum whose
+  first item is `NONE = -1`. It's tempting to assume DFHack shifts the
+  indices so `NONE` occupies slot 0. It does not:
+  `lookup_container_field` handles numbers "directly" and
+  `check_container_index` rejects `idx < 0`
+  (`library/LuaTypes.cpp:879-923`). Because an explicit `value='-1'` makes
+  the *next* enum item 0, `Combat` is index 0 — so
+  `log[df.unit_report_type.Combat]` is correct, but an off-by-one "fix"
+  would silently read `Sparring` (training bouts) and quietly attribute
+  sparring matches as combat. Always index these with the enum constant,
+  never a hand-counted integer. (DFHack's own C++ does the same:
+  `Gui.cpp:1939`.)
 - **One combat "blow" is several report lines, and only the first has a
   subject.** DF splits a strike across consecutive reports: the blow, then
   its follow-through (`The force bends the right upper leg...`) and the
   wounds it opened (`An artery has been opened by the attack!`). In a real
-  log that's **32% of all combat reports** (1,223 of 3,835) — so counting
-  report lines over-counts blows by half again, and any line taken in
+  log that's **~32% of all combat reports** (1,586 of 5,013 in region4, a
+  ratio that held steady as the session grew) — so counting report lines
+  over-counts blows by half again, and any line taken in
   isolation may have no actor in it at all. DF marks these with
   `report.flags.continuation` (`df.announcement.xml:32`, "When split into
   multiple lines, set on all but the first"), and DFHack's own

@@ -56,6 +56,14 @@ end
 -- change citizen count) correctly produces no event.
 local last_population = nil
 
+-- Declared up here, not next to the combat-attribution code that owns it
+-- further down, because start_new_session_log() below has to clear it on a
+-- world change. A `local` at its natural home would be a SECOND local in
+-- the same chunk scope: the reset would quietly write to a different table
+-- than flush_unit_reports() reads, and baselines would survive a world
+-- change. Same forward-reference hazard the session-log functions document.
+local report_log_seen = {}
+
 local function check_population_change()
     local population = #dfhack.units.getCitizens()
     if population ~= last_population then
@@ -124,6 +132,13 @@ function start_new_session_log()
         -- been running across multiple loads) can't suppress or
         -- misreport this fort's first real population_change.
         last_population = nil
+        -- Same reasoning for combat attribution: unit ids are per-world, so
+        -- carrying baselines across a world change would compare one fort's
+        -- log lengths against another fort's units. Clearing means the next
+        -- snapshot re-baselines (recording lengths, emitting nothing), which
+        -- is what we want -- reports from before this session were never
+        -- logged as events, so there is nothing to join them to.
+        report_log_seen = {}
     end
 end
 
@@ -242,6 +257,133 @@ eventful.onUnitNewActive.fortress_logger = function(unit_id)
 end
 
 -- ============================================================
+-- Combat report attribution (periodic snapshot)
+-- ============================================================
+--
+-- What this solves: a combat report carries no unit id (GOTCHAS.md), only
+-- DF's prose -- and the names in that prose are job titles, not people. In
+-- one real siege 1,031 strikes named a "Spearmaster" after the only dwarf
+-- holding that title had died. So combat can't be joined to unit_death
+-- (which does have a unit_id), and can't feed the survival analysis.
+--
+-- Units keep the missing half: unit.reports.log, a per-unit list of the
+-- report ids that unit was involved in, split by category
+-- (Combat/Sparring/Hunting). Inverting that gives report_id -> unit_id.
+-- Sources: df.unit.xml:3038-3041 (the log array, index-enum
+-- unit_report_type, ref-target='report') and df.unit.xml:2162-2167 (the
+-- enum). Indexing is by the raw enum value with no offset -- see GOTCHAS,
+-- getting that wrong silently reads Sparring instead of Combat.
+--
+-- WHY A SNAPSHOT AND NOT A LOOKUP PER REPORT. This was measured with
+-- dfhack_script/probe-report-units.lua over ~900 real reports rather than
+-- guessed, and the per-report shapes all lost badly:
+--
+--   full scan per report    47.45 ms      <- unusable
+--   tail scan per report     2.77 ms      <- ~28% of a frame, constantly
+--   batched per frame        3.79 ms      <- amortised nothing (see below)
+--   snapshot per game day    5.17 ms      <- this
+--
+-- Per-frame batching failed because sparring -- which runs continuously in
+-- any fort with a military -- fires about one report per frame, so there
+-- was nothing to batch (874 index rebuilds for 898 reports). Optimising
+-- for report clustering optimises for the siege, which is the rare case.
+-- The snapshot's cost doesn't scale with combat volume at all.
+--
+-- The probe also confirmed the two things that had to be true: reports
+-- resolve to exactly 2 units 100% of the time, and they are already in the
+-- unit logs when onReport fires (so nothing here has to be deferred).
+--
+-- Deliberately dumb, per this project's split: this writes raw
+-- unit_id -> report_ids pairs and does NOT try to decide which reports
+-- matter, pair attackers with defenders, or interpret the category.
+-- analysis/ + bard/ do that.
+
+-- Fortress mode runs 1200 ticks per in-game day (analysis matches this in
+-- curate.py TICKS_PER_DAY). One snapshot per day was measured at ~5 ms.
+local REPORT_SNAPSHOT_TICKS = 1200
+
+local REPORT_CATEGORIES = {
+    {name = 'Combat', slot = df.unit_report_type.Combat},
+    {name = 'Sparring', slot = df.unit_report_type.Sparring},
+    {name = 'Hunting', slot = df.unit_report_type.Hunting},
+}
+
+-- The state this section owns is `report_log_seen`
+-- (unit_id -> {category slot -> entries already written}), declared near
+-- the top of the file so start_new_session_log() can clear it -- see the
+-- comment there for why it can't be declared here.
+
+-- Emit whatever this unit has added since it was last looked at.
+--
+-- A unit met for the first time is BASELINED, not dumped: its current log
+-- length is recorded and nothing is written. Otherwise the first snapshot
+-- of an established fort emits the unit's entire history -- measured at
+-- 295,944 entries and a 188 ms stall, none of which belongs to this
+-- session anyway (those reports were never logged as events, so there is
+-- nothing for Python to join them to).
+local function flush_unit_reports(unit)
+    if not unit then
+        return
+    end
+    local unit_id = unit.id
+    local seen = report_log_seen[unit_id]
+    local first_sight = seen == nil
+    if first_sight then
+        seen = {}
+        report_log_seen[unit_id] = seen
+    end
+
+    for _, category in ipairs(REPORT_CATEGORIES) do
+        local log = unit.reports.log[category.slot]
+        local length = #log
+
+        if first_sight then
+            seen[category.slot] = length
+        else
+            local from = seen[category.slot] or 0
+            if length > from then
+                local report_ids = {}
+                for i = from, length - 1 do
+                    table.insert(report_ids, log[i])
+                end
+                write_event('report_attribution', {
+                    unit_id = unit_id,
+                    category = category.name,
+                    -- Sequential integer keys, so json.lua encodes this as
+                    -- a real JSON array. (A map keyed by unit id would hit
+                    -- the numeric-keys-become-an-array trap instead -- see
+                    -- GOTCHAS -- which is part of why this is one event per
+                    -- unit rather than one big map per snapshot.)
+                    report_ids = report_ids,
+                })
+                seen[category.slot] = length
+            end
+        end
+    end
+end
+
+local function take_report_snapshot()
+    for _, unit in ipairs(df.global.world.units.active) do
+        flush_unit_reports(unit)
+    end
+end
+
+-- Self-rescheduling. The generation guard is a GLOBAL on purpose: DFHack
+-- reuses a script's environment across runs but re-executes the chunk, so
+-- re-running fortress-logger would otherwise leave the previous run's
+-- timer alive, firing into stale local state alongside the new one.
+-- Bumping this on load retires the old timer at its next tick.
+local function schedule_report_snapshot(generation)
+    dfhack.timeout(REPORT_SNAPSHOT_TICKS, 'ticks', function()
+        if fortress_logger_snapshot_generation ~= generation then
+            return
+        end
+        take_report_snapshot()
+        schedule_report_snapshot(generation)
+    end)
+end
+
+-- ============================================================
 -- Unit death (eventful.onUnitDeath)
 -- ============================================================
 
@@ -257,6 +399,19 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
     if not unit then
         return
     end
+
+    -- Flush this unit's combat log BEFORE anything else, while it is still
+    -- reachable. The periodic snapshot only walks world.units.active, so a
+    -- unit that dies and leaves the map between snapshots would take its
+    -- unwritten tail with it -- and those are exactly the units in the
+    -- fights worth attributing. Costs one unit's worth of work, not the
+    -- whole map's, so it is effectively free.
+    --
+    -- Note the probe measured zero snapshot misses, but only over sparring,
+    -- where nothing dies. That made the measurement necessary but not
+    -- sufficient, so this is deliberate insurance against the case the
+    -- probe could not exercise rather than a response to an observed loss.
+    flush_unit_reports(unit)
 
     -- unit.counters.death_cause (enum death_type; -1 means no specific
     -- cause was recorded) and unit.counters.death_id (-> df.incident,
@@ -653,4 +808,10 @@ if dfhack.isWorldLoaded() then
     start_new_session_log()
 end
 
-print('fortress-logger: loaded (unit_arrival + unit_death + artifact_creation + fort reports (moods/combat/tantrums/nobility/trade) + invasion active)')
+-- Start the combat-attribution snapshot loop. Bumping the generation first
+-- retires any timer still pending from a previous run of this script, so
+-- re-running it mid-session doesn't leave two loops writing events.
+fortress_logger_snapshot_generation = (fortress_logger_snapshot_generation or 0) + 1
+schedule_report_snapshot(fortress_logger_snapshot_generation)
+
+print('fortress-logger: loaded (unit_arrival + unit_death + artifact_creation + fort reports (moods/combat/tantrums/nobility/trade) + invasion + combat attribution active)')

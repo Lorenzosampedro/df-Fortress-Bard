@@ -144,6 +144,37 @@ logged, and their `event_type`:
 - Trade: `caravan_arrival`, `diplomat_arrival`, `trade_diplomat_arrival`
 - Bonus flavor: `birth_citizen`, `masterpiece_construction`
 
+**`report_attribution`** (periodic snapshot, not an event hook) — the only
+event here that isn't something that happened in the fort. Payload:
+`unit_id`, `category` (`"Combat"`/`"Sparring"`/`"Hunting"`), `report_ids`
+(a list).
+
+Combat reports carry no unit id — only DF's prose, and the names in that
+prose are *job titles*. In one real siege, 1,031 strikes named a
+"Spearmaster" after the only dwarf holding that title had died. So the
+narrative can't name actual dwarves, and combat can't be joined to
+`unit_death` (which does have `unit_id`) for survival analysis.
+
+Units keep the missing half: `unit.reports.log`, a per-unit list of the
+report ids that unit was in, split by category. Once per in-game day the
+logger records each unit's *new* entries, giving Python a
+`report_id → unit_id` join. A unit met for the first time is baselined
+(length recorded, nothing written) so an established fort doesn't dump its
+entire history; a dying unit is flushed immediately, before it can leave
+the map with an unwritten tail.
+
+The category is the other half of the payoff: **`COMBAT_STRIKE_DETAILS` is
+emitted for military sparring exactly as it is for a siege**, and nothing
+in the report distinguishes them. A probe over 1,045 combat reports in a
+fort with no siege found 100% were sparring. Which log the report was filed
+under is the only way to tell weapon drill from a battle.
+
+Snapshot rather than a per-report lookup because that was measured, not
+assumed (`dfhack_script/probe-report-units.lua`, ~900 real reports):
+resolving per report cost 2.77 ms *each* — roughly a quarter of a frame,
+continuously — while one snapshot costs ~5 ms *per in-game day* and
+doesn't scale with combat volume at all.
+
 **`invasion`** (from `eventful.onInvasion`) — a separate hook from the
 report system above, since nothing in the report categories signals "a
 siege force has arrived" as one macro event. Payload: `invasion_id`,

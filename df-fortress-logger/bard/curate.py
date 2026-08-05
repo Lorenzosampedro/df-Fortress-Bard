@@ -71,6 +71,13 @@ COMBAT_EVENTS = ("combat_strike", "combat_grab_tear", "ambush")
 # Used only to scope which events belong to a session, never narrated.
 SCOPING_EVENTS = ("session_started", "session_ended", "bard_requested")
 
+# Bookkeeping rather than story: the unit_id -> report_ids mapping the Lua
+# script snapshots so combat reports can be joined to the units in them.
+# Skipped explicitly rather than by falling through FORMATTERS, so it reads
+# as a decision instead of an oversight -- and excluded from the event count
+# in summarize(), since "1,400 events happened" shouldn't count bookkeeping.
+DATA_EVENTS = ("report_attribution",)
+
 
 class Entry:
     """One line of the finished account."""
@@ -741,7 +748,8 @@ def curate(events):
     # Everything else, one entry per event, via the formatter registry.
     handled = (set(COMBAT_EVENTS)
                | {"unit_arrival", "unit_death", "population_change"}
-               | set(SCOPING_EVENTS))
+               | set(SCOPING_EVENTS)
+               | set(DATA_EVENTS))
     for event_type, type_rows in by_type.items():
         if event_type in handled:
             continue
@@ -765,7 +773,9 @@ def summarize(events):
         return {}
     counts = events["event_type"].value_counts().to_dict()
     return {
-        "events": int(len(events)),
+        # Bookkeeping events aren't things that happened in the fort, so
+        # they'd inflate this without meaning anything to the reader.
+        "events": int(len(events) - sum(counts.get(t, 0) for t in DATA_EVENTS)),
         "deaths": int(counts.get("unit_death", 0)),
         "arrivals": int(counts.get("unit_arrival", 0)),
         "artifacts": int(counts.get("artifact_creation", 0)),
