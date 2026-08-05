@@ -44,6 +44,87 @@ function sanitize_for_filename(s)
     return (s:gsub('[^%w%-_]', '_'))
 end
 
+-- Who this fort IS, independently of which file the player saved it under.
+--
+-- The problem this exists to fix: the session log used to be named from
+-- dfhack.world.ReadWorldFolder(), the SAVE FOLDER name. That changes every
+-- time you save under a new name, and DF's autosave uses its own folders,
+-- so a single fort fragmented across session_region4.jsonl,
+-- session_dig.jsonl, session_autosave_1.jsonl and so on -- six files for
+-- one fort in a real case. That isn't cosmetic:
+--   * the timeline splits mid-year, so the Bard shows a fragment;
+--   * "fort-wide" survival analysis is computed on whichever piece loaded;
+--   * the report_attribution join breaks outright, because the attribution
+--     event and the combat report it describes can land in different files
+--     with no way to match them.
+--
+-- The world's name is fixed at worldgen and the fortress entity outlives
+-- any particular save file, so together they identify the fort no matter
+-- how it was saved.
+--
+-- Sources:
+--   df.region.xml:757-758 -- world_data (original-name regionst,
+--     instance $global.world.world_data) carries
+--     `<compound type-name='language_name' name='name'
+--     comment='name of the world'/>`.
+--   df.plotinfo.xml:1073 -- $global.plotinfo.fortress_entity, a
+--     historical_entity pointer (original-name your_site_civ).
+--   df.entity.xml:1411,1419 -- historical_entity has `id` (key-field) and
+--     a language_name `name`.
+--   docs/dev/Lua API.rst:1057 -- dfhack.translation.translateName(name
+--     [,in_english[,only_last_name]]) renders a df.language_name.
+--     in_english=true so the key doesn't depend on the generated
+--     language's spelling of the same name.
+function fort_identity()
+    local identity = {}
+
+    local world_data = df.global.world.world_data
+    if world_data then
+        local world_name = dfhack.translation.translateName(world_data.name, true)
+        if world_name and world_name ~= '' then
+            identity.world_name = world_name
+        end
+    end
+
+    local entity = df.global.plotinfo.fortress_entity
+    if entity then
+        local fort_name = dfhack.translation.translateName(entity.name, true)
+        if fort_name and fort_name ~= '' then
+            identity.fort_name = fort_name
+        end
+        identity.fort_entity_id = entity.id
+    end
+
+    -- Kept for reference even though it's the thing that caused the
+    -- fragmentation: it's how logs written before this change are named, so
+    -- it's what lets anyone match an old file to a fort after the fact.
+    local folder = dfhack.world.ReadWorldFolder()
+    if folder and folder ~= '' then
+        identity.save_folder = folder
+    end
+
+    return identity
+end
+
+-- The filename stem for a fort's log. Falls through progressively weaker
+-- identifiers so a log always gets written, even outside a normal fortress
+-- (no fortress_entity before embark, no world name in odd states).
+-- os.time() is the last resort only: it's unique but tells you nothing and
+-- would itself fragment on every load, which is the bug being fixed.
+function fort_log_key(identity)
+    identity = identity or fort_identity()
+    local base = identity.fort_name or identity.world_name or identity.save_folder
+    if not base then
+        return tostring(os.time())
+    end
+    -- The entity id disambiguates two forts sharing a name in one world,
+    -- and costs nothing when there's only one.
+    if identity.fort_name and identity.fort_entity_id then
+        return sanitize_for_filename(base) .. '_' .. tostring(identity.fort_entity_id)
+    end
+    return sanitize_for_filename(base)
+end
+
 -- Builds one JSON-encoded envelope line (tick/year/season/event_type/
 -- payload) ready to append to a log file. Does not touch any file handle
 -- -- callers manage their own (fortress-logger.lua keeps one open for the

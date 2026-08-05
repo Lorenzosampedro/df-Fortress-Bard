@@ -25,7 +25,12 @@ fields (deaths, arrivals, artifacts, population) need composing here.
 import bisect
 import re
 
-from analysis.ingest import TICKS_PER_YEAR, classify_arrival
+from analysis.ingest import (
+    TICKS_PER_YEAR,
+    build_report_attribution,
+    build_unit_names,
+    classify_arrival,
+)
 
 # Fortress mode runs 1200 ticks per day (403,200 ticks / 336 days).
 TICKS_PER_DAY = 1200
@@ -374,7 +379,10 @@ _CONTINUATION_TEXT = re.compile(
 # described, not a combatant acting.
 _BLOW_PAIR = re.compile(
     r"^The (?P<actor>[^',]+?) \w+ the (?P<target>[^',]+?)"
-    r"(?= in the | with | and |[,!.])"
+    # " by the " is the grapple form -- "grabs the olm woman spearman by the
+    # second finger". Without it the body part gets glued onto the target
+    # and one combatant becomes several ("planter by the second finger").
+    r"(?= in the | by the | with | and |[,!.])"
 )
 
 # DF's own escalation vocabulary. Used only to rank which blows are worth
@@ -447,6 +455,53 @@ def _fold_continuations(rows):
     return blows
 
 
+def _blow_category(blow, attribution):
+    """"Combat"/"Sparring"/"Hunting", or None when it can't be known.
+
+    None is not the same as "not sparring": logs written before attribution
+    existed have no category at all, and even in a current log a report is
+    only categorised once the snapshot that covers it has run. Callers must
+    treat None as "assume it's a real fight" -- silently reclassifying
+    unknown blows as drill would erase battles from old logs.
+    """
+    entry = attribution.get(blow["row"]["payload"].get("report_id"))
+    return entry["category"] if entry else None
+
+
+def _attributed_pair(blow, attribution, unit_names):
+    """The pairing a blow is between, from real unit ids rather than prose.
+
+    This is the point of the whole attribution mechanism. Grouping by the
+    words DF wrote merges every dwarf who ever held a job title into one
+    combatant; grouping by unit id doesn't.
+
+    Labelling still falls back to prose, because ids alone are unreadable
+    and roughly half the units in a real fort's combat have no logged name
+    (veterans predate the logger, so they have no unit_arrival event). The
+    pair is unordered, so a blow's two text labels can be attached to its
+    two unit ids without knowing which is which -- which is exactly enough
+    to render a readable line while keeping the accurate grouping.
+    """
+    entry = attribution.get(blow["row"]["payload"].get("report_id"))
+    if not entry or len(entry["unit_ids"]) != 2:
+        return None
+
+    labels = []
+    for unit_id in entry["unit_ids"]:
+        name = unit_names.get(unit_id)
+        labels.append(str(name) if name else None)
+
+    if all(labels):
+        return tuple(sorted(labels)), tuple(entry["unit_ids"])
+
+    # No name for at least one side -- borrow the blow's own wording. It
+    # describes this exact pair, just without saying which label is which.
+    text_pair = _combatant_pair(blow["text"])
+    if text_pair:
+        return text_pair, tuple(entry["unit_ids"])
+    return tuple(f"unit #{u}" for u in entry["unit_ids"]), tuple(entry["unit_ids"])
+
+
 def _combatant_pair(text):
     """The two creatures a blow is between, or None if it can't be read.
 
@@ -490,25 +545,61 @@ def _decisiveness(text):
     return sum(1 for marker in _DECISIVE_WOUNDS if marker in lowered)
 
 
-def _fmt_combatant_roster(blows):
+def _fmt_combatant_roster(blows, attribution=None, unit_names=None):
     """Who fought whom, as a line under the battle summary.
 
     This is the compaction that matters. A real siege's 3,834 strike
     reports are 67 pairings -- and the pairings are the story the wall of
     text was hiding ("the militia commander fought the Spearmaster 186
     times" is a mutiny; no single quoted strike says so).
+
+    Grouped by unit id where attribution is available, falling back to the
+    prose pairing where it isn't. The difference is not cosmetic: prose
+    groups by job title, so two dwarves who held "Spearmaster" at different
+    times become one combatant with their blow counts added together.
     """
+    attribution = attribution or {}
+    unit_names = unit_names or {}
+
+    # key -> [labels, count]. The key is the unit-id pair where we have one,
+    # so two dwarves who shared a job title stay two combatants; labels are
+    # carried alongside purely for display.
     tally = {}
     for blow in blows:
-        pair = _combatant_pair(blow["text"])
-        if pair:
-            tally[pair] = tally.get(pair, 0) + 1
+        attributed = _attributed_pair(blow, attribution, unit_names)
+        if attributed:
+            labels, key = attributed[0], ("units", attributed[1])
+        else:
+            labels = _combatant_pair(blow["text"])
+            if not labels:
+                continue
+            key = ("text", labels)
+        entry = tally.get(key)
+        if entry is None:
+            tally[key] = [labels, 1]
+        else:
+            entry[1] += 1
+
     if not tally:
         return None
 
-    ranked = sorted(tally.items(), key=lambda item: (-item[1], item[0]))
+    ranked = sorted(tally.items(), key=lambda item: (-item[1][1], item[1][0]))
     shown = ranked[:MAX_COMBATANT_PAIRS]
-    parts = [f"{a} vs {b} ({count})" for (a, b), count in shown]
+
+    # Two distinct unit pairs can carry identical labels -- which is the
+    # whole problem restated, so say so rather than printing the same line
+    # twice with different numbers.
+    label_counts = {}
+    for _, (labels, _count) in ranked:
+        label_counts[labels] = label_counts.get(labels, 0) + 1
+
+    parts = []
+    for key, (labels, count) in shown:
+        a, b = labels
+        text = f"{a} vs {b} ({count})"
+        if label_counts.get(labels, 0) > 1 and key[0] == "units":
+            text += f" [#{key[1][0]}/#{key[1][1]}]"
+        parts.append(text)
 
     line = "   Blows traded — " + ", ".join(parts)
     remaining = len(ranked) - len(shown)
@@ -517,24 +608,36 @@ def _fmt_combatant_roster(blows):
     return line + "."
 
 
-def _aggregate_combat(rows, death_ticks):
+def _aggregate_combat(rows, death_ticks, attribution=None, unit_names=None):
     """A battle becomes a count, a roster of who fought whom, and a few
-    quoted blows -- never the raw strike log.
+    quoted blows -- never the raw strike log. Training is separated out.
 
-    Three things happen here, in order:
+    Four things happen here, in order:
 
     1. Continuation lines are folded back into the blow they describe, so a
        blow is counted once rather than once per line DF split it across.
-    2. Every blow is tallied into a per-battle roster of combatant pairs.
-    3. At most MAX_QUOTED_BLOWS_PER_BATTLE blows are quoted verbatim: the
+    2. Blows are split into training and real fighting. DF emits identical
+       text for both, so this can only be done with `attribution`; without
+       it every blow is treated as a real fight (see _blow_category).
+    3. Every fighting blow is tallied into a per-battle roster of pairs.
+    4. At most MAX_QUOTED_BLOWS_PER_BATTLE blows are quoted verbatim: the
        ones that immediately preceded a death, ranked by how decisive the
        wound sounds.
 
-    The bound in (3) is the point. The previous rule quoted any blow within
+    The bound in (4) is the point. The previous rule quoted any blow within
     KILLING_BLOW_WINDOW_TICKS of a death, which is unbounded in a siege --
     on a real 351-death log it quoted 3,300 of 3,834 strikes and buried
     every other event in the account.
+
+    (2) matters more than it looks. A fort with a military spars constantly,
+    and a probe over 1,045 real combat reports in a siege-free stretch found
+    100% of them were training -- all of it previously narrated as battle.
+    Training deliberately gets no roster and no quoted blows: it's the same
+    few soldiers every time, and nobody dies, so a "killing blow" near one
+    is a coincidence rather than a cause.
     """
+    attribution = attribution or {}
+    unit_names = unit_names or {}
     entries = []
 
     for battle in _chain_group(rows, BATTLE_GAP_TICKS):
@@ -542,8 +645,24 @@ def _aggregate_combat(rows, death_ticks):
         if not blows:
             continue
 
-        first = blows[0]["row"]
-        total = len(blows)
+        sparring = [b for b in blows if _blow_category(b, attribution) == "Sparring"]
+        fighting = [b for b in blows if _blow_category(b, attribution) != "Sparring"]
+
+        if sparring:
+            first = sparring[0]["row"]
+            total = len(sparring)
+            entries.append(Entry(
+                first["absolute_tick"], first["year"], first["season"],
+                f"⚑ The militia drilled — {total} "
+                f"{'blow' if total == 1 else 'blows'} traded in training.",
+                "combat",
+            ))
+
+        if not fighting:
+            continue
+
+        first = fighting[0]["row"]
+        total = len(fighting)
 
         # Placed at the battle's first blow, so it introduces the fight
         # rather than trailing it. Counts every blow, quoted ones included.
@@ -554,7 +673,7 @@ def _aggregate_combat(rows, death_ticks):
             "combat",
         ))
 
-        roster = _fmt_combatant_roster(blows)
+        roster = _fmt_combatant_roster(fighting, attribution, unit_names)
         if roster:
             entries.append(Entry(
                 first["absolute_tick"], first["year"], first["season"],
@@ -562,11 +681,11 @@ def _aggregate_combat(rows, death_ticks):
             ))
 
         candidates = sorted(
-            _killing_blows(blows, death_ticks),
-            key=lambda i: (-_decisiveness(blows[i]["text"]), i),
+            _killing_blows(fighting, death_ticks),
+            key=lambda i: (-_decisiveness(fighting[i]["text"]), i),
         )
         for index in sorted(candidates[:MAX_QUOTED_BLOWS_PER_BATTLE]):
-            blow = blows[index]
+            blow = fighting[index]
             if blow["text"]:
                 entries.append(Entry(
                     blow["absolute_tick"], blow["row"]["year"],
@@ -741,7 +860,12 @@ def curate(events):
 
     combat_rows = [r for t in COMBAT_EVENTS for r in by_type.get(t, [])]
     death_ticks = [r["absolute_tick"] for r in death_rows]
-    entries += _aggregate_combat(combat_rows, death_ticks)
+    # Both are empty for logs written before attribution existed, which the
+    # combat aggregator handles as "assume every blow is a real fight".
+    entries += _aggregate_combat(
+        combat_rows, death_ticks,
+        build_report_attribution(events), build_unit_names(events),
+    )
 
     entries += _aggregate_population(by_type.get("population_change", []))
 

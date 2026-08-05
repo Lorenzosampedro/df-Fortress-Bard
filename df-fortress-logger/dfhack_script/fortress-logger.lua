@@ -106,16 +106,14 @@ function start_new_session_log()
     -- manually mid-session).
     stop_session_log()
 
-    -- dfhack.world.ReadWorldFolder(): "Returns the name of the directory
-    -- the current saved game is under, or an empty string if no game was
-    -- loaded this session." Source: docs/dev/Lua API.rst, World module.
-    local folder = dfhack.world.ReadWorldFolder()
-    local name
-    if folder and folder ~= '' then
-        name = common.sanitize_for_filename(folder)
-    else
-        name = tostring(os.time())
-    end
+    -- Named for the FORT, not the save folder. Naming it for the folder
+    -- (what this used to do) forked a new log on every save-as and every
+    -- autosave, splitting one fort across six files in a real case -- which
+    -- breaks the timeline, the fort-wide analysis, and the
+    -- report_attribution join. See common.fort_identity for the details and
+    -- the sources.
+    local identity = common.fort_identity()
+    local name = common.fort_log_key(identity)
 
     local path = common.LOG_DIR .. '/session_' .. name .. '.jsonl'
     log_file = io.open(path, 'a')
@@ -127,7 +125,13 @@ function start_new_session_log()
         -- this session is actually writing to, rather than an
         -- independently recomputed (and possibly drifted) guess.
         common.current_log_path = path
-        write_event('session_started', {})
+        -- The identity goes INTO the log, not just into its name. A
+        -- filename can be renamed, and files written before this change
+        -- are named for a save folder -- so the only durable way for Python
+        -- to know which fort a session belongs to is for the session to say
+        -- so itself. This is what lets sessions be grouped by fort rather
+        -- than by whatever the file happens to be called.
+        write_event('session_started', identity)
         -- Reset so a stale count from a previous fort (if DFHack has
         -- been running across multiple loads) can't suppress or
         -- misreport this fort's first real population_change.
@@ -315,13 +319,24 @@ local REPORT_CATEGORIES = {
 
 -- Emit whatever this unit has added since it was last looked at.
 --
--- A unit met for the first time is BASELINED, not dumped: its current log
--- length is recorded and nothing is written. Otherwise the first snapshot
--- of an established fort emits the unit's entire history -- measured at
--- 295,944 entries and a 188 ms stall, none of which belongs to this
--- session anyway (those reports were never logged as events, so there is
--- nothing for Python to join them to).
-local function flush_unit_reports(unit)
+-- A unit met for the first time is normally BASELINED, not dumped: its
+-- current log length is recorded and nothing is written. Otherwise the
+-- first snapshot of an established fort emits every unit's entire history
+-- -- measured at 295,944 entries and a 188 ms stall, none of which belongs
+-- to this session anyway (those reports were never logged as events, so
+-- there is nothing for Python to join them to).
+--
+-- `include_history` overrides that and emits from the start of the log.
+-- It exists for one case: a unit dying before it was ever baselined.
+-- Baselining a corpse records a number nobody will ever read again, so
+-- everything that unit did would be lost. Emitting its whole log instead
+-- is bounded to one unit, and any stale ids from an earlier session simply
+-- find no matching report event on the Python side and are ignored.
+--
+-- This matters most for exactly the units worth attributing: an invader
+-- arrives and dies inside the same in-game day, so it is first seen and
+-- killed between two snapshots and would otherwise never emit anything.
+local function flush_unit_reports(unit, include_history)
     if not unit then
         return
     end
@@ -337,7 +352,7 @@ local function flush_unit_reports(unit)
         local log = unit.reports.log[category.slot]
         local length = #log
 
-        if first_sight then
+        if first_sight and not include_history then
             seen[category.slot] = length
         else
             local from = seen[category.slot] or 0
@@ -363,6 +378,23 @@ local function flush_unit_reports(unit)
 end
 
 local function take_report_snapshot()
+    for _, unit in ipairs(df.global.world.units.active) do
+        flush_unit_reports(unit)
+    end
+end
+
+-- Record every unit currently on the map as already-seen, writing nothing.
+--
+-- Run once when a session starts, so that from then on every unit already
+-- has a baseline and any flush produces a real delta. Without it the first
+-- periodic snapshot spends itself baselining and emits nothing, so no
+-- attribution appears until the SECOND snapshot -- two in-game days in --
+-- and anything that died in that window is unattributable.
+--
+-- If units.active isn't populated yet at world-load time this simply does
+-- nothing and units get baselined lazily by the first snapshot, which is
+-- the old behaviour: a weaker outcome, not a broken one.
+local function baseline_all_units()
     for _, unit in ipairs(df.global.world.units.active) do
         flush_unit_reports(unit)
     end
@@ -411,7 +443,12 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
     -- where nothing dies. That made the measurement necessary but not
     -- sufficient, so this is deliberate insurance against the case the
     -- probe could not exercise rather than a response to an observed loss.
-    flush_unit_reports(unit)
+    --
+    -- include_history=true because a unit can die before it was ever
+    -- baselined -- an invader that arrives and is killed between two
+    -- snapshots. Baselining it here would record a length nobody reads
+    -- again and silently discard everything it did. See flush_unit_reports.
+    flush_unit_reports(unit, true)
 
     -- unit.counters.death_cause (enum death_type; -1 means no specific
     -- cause was recorded) and unit.counters.death_id (-> df.incident,
@@ -791,6 +828,13 @@ end
 dfhack.onStateChange.fortress_logger = function(code)
     if code == SC_WORLD_LOADED then
         start_new_session_log()
+        -- Must follow start_new_session_log(), which clears report_log_seen
+        -- for the new world. Called from here rather than from inside that
+        -- function because flush_unit_reports is defined further down the
+        -- file -- calling it from up there would compile to a global lookup
+        -- and silently do nothing. Same hazard the session-log functions
+        -- document, and the same one report_log_seen's declaration avoids.
+        baseline_all_units()
     elseif code == SC_WORLD_UNLOADED then
         stop_session_log()
     end
@@ -806,6 +850,7 @@ end
 -- directly above the EventManager events list in the same file.
 if dfhack.isWorldLoaded() then
     start_new_session_log()
+    baseline_all_units()
 end
 
 -- Start the combat-attribution snapshot loop. Bumping the generation first

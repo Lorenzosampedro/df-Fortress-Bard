@@ -21,10 +21,148 @@ TICKS_PER_YEAR = 403200
 
 
 def _find_session_files(path):
+    """The session files a load should read.
+
+    Accepts a single file, a directory (every session log in it), or an
+    explicit list. The list form is what makes a fort loadable as one
+    timeline when its history is spread across several files -- see
+    list_log_sources, which produces exactly that list.
+    """
+    if isinstance(path, (list, tuple, set)):
+        return sorted(Path(p) for p in path)
     path = Path(path)
     if path.is_dir():
         return sorted(path.glob("session_*.jsonl"))
     return [path]
+
+
+def _dump_search_root(path):
+    """Where to look for creature-raws dumps, for any accepted path form."""
+    if isinstance(path, (list, tuple, set)):
+        files = sorted(Path(p) for p in path)
+        return files[0] if len(files) == 1 else (files[0].parent if files else Path("."))
+    return Path(path)
+
+
+def _fort_key(identity, session_file):
+    """The value that decides which fort a session file belongs to.
+
+    Prefers the fortress entity id, which is stable across saves and unique
+    within a world. Falls back through the names, and finally to the file
+    itself: logs written before fort identity was recorded carry an empty
+    `session_started` payload and genuinely cannot be attributed to a fort,
+    so each stays its own source rather than being guessed into a group.
+    """
+    world = identity.get("world_name")
+    if identity.get("fort_entity_id") is not None:
+        return f"fort:{world}/{identity['fort_entity_id']}"
+    if identity.get("fort_name"):
+        return f"fort:{world}/{identity['fort_name']}"
+    if world:
+        return f"world:{world}"
+    return f"file:{Path(session_file).stem}"
+
+
+def _scan_session_file(session_file):
+    """(identity, event_count) for one log, without parsing every line.
+
+    A real log runs to tens of thousands of lines and this is called for
+    every file just to build a menu, so only the `session_started` lines are
+    actually decoded -- the rest are counted. The substring test is a cheap
+    prefilter, not the decision: the JSON parse still confirms the type.
+    """
+    identity = {}
+    count = 0
+    try:
+        with open(session_file, "r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                count += 1
+                if '"session_started"' not in line:
+                    continue
+                try:
+                    envelope = json.loads(line)
+                except ValueError:
+                    continue
+                if envelope.get("event_type") != "session_started":
+                    continue
+                payload = envelope.get("payload")
+                if isinstance(payload, dict):
+                    # Last one wins: if a fort were somehow renamed mid-file,
+                    # the most recent identity is the current truth.
+                    identity.update({k: v for k, v in payload.items() if v not in (None, "")})
+    except OSError:
+        return {}, 0
+    return identity, count
+
+
+def list_log_sources(path):
+    """Session logs grouped by the fort they belong to, newest activity first.
+
+    One fort used to spread across many files, because the log was named for
+    the save folder and DF changes that on every save-as and autosave -- in
+    a real case six files for one fort, which splits the timeline, computes
+    "fort-wide" stats on a fragment, and breaks the report_attribution join
+    outright (the attribution and the report it describes landing in
+    different files). Sessions now record their fort identity, so the files
+    can be reassembled regardless of what they're called.
+
+    Each source is a dict of `key`, `label`, `files`, `events`, `modified`.
+    `files` is a list, and every loader here already accepts one -- so a
+    grouped fort loads as a single timeline.
+    """
+    path = Path(path)
+    session_files = sorted(path.glob("session_*.jsonl")) if path.is_dir() else [path]
+
+    sources = {}
+    for session_file in session_files:
+        identity, count = _scan_session_file(session_file)
+        if count == 0:
+            continue  # empty or unreadable; nothing to offer
+        key = _fort_key(identity, session_file)
+        source = sources.get(key)
+        if source is None:
+            source = {
+                "key": key,
+                "identity": identity,
+                "files": [],
+                "events": 0,
+                "modified": 0.0,
+            }
+            sources[key] = source
+        source["files"].append(session_file)
+        source["events"] += count
+        source["modified"] = max(source["modified"], session_file.stat().st_mtime)
+        # A group's identity is the union of what its files knew.
+        source["identity"] = {**identity, **source["identity"]}
+
+    for source in sources.values():
+        source["label"] = _fort_label(source)
+
+    return sorted(sources.values(), key=lambda s: -s["modified"])
+
+
+def _fort_label(source):
+    """What to call this source in a menu.
+
+    Named for the fort where the log says so, and for the file otherwise --
+    never invented. A legacy log genuinely doesn't know its fort, and
+    labelling it with a guess would make six fragments look like six forts.
+    """
+    identity = source["identity"]
+    fort = identity.get("fort_name")
+    world = identity.get("world_name")
+    if fort and world:
+        return f"{fort} — {world}"
+    if fort:
+        return str(fort)
+    if world:
+        return str(world)
+
+    stems = [f.stem[len("session_"):] if f.stem.startswith("session_") else f.stem
+             for f in source["files"]]
+    return ", ".join(stems)
 
 
 def load_creature_names(path, form="name"):
@@ -47,7 +185,7 @@ def load_creature_names(path, form="name"):
     the normal case, not an error, since logs written by the current Lua
     script already carry `race_name` inline.
     """
-    path = Path(path)
+    path = _dump_search_root(path)
     if path.is_dir():
         dumps = sorted(path.glob("creature_raws_*.json"))
     else:
@@ -308,6 +446,74 @@ def load_timeline(path):
     # Stable sort: events logged at the same tick keep their file order,
     # which is the order the game actually fired them.
     return timeline.sort_values("absolute_tick", kind="stable").reset_index(drop=True)
+
+
+def build_report_attribution(events):
+    """`report_id` -> {"unit_ids": [...], "category": str} for combat reports.
+
+    Combat reports carry no unit id of their own -- only DF's prose, whose
+    names are job titles that get reassigned and shared (one real siege had
+    1,031 strikes crediting a "Spearmaster" after the only dwarf holding
+    that title died). The Lua script periodically dumps each unit's own
+    record of which reports it appeared in; this inverts that back into the
+    join the reports are missing.
+
+    `category` is the other half, and arguably the more useful one:
+    DF emits identical COMBAT_STRIKE_DETAILS text for a siege and for
+    weapon drill, and which per-unit log the report was filed under
+    ("Combat"/"Sparring"/"Hunting") is the only thing that distinguishes
+    them. See README, `report_attribution`.
+
+    Returns an empty dict for logs written before attribution existed, so
+    callers get "unknown" rather than a crash -- every caller has to cope
+    with partial coverage anyway, since attribution only starts when the
+    logger does.
+    """
+    attribution = {}
+    if events is None or len(events) == 0:
+        return attribution
+
+    rows = events[events["event_type"] == "report_attribution"]
+    for payload in rows["payload"]:
+        if not isinstance(payload, dict):
+            continue
+        unit_id = payload.get("unit_id")
+        category = payload.get("category")
+        for report_id in payload.get("report_ids") or []:
+            entry = attribution.get(report_id)
+            if entry is None:
+                entry = {"unit_ids": [], "category": category}
+                attribution[report_id] = entry
+            if unit_id is not None and unit_id not in entry["unit_ids"]:
+                entry["unit_ids"].append(unit_id)
+    for entry in attribution.values():
+        entry["unit_ids"].sort()
+    return attribution
+
+
+def build_unit_names(events):
+    """`unit_id` -> readable name, from whatever events carry both.
+
+    Only `unit_arrival` and `unit_death` record a unit's name alongside its
+    id, so coverage is partial by construction: a soldier who was already in
+    the fort when logging started has neither event and can never be named
+    from the log alone. Callers must have a fallback -- in a real fort about
+    half the units appearing in combat attribution were unnameable this way,
+    and they were disproportionately the veterans.
+    """
+    names = {}
+    if events is None or len(events) == 0:
+        return names
+
+    rows = events[events["event_type"].isin(["unit_arrival", "unit_death"])]
+    for payload in rows["payload"]:
+        if not isinstance(payload, dict):
+            continue
+        unit_id = payload.get("unit_id")
+        name = payload.get("name")
+        if unit_id is not None and name:
+            names[unit_id] = str(name)
+    return names
 
 
 def split_sessions(timeline):

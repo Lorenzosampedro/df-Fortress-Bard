@@ -25,7 +25,14 @@ from textual.widgets import (
 )
 from textual_plotext import PlotextPlot
 
-from analysis.ingest import build_survival_table, load_sessions, load_timeline
+from textual.screen import ModalScreen
+
+from analysis.ingest import (
+    build_survival_table,
+    list_log_sources,
+    load_sessions,
+    load_timeline,
+)
 from bard import charts as charts_module
 from bard import curate as curate_module
 from bard.prompt import build_prompt
@@ -89,6 +96,68 @@ class ChartPanel(PlotextPlot):
             plt.text("not enough data yet", 0.5, 0.5)
 
 
+class LogPicker(ModalScreen):
+    """Choose which fort's log to read.
+
+    Exists because a fort's log is not reliably one file. The logger used to
+    name the file after the save folder, which DF changes on every save-as
+    and autosave, so one fort could end up spread over six files -- and the
+    app, which opened whichever file was touched most recently, would show a
+    600-event autosave fragment instead of the fort's 18,000-event history.
+
+    Sessions now record their fort identity so those files regroup
+    automatically (see list_log_sources), but logs written before that can't
+    be attributed and stay separate. This is how you reach them either way,
+    and the event count is shown precisely so a fragment looks like one.
+    """
+
+    BINDINGS = [("escape", "dismiss_picker", "Cancel")]
+
+    DEFAULT_CSS = """
+    LogPicker { align: center middle; }
+    #picker-box {
+        width: 72; height: auto; max-height: 80%;
+        border: round #6a5a3a; background: #1c1a16; padding: 1 2;
+    }
+    #picker-title { color: #c8b58a; padding-bottom: 1; }
+    #picker-list { height: auto; max-height: 20; }
+    """
+
+    def __init__(self, sources, current_key):
+        super().__init__()
+        self.sources = sources
+        self.current_key = current_key
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="picker-box"):
+            yield Static("Which fort?   ↑↓ choose · enter open · esc cancel",
+                         id="picker-title")
+            listing = ListView(id="picker-list")
+            yield listing
+
+    def on_mount(self):
+        listing = self.query_one("#picker-list", ListView)
+        for index, source in enumerate(self.sources):
+            here = " ←" if source["key"] == self.current_key else ""
+            spread = "" if len(source["files"]) == 1 else f", {len(source['files'])} files"
+            listing.append(ListItem(Label(
+                f"{source['label']}  ({source['events']:,} events{spread}){here}"
+            )))
+            if source["key"] == self.current_key:
+                listing.index = index
+        listing.focus()
+
+    def on_list_view_selected(self, event):
+        index = self.query_one("#picker-list", ListView).index
+        if index is not None and 0 <= index < len(self.sources):
+            self.dismiss(self.sources[index])
+        else:
+            self.dismiss(None)
+
+    def action_dismiss_picker(self):
+        self.dismiss(None)
+
+
 class BardApp(App):
     """The Bard."""
 
@@ -143,6 +212,7 @@ class BardApp(App):
     """
 
     BINDINGS = [
+        ("l", "pick_log", "Switch fort/log"),
         ("c", "copy_log", "Copy notes"),
         ("p", "copy_prompt", "Copy notes + bard prompt"),
         ("s", "save", "Save to file"),
@@ -152,10 +222,25 @@ class BardApp(App):
     def __init__(self, log_path):
         super().__init__()
         self.log_path = Path(log_path)
+        # Every fort with a log beside this one, so the player can switch
+        # without restarting. A single fort's history can span several files
+        # (see list_log_sources), which is why a source carries a file LIST
+        # rather than a path.
+        self.sources = list_log_sources(self.log_path.parent)
+        self.source = self._source_for(self.log_path)
         self.sessions = []
         self.dataframes = {}
         self.survival = None
         self.current_text = ""
+
+    def _source_for(self, log_path):
+        """The source that owns `log_path`, or one wrapping it alone."""
+        log_path = Path(log_path)
+        for source in self.sources:
+            if any(Path(f) == log_path for f in source["files"]):
+                return source
+        return {"key": f"file:{log_path.stem}", "label": log_path.stem,
+                "files": [log_path], "events": 0, "identity": {}}
 
     # -- layout ----------------------------------------------------
 
@@ -181,20 +266,54 @@ class BardApp(App):
     # -- data ------------------------------------------------------
 
     def on_mount(self):
+        self._load_source()
+        self._warn_if_probably_a_fragment()
+
+    def _warn_if_probably_a_fragment(self):
+        """Say so when the log we opened looks like a piece of a bigger one.
+
+        Logs written before sessions recorded their fort identity can't be
+        grouped, so a fort split across files stays split -- and the newest
+        piece is often a small autosave. Opening it is defensible (it IS the
+        most recent activity) but silently showing 600 events of an 18,000
+        event fort is how you conclude the tool is broken.
+
+        This doesn't guess or auto-switch. It points at the discrepancy and
+        leaves the choice where it belongs.
+        """
+        bigger = [s for s in self.sources
+                  if s["events"] > max(self.source["events"] * 5, 100)
+                  and s["key"] != self.source["key"]]
+        if not bigger:
+            return
+        biggest = max(bigger, key=lambda s: s["events"])
+        self.notify(
+            f"Showing {self.source['label']} ({self.source['events']:,} events). "
+            f"{biggest['label']} has {biggest['events']:,} — press L to switch.",
+            title="This may be part of a larger log",
+            timeout=12,
+        )
+
+    def _load_source(self):
+        """(Re)read whatever source is selected and rebuild both tabs."""
+        files = self.source["files"]
         try:
-            timeline = load_timeline(self.log_path)
+            timeline = load_timeline(files)
             self.sessions = load_timeline_sessions(timeline)
-            self.dataframes = load_sessions(self.log_path)
+            self.dataframes = load_sessions(files)
             self.survival = build_survival_table(
                 self.dataframes.get("arrivals"), self.dataframes.get("deaths")
             )
         except Exception as error:
             self.query_one("#liner-notes", Static).update(
-                Text(f"Could not read {self.log_path}:\n\n{error}")
+                Text(f"Could not read {self.source['label']}:\n\n{error}")
             )
             return
 
+        self.sub_title = self.source["label"]
+
         listing = self.query_one("#sessions", ListView)
+        listing.clear()
         for session in self.sessions:
             marker = "" if session["complete"] else "  (open)"
             listing.append(ListItem(Label(f"{session['label']}{marker}")))
@@ -207,8 +326,20 @@ class BardApp(App):
             self._show_session(len(self.sessions) - 1)
         else:
             self.query_one("#liner-notes", Static).update(
-                Text(f"No events found in {self.log_path}.")
+                Text(f"No events found in {self.source['label']}.")
             )
+
+    def action_pick_log(self):
+        if not self.sources:
+            self.notify("No other logs found beside this one.")
+            return
+
+        def switch(source):
+            if source is not None and source["key"] != self.source["key"]:
+                self.source = source
+                self._load_source()
+
+        self.push_screen(LogPicker(self.sources, self.source["key"]), switch)
 
     def _build_charts(self):
         container = self.query_one("#charts", ScrollableContainer)
@@ -293,10 +424,30 @@ def load_timeline_sessions(timeline):
 
 
 def find_default_log():
-    """The most recently modified session log, so the app opens on the
-    fort you were just playing without needing an argument."""
+    """A file belonging to the fort to open on startup.
+
+    "Most recently modified" is the intent -- the fort you were just
+    playing -- but applying it per FILE picks wrong whenever a fort's log is
+    split, which it always was before sessions recorded their fort identity:
+    a 604-event autosave fragment is newer than the 18,000-event history it
+    was split from, so the app opened the fragment.
+
+    So rank grouped sources instead, and break ties by size. Two files
+    written seconds apart are two halves of one afternoon; the bigger one is
+    the fort, the smaller is an autosave that happened to land last.
+    """
     if not DEFAULT_LOG_DIR.is_dir():
         return None
+
+    sources = list_log_sources(DEFAULT_LOG_DIR)
+    if sources:
+        newest = max(s["modified"] for s in sources)
+        # Same-afternoon writes count as contemporary; an hour is well
+        # inside one play session and well outside two different forts.
+        recent = [s for s in sources if newest - s["modified"] < 3600]
+        best = max(recent, key=lambda s: s["events"])
+        return best["files"][0]
+
     logs = sorted(
         DEFAULT_LOG_DIR.glob("session_*.jsonl"),
         key=lambda p: p.stat().st_mtime,

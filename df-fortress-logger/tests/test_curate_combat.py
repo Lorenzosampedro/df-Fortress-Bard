@@ -51,9 +51,14 @@ def frame(rows):
 # ------------------------------------------------------------------
 
 def quoted(entries):
-    """Combat entries that are a quoted blow, not a summary or roster."""
+    """Combat entries that are a quoted blow, not a summary or roster.
+
+    The prefixes are the summary markers: ⚔ a fight, ⚑ training, and the
+    indented roster line. Anything else in a combat entry is DF's own text
+    reproduced verbatim, which is what "quoted" means here.
+    """
     return [e.text for e in entries
-            if e.kind == "combat" and not e.text.startswith(("⚔", "   Blows"))]
+            if e.kind == "combat" and not e.text.startswith(("⚔", "⚑", "   Blows"))]
 
 
 def test_dense_deaths_do_not_quote_the_whole_battle():
@@ -338,3 +343,139 @@ def test_attribution_is_skipped_deliberately_not_by_omission():
     make them think about it rather than it silently starting to narrate."""
     assert "report_attribution" in curate.DATA_EVENTS
     assert "report_attribution" not in curate.FORMATTERS
+
+
+# ------------------------------------------------------------------
+# Sparring vs fighting -- DF writes them identically
+# ------------------------------------------------------------------
+
+def attributed(texts, category="Combat", units=(10, 20), report_start=500, **kw):
+    """Combat rows plus the report_attribution events that categorise them."""
+    rows = combat(texts, report_start=report_start, **kw)
+    ids = [r["payload"]["report_id"] for r in rows]
+    for unit_id in units:
+        rows.append({
+            "absolute_tick": 1, "year": 113, "season": "autumn",
+            "event_type": "report_attribution",
+            "payload": {"unit_id": unit_id, "category": category,
+                        "report_ids": ids},
+        })
+    return rows
+
+
+def test_sparring_is_not_reported_as_a_battle():
+    """The whole point: a fort with a military spars constantly, and 100% of
+    combat reports in one real siege-free stretch were training."""
+    entries = curate.curate(frame(attributed([strike()] * 40, category="Sparring")))
+    texts = [e.text for e in entries]
+
+    assert any("drilled" in t for t in texts)
+    assert not any("Fighting broke out" in t for t in texts)
+
+
+def test_real_combat_is_still_reported_as_a_battle():
+    entries = curate.curate(frame(attributed([strike()] * 40, category="Combat")))
+    texts = [e.text for e in entries]
+
+    assert any("Fighting broke out" in t for t in texts)
+    assert not any("drilled" in t for t in texts)
+
+
+def test_uncategorised_blows_are_assumed_to_be_real_fighting():
+    """Logs written before attribution existed have no category at all.
+    Treating unknown as training would erase battles from every old log."""
+    entries = curate.curate(frame(combat([strike()] * 40)))
+
+    assert any("Fighting broke out" in e.text for e in entries)
+
+
+def test_training_gets_no_roster_and_no_quoted_blows():
+    """It's the same few soldiers every time, and nobody dies -- so a death
+    near a sparring blow is a coincidence, not a killing blow."""
+    rows = attributed([strike()] * 10, category="Sparring")
+    rows.append({"absolute_tick": 1045, "year": 113, "season": "autumn",
+                 "event_type": "unit_death",
+                 "payload": {"name": "Ibex (tame)", "race": 686,
+                             "race_name": "ibex", "race_name_plural": "ibexes"}})
+    entries = curate.curate(frame(rows))
+
+    assert not any(e.text.startswith("   Blows") for e in entries)
+    assert quoted(entries) == []
+
+
+def test_a_mixed_stretch_separates_training_from_the_fight():
+    rows = (attributed([strike()] * 10, category="Sparring",
+                       units=(10, 20), report_start=500)
+            + attributed([strike()] * 5, category="Combat",
+                         units=(30, 40), report_start=800))
+    texts = [e.text for e in curate.curate(frame(rows))]
+
+    assert any("drilled — 10 blows" in t for t in texts)
+    assert any("Fighting broke out — 5 blows" in t for t in texts)
+
+
+# ------------------------------------------------------------------
+# Rosters grouped by unit id, not by job title
+# ------------------------------------------------------------------
+
+def test_two_dwarves_sharing_a_title_stay_two_combatants():
+    """The bug that started all of this: one real siege had 1,031 strikes
+    crediting a 'Spearmaster' after the only dwarf with that title died.
+    Grouping by prose merges them; grouping by unit id doesn't."""
+    rows = (attributed([strike("Spearmaster", "olm man spearman")] * 6,
+                       units=(10, 20), report_start=500)
+            + attributed([strike("Spearmaster", "olm man spearman")] * 4,
+                         units=(30, 40), report_start=800))
+    entries = curate.curate(frame(rows))
+    roster = " ".join(e.text for e in entries if e.text.startswith("   Blows"))
+
+    # Two separate pairings of 6 and 4 -- not one merged pairing of 10.
+    assert "(6)" in roster and "(4)" in roster
+    assert "(10)" not in roster
+
+
+def test_identical_labels_from_different_units_are_disambiguated():
+    """If two unit pairs genuinely render the same words, say which is
+    which rather than printing the same line twice."""
+    rows = (attributed([strike("Spearmaster", "olm man spearman")] * 6,
+                       units=(10, 20), report_start=500)
+            + attributed([strike("Spearmaster", "olm man spearman")] * 4,
+                         units=(30, 40), report_start=800))
+    entries = curate.curate(frame(rows))
+    roster = next(e.text for e in entries if e.text.startswith("   Blows"))
+
+    assert "#10/#20" in roster and "#30/#40" in roster
+
+
+def test_real_names_are_preferred_when_the_log_knows_them():
+    rows = attributed([strike()] * 3, units=(10, 20), report_start=500)
+    rows.append({"absolute_tick": 1, "year": 113, "season": "autumn",
+                 "event_type": "unit_death",
+                 "payload": {"unit_id": 10, "name": 'Urist McKogan "Boot", Miner',
+                             "race": 100, "race_name": "dwarf"}})
+    rows.append({"absolute_tick": 2, "year": 113, "season": "autumn",
+                 "event_type": "unit_arrival",
+                 "payload": {"unit_id": 20, "name": 'Reg Dastot "Sword", Mason',
+                             "race": 100, "race_name": "dwarf"}})
+    entries = curate.curate(frame(rows))
+    roster = next(e.text for e in entries if e.text.startswith("   Blows"))
+
+    assert "Urist McKogan" in roster and "Reg Dastot" in roster
+
+
+def test_an_unnamed_pair_falls_back_to_the_games_wording():
+    """About half the units in a real fort's combat have no logged name --
+    veterans predate the logger. Ids alone would be unreadable."""
+    entries = curate.curate(frame(attributed([strike()] * 3, units=(10, 20))))
+    roster = next(e.text for e in entries if e.text.startswith("   Blows"))
+
+    assert "champion" in roster and "olm man spearman" in roster
+
+
+def test_a_grapple_does_not_glue_the_body_part_onto_the_target():
+    """'grabs the olm woman spearman by the second finger' -- without a stop
+    at 'by the', one combatant becomes several."""
+    assert curate._combatant_pair(
+        "The dwarven child grabs the olm woman spearman by the second finger, "
+        "right hand with his left lower arm!"
+    ) == ("dwarven child", "olm woman spearman")

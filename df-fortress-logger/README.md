@@ -158,10 +158,20 @@ narrative can't name actual dwarves, and combat can't be joined to
 Units keep the missing half: `unit.reports.log`, a per-unit list of the
 report ids that unit was in, split by category. Once per in-game day the
 logger records each unit's *new* entries, giving Python a
-`report_id → unit_id` join. A unit met for the first time is baselined
-(length recorded, nothing written) so an established fort doesn't dump its
-entire history; a dying unit is flushed immediately, before it can leave
-the map with an unwritten tail.
+`report_id → unit_id` join.
+
+Three rules keep that both cheap and complete:
+- **Baselined, not dumped.** A unit's first sighting records its log length
+  and writes nothing, so an established fort doesn't emit its entire
+  history (measured at ~296,000 entries and a 188 ms stall).
+- **Everything on the map is baselined at session start,** so the very
+  first snapshot already produces real deltas rather than spending itself
+  baselining.
+- **A dying unit is flushed immediately** — the snapshot only walks
+  `units.active`, so a corpse would otherwise leave with an unwritten tail.
+  If that unit was never baselined (an invader that arrives and dies inside
+  one in-game day) its whole log is emitted instead, since baselining a
+  corpse records a number nobody will read again.
 
 The category is the other half of the payoff: **`COMBAT_STRIKE_DETAILS` is
 emitted for military sparring exactly as it is for a siege**, and nothing
@@ -439,6 +449,17 @@ what happened. It never talks to the running game — DFHack's Lua can't
 launch a process and there's no reverse bridge, so the JSONL file is the
 only channel between the two halves of this project. Run it during or
 after a session, whenever you like.
+
+Press `l` to switch which fort you're reading. A fort's log is not
+necessarily one file: the logger used to name each log after the *save
+folder*, which DF changes on every save-as and every autosave, so a single
+fort could end up spread across six files — and the app, opening whichever
+file was newest, would show a 600-event autosave fragment instead of the
+fort's 18,000-event history. Sessions now record their fort identity, so
+those files regroup automatically. Logs written before that can't be
+attributed and stay listed separately; the picker shows event counts so a
+fragment looks like one, and the app says so on startup if the log it
+opened appears to be part of a much larger one.
 
 - **Liner notes** — a curated, chronological account of the session you
   pick from the sidebar. Curated, not a dump: a real session is ~90%
