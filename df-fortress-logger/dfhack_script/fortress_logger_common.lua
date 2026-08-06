@@ -44,6 +44,24 @@ function sanitize_for_filename(s)
     return (s:gsub('[^%w%-_]', '_'))
 end
 
+-- Every df-structures lookup in fort_identity() goes through this. Identity
+-- is metadata ABOUT a log; the log itself is the part that cannot be
+-- regenerated. A field that moved between DF versions must degrade to a
+-- less-identified log, never stop capture.
+--
+-- That is not hypothetical. fortress_entity was read as a top-level
+-- plotinfo field when it actually lives in plotinfo.main, and the error
+-- propagated out of fort_identity -> start_new_session_log -> the script
+-- body, so `fortress-logger` refused to start and NOTHING was captured for
+-- about a day of play. A wrong fort name would have cost a label; the
+-- crash cost the data.
+local function try(fn)
+    local ok, value = pcall(fn)
+    if ok then
+        return value
+    end
+end
+
 -- Who this fort IS, independently of which file the player saved it under.
 --
 -- The problem this exists to fix: the session log used to be named from
@@ -67,8 +85,15 @@ end
 --     instance $global.world.world_data) carries
 --     `<compound type-name='language_name' name='name'
 --     comment='name of the world'/>`.
---   df.plotinfo.xml:1073 -- $global.plotinfo.fortress_entity, a
---     historical_entity pointer (original-name your_site_civ).
+--   df.plotinfo.xml:1073 -- $global.plotinfo.main.fortress_entity, a
+--     historical_entity pointer (original-name your_site_civ). Note the
+--     `.main.`: it is declared inside <compound name='main'> (opened at
+--     :898), NOT as a top-level plotinfost field. Reading it as
+--     plotinfo.fortress_entity raises "Cannot read field
+--     plotinfost.fortress_entity: not found".
+--   df.plotinfo.xml:895 -- $global.plotinfo.group_id (original-name
+--     yoursitecivid) IS top-level, and is the id of that same entity
+--     ("entity pointed to by group_id"). Used as the backstop below.
 --   df.entity.xml:1411,1419 -- historical_entity has `id` (key-field) and
 --     a language_name `name`.
 --   docs/dev/Lua API.rst:1057 -- dfhack.translation.translateName(name
@@ -78,27 +103,37 @@ end
 function fort_identity()
     local identity = {}
 
-    local world_data = df.global.world.world_data
-    if world_data then
-        local world_name = dfhack.translation.translateName(world_data.name, true)
-        if world_name and world_name ~= '' then
-            identity.world_name = world_name
-        end
+    local world_name = try(function()
+        return dfhack.translation.translateName(df.global.world.world_data.name, true)
+    end)
+    if world_name and world_name ~= '' then
+        identity.world_name = world_name
     end
 
-    local entity = df.global.plotinfo.fortress_entity
+    local entity = try(function() return df.global.plotinfo.main.fortress_entity end)
     if entity then
-        local fort_name = dfhack.translation.translateName(entity.name, true)
+        local fort_name = try(function()
+            return dfhack.translation.translateName(entity.name, true)
+        end)
         if fort_name and fort_name ~= '' then
             identity.fort_name = fort_name
         end
-        identity.fort_entity_id = entity.id
+        identity.fort_entity_id = try(function() return entity.id end)
+    end
+
+    -- Top-level backstop for the id, so a fort still regroups correctly even
+    -- if the nested pointer can't be read at all. -1 is DF's "none".
+    if not identity.fort_entity_id then
+        local group_id = try(function() return df.global.plotinfo.group_id end)
+        if group_id and group_id ~= -1 then
+            identity.fort_entity_id = group_id
+        end
     end
 
     -- Kept for reference even though it's the thing that caused the
     -- fragmentation: it's how logs written before this change are named, so
     -- it's what lets anyone match an old file to a fort after the fact.
-    local folder = dfhack.world.ReadWorldFolder()
+    local folder = try(function() return dfhack.world.ReadWorldFolder() end)
     if folder and folder ~= '' then
         identity.save_folder = folder
     end

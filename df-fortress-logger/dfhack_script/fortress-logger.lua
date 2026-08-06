@@ -341,6 +341,11 @@ local function flush_unit_reports(unit, include_history)
         return
     end
     local unit_id = unit.id
+    -- Built lazily: most flushes emit nothing at all (a unit with no new
+    -- reports since the last snapshot), and getReadableName constructs a
+    -- string every call. `false` means "already tried, unit has no name",
+    -- so a nameless unit isn't re-asked once per category per snapshot.
+    local unit_name
     local seen = report_log_seen[unit_id]
     local first_sight = seen == nil
     if first_sight then
@@ -361,8 +366,21 @@ local function flush_unit_reports(unit, include_history)
                 for i = from, length - 1 do
                     table.insert(report_ids, log[i])
                 end
+                if unit_name == nil then
+                    unit_name = dfhack.units.getReadableName(unit) or false
+                end
                 write_event('report_attribution', {
                     unit_id = unit_id,
+                    -- The whole point of naming here rather than relying on
+                    -- unit_arrival/unit_death: this fires for precisely the
+                    -- units that fight, including veterans who were already
+                    -- in the fort before logging started and so have neither
+                    -- of those events. In a real fort 4 of the 11 units in
+                    -- combat attribution were unnameable without this, and
+                    -- they were the entire military.
+                    -- `or nil` so a nameless unit omits the field rather
+                    -- than writing `false` into the payload.
+                    name = unit_name or nil,
                     category = category.name,
                     -- Sequential integer keys, so json.lua encodes this as
                     -- a real JSON array. (A map keyed by unit id would hit

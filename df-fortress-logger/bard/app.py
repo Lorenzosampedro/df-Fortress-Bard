@@ -28,7 +28,9 @@ from textual_plotext import PlotextPlot
 from textual.screen import ModalScreen
 
 from analysis.ingest import (
+    build_report_attribution,
     build_survival_table,
+    build_unit_names,
     list_log_sources,
     load_sessions,
     load_timeline,
@@ -229,6 +231,8 @@ class BardApp(App):
         self.sources = list_log_sources(self.log_path.parent)
         self.source = self._source_for(self.log_path)
         self.sessions = []
+        self.attribution = {}
+        self.unit_names = {}
         self.dataframes = {}
         self.survival = None
         self.current_text = ""
@@ -300,6 +304,14 @@ class BardApp(App):
         try:
             timeline = load_timeline(files)
             self.sessions = load_timeline_sessions(timeline)
+            # Built from the whole fort, not per session. report_id and
+            # unit_id are world-global, but a snapshot covering a fight
+            # routinely lands in a different session than the fight, and a
+            # unit's name is only recorded in the session it arrived or died
+            # in -- so a per-session index silently drops most of the joins
+            # the log already contains. See curate.curate().
+            self.attribution = build_report_attribution(timeline)
+            self.unit_names = build_unit_names(timeline)
             self.dataframes = load_sessions(files)
             self.survival = build_survival_table(
                 self.dataframes.get("arrivals"), self.dataframes.get("deaths")
@@ -362,7 +374,8 @@ class BardApp(App):
         if not (0 <= index < len(self.sessions)):
             return
         session = self.sessions[index]
-        entries = curate_module.curate(session["events"])
+        entries = curate_module.curate(
+            session["events"], self.attribution, self.unit_names)
         summary = curate_module.summarize(session["events"])
 
         header = (

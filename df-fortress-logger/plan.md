@@ -480,3 +480,86 @@ pass), not by a human looking at it. The new Lua fields
 (`race_name`, `is_citizen`, `is_animal`, `killer_race_name`) are sourced
 and cited but, like the rest of phase 4/5's Lua, haven't been seen firing
 in-game yet. Mode (c) remains deliberately unbuilt.
+
+## Phase 6 — Naming the fighters (in progress)
+
+Combat reports carry no unit id, so the account can only name job titles.
+That's not cosmetic: "Spearmaster" is a *role*, reassigned when its holder
+dies and held by several dwarves at once. One real siege logged 1,031
+strikes crediting a "Spearmaster" after the only dwarf with that title had
+died, and DF's own wording used both "his" and "her" for it beforehand.
+The same gap keeps combat out of the survival analysis entirely, since
+`unit_death` has a `unit_id` and combat has nothing to join on.
+
+Done:
+- **Attribution capture** (`report_attribution`). Lua snapshots each unit's
+  `reports.log` on a timer; Python inverts it into
+  `report_id -> {unit_ids, category}`. Chosen over per-report lookup and
+  per-frame batching after measuring all three — 5.17 ms per in-game day
+  against 2.77 ms *per report*. See GOTCHAS and `probe-report-units.lua`.
+- **Sparring filter.** DF emits identical `COMBAT_STRIKE_DETAILS` text for
+  weapon drill and for a siege; the per-unit log category is the only
+  thing that separates them. Training no longer reads as battle.
+- **Whole-fort indexes.** `curate()` now takes `attribution`/`unit_names`
+  built from the entire fort rather than the session being rendered. Both
+  are keyed by world-global ids while a session is a slice, so a
+  session-scoped index dropped joins the log already contained.
+
+### Remaining
+
+**B — name on the attribution payload. DONE in code, not yet confirmed on
+real data.** Both halves landed: `flush_unit_reports` writes `name` (built
+lazily, since most flushes emit nothing), and `build_unit_names` now reads
+`report_attribution` as a weaker source than `unit_arrival`/`unit_death` —
+arrival/death wins where it exists, and among attribution names the
+*latest* wins, because a promotion is a new fact rather than a duplicate.
+
+The measurement cannot move yet, and that is expected rather than a
+failure: **0 of the 122 existing `report_attribution` events carry a
+name**, since all of them predate the field. Coverage on the Region4 fort
+is still 7/11 with `[408, 544, 560, 717]` unnamed. Re-run the count after
+playing with the new script; that is the number that decides whether B
+worked.
+
+Note the sequencing hazard this exposed — a capture-side change is only
+verifiable by playing, so `pytest` passing says nothing about whether it
+works. See the `fortress_entity` entry in GOTCHAS.md, where a capture bug
+sat undetected for a day precisely because nothing in the Python suite
+could see it.
+
+Original rationale, kept for the record:
+
+Names only enter the log through
+`unit_arrival`/`unit_death`, so any unit that predates the logger has no
+name anywhere in it. In the current fort that is exactly the military —
+the Spearmaster, champion, militia commander and bookkeeper are all
+unnameable, which is why their rosters still read as roles. Fix: add
+`name` to the `report_attribution` payload. `flush_unit_reports` already
+iterates precisely the units involved and already emits one event per
+unit, so this is one field, no new event type, no extra pass, no new
+timer.
+
+A separate `unit_roster` stream was considered and rejected as over-built:
+it would emit ~540 units per snapshot (needing its own delta logic), and
+a readable name embeds the profession, so it changes on promotion — once-
+only emission freezes a stale name while emit-on-change needs per-unit
+string comparison. Worth revisiting only if population-level analysis over
+non-combatants is ever wanted, which is not currently planned.
+
+**Third item — partial-pair labelling.** `_attributed_pair` currently
+requires BOTH units to be named or it falls back entirely to prose, so one
+unknown combatant hides a known one. Deliberately deferred until B lands:
+if B names nearly everyone the case mostly disappears, and the fallback
+has a real difficulty worth seeing real data on first — a blow gives an
+unordered pair of ids and an unordered pair of text labels, with nothing
+saying which label belongs to which id. Matching on the profession suffix
+in a readable name is the obvious approach and exactly the kind of
+plausible heuristic this project has repeatedly had to measure before
+trusting.
+
+**Still unproven in-game.** The `unit_death` flush and the
+invader-arrives-and-dies-same-day path have never been exercised: the only
+attribution data so far is sparring, where nothing dies. Real
+`Combat`-category volume is 15 reports. Keep `probe-report-units` handy
+for a siege, but do NOT leave it running during one — it costs ~2.77 ms
+per report against a ~10 ms frame budget.

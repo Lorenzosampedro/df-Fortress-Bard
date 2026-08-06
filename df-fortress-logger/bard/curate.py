@@ -839,8 +839,25 @@ def _chain_group(rows, window):
 # Public API
 # ------------------------------------------------------------------
 
-def curate(events):
-    """Turn a session's timeline dataframe into ordered Entry objects."""
+def curate(events, attribution=None, unit_names=None):
+    """Turn a session's timeline dataframe into ordered Entry objects.
+
+    `attribution` and `unit_names` should be built from the WHOLE fort, not
+    from `events`, and callers that can do so should pass them.
+
+    Why it matters: both are keyed by ids that are global to the world --
+    `report_id` and `unit_id` -- while `events` is one session's slice. The
+    Lua script snapshots attribution on a timer, so the snapshot covering a
+    fight routinely lands in a different session than the fight itself, and
+    a unit's name is only ever recorded in the session it arrived or died
+    in. Indexing per session therefore drops joins that the log plainly
+    contains. Measured on a real fort: 792 strikes joinable per session
+    versus 2,541 from the whole timeline -- 69% of the available joins lost,
+    silently, with no error and a perfectly plausible-looking account.
+
+    Falling back to building them from `events` keeps this usable standalone
+    (a notebook with one session in hand), at that reduced coverage.
+    """
     if events is None or events.empty:
         return []
 
@@ -862,10 +879,11 @@ def curate(events):
     death_ticks = [r["absolute_tick"] for r in death_rows]
     # Both are empty for logs written before attribution existed, which the
     # combat aggregator handles as "assume every blow is a real fight".
-    entries += _aggregate_combat(
-        combat_rows, death_ticks,
-        build_report_attribution(events), build_unit_names(events),
-    )
+    if attribution is None:
+        attribution = build_report_attribution(events)
+    if unit_names is None:
+        unit_names = build_unit_names(events)
+    entries += _aggregate_combat(combat_rows, death_ticks, attribution, unit_names)
 
     entries += _aggregate_population(by_type.get("population_change", []))
 

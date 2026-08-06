@@ -323,8 +323,8 @@ def _backfill_race_names(df, creature_names, creature_plurals=None):
     return df
 
 
-def _drop_repeat_deaths(envelopes):
-    """Keep only the first death logged for any given unit.
+def _drop_repeat_events(envelopes):
+    """Drop re-reports: each unit dies once, each announcement happens once.
 
     A unit can be reported dead more than once. DFHack's
     manageUnitDeathEvent (EventManager.cpp:756) only fires when a unit
@@ -348,16 +348,36 @@ def _drop_repeat_deaths(envelopes):
     history -- a dwarf who dies twice in the account is just as wrong as one
     who dies twice in the survival table.
     """
-    seen = set()
+    seen_units = set()
+    seen_reports = set()
     kept = []
     for envelope in envelopes:
+        payload = envelope.get("payload")
+        payload = payload if isinstance(payload, dict) else {}
+
         if envelope.get("event_type") == "unit_death":
-            payload = envelope.get("payload")
-            unit_id = payload.get("unit_id") if isinstance(payload, dict) else None
+            unit_id = payload.get("unit_id")
             if unit_id is not None:
-                if unit_id in seen:
+                if unit_id in seen_units:
                     continue
-                seen.add(unit_id)
+                seen_units.add(unit_id)
+
+        # Report-based events carry DF's own announcement id, which is
+        # unique per world -- so the same report_id twice is the same
+        # announcement recorded twice, never two things that happened.
+        #
+        # This turns up once a fort's logs are read together: files written
+        # under different save names overlap in time and re-record the same
+        # announcements. Measured on one stitched fort: 274 report ids
+        # appearing 2-3 times, 292 extra rows. Small, but it inflates the
+        # per-battle blow counts, which are the numbers the account leans on
+        # once individual strikes stop being quoted.
+        report_id = payload.get("report_id")
+        if report_id is not None:
+            if report_id in seen_reports:
+                continue
+            seen_reports.add(report_id)
+
         kept.append(envelope)
     return kept
 
@@ -379,7 +399,7 @@ def _read_envelopes(session_files):
     # GAME time, not first in file order. Once several files are read as one
     # fort they arrive in filename order, which is unrelated to chronology.
     envelopes.sort(key=lambda e: (e.get("year", 0), e.get("tick", 0)))
-    return _drop_repeat_deaths(envelopes)
+    return _drop_repeat_events(envelopes)
 
 
 def _build_event_dataframes(envelopes):
@@ -606,25 +626,48 @@ def build_report_attribution(events):
 def build_unit_names(events):
     """`unit_id` -> readable name, from whatever events carry both.
 
-    Only `unit_arrival` and `unit_death` record a unit's name alongside its
-    id, so coverage is partial by construction: a soldier who was already in
-    the fort when logging started has neither event and can never be named
-    from the log alone. Callers must have a fallback -- in a real fort about
-    half the units appearing in combat attribution were unnameable this way,
-    and they were disproportionately the veterans.
+    Three event types record a name next to an id, and they are not equally
+    trustworthy.
+
+    `unit_arrival` and `unit_death` fire once per unit at a definite moment,
+    so the name they carry is unambiguous. But they only cover units that
+    arrived or died while the logger was running: a soldier already in the
+    fort when logging started has neither, and those are exactly the
+    veterans who turn up in combat. Measured on a real fort, this left 4 of
+    the 11 units in combat attribution unnameable -- the entire military.
+
+    `report_attribution` closes that gap, because it fires for precisely the
+    units doing the fighting regardless of when they joined. It is the
+    weaker source though: it repeats, and `getReadableName` embeds the
+    unit's CURRENT profession, so a dwarf promoted mid-fort appears under
+    several different names.
+
+    Hence: arrival/death wins wherever it exists, and among competing
+    `report_attribution` names the LATEST is kept. That is deliberately the
+    opposite of the "keep the first" rule `_drop_repeat_events` uses -- a
+    changed profession is a new fact about the unit, not the same fact
+    recorded twice, so there is nothing to de-duplicate.
+
+    Callers should still keep a fallback: a unit can fight without ever
+    being named, and coverage on logs written before the `name` field
+    existed is unchanged.
     """
     names = {}
     if events is None or len(events) == 0:
         return names
 
-    rows = events[events["event_type"].isin(["unit_arrival", "unit_death"])]
-    for payload in rows["payload"]:
-        if not isinstance(payload, dict):
-            continue
-        unit_id = payload.get("unit_id")
-        name = payload.get("name")
-        if unit_id is not None and name:
-            names[unit_id] = str(name)
+    # Weakest source first so the stronger one overwrites it. Within each
+    # pass the timeline is already in game order, so "last write wins"
+    # means the most recent name.
+    for event_types in (["report_attribution"], ["unit_arrival", "unit_death"]):
+        rows = events[events["event_type"].isin(event_types)]
+        for payload in rows["payload"]:
+            if not isinstance(payload, dict):
+                continue
+            unit_id = payload.get("unit_id")
+            name = payload.get("name")
+            if unit_id is not None and name:
+                names[unit_id] = str(name)
     return names
 
 

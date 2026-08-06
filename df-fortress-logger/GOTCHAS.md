@@ -5,6 +5,33 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **`fortress_entity` is NOT a top-level `plotinfo` field — it lives in
+  `plotinfo.main` — and reading it wrong killed the whole logger.**
+  `df.plotinfo.xml:1073` declares it inside `<compound name='main'>`
+  (opened at `:898`), at 12-space indent, while genuine top-level fields
+  like `civ_id`/`group_id` sit at 8. `df.global.plotinfo.fortress_entity`
+  therefore raises `Cannot read field plotinfost.fortress_entity: not
+  found`. Citing a df-structures **line number** is not enough — the
+  nesting has to be read too, because the field name is identical either
+  way. Two lessons beyond the typo:
+  - **A crash in metadata took down capture.** The error propagated
+    `fort_identity` → `start_new_session_log` → the script body, so
+    `fortress-logger` refused to start and logged *nothing* for ~a day of
+    play. Identity is metadata *about* a log; the log is the part that
+    can't be regenerated. Every structure lookup in `fort_identity` now
+    goes through a `pcall` helper so a moved field costs a label, not the
+    data.
+  - **It failed silently at the level that mattered.** The console error
+    only appears if you run `fortress-logger` by hand and look. The
+    detectable signal was in the data: all 38 `session_started` payloads
+    across all seven logs were empty, and no `session_<fort>_<id>.jsonl`
+    file had ever been created. When a capture-side feature lands, check
+    that a log with the new field actually exists before believing it
+    works — `pytest` cannot reach the Lua half.
+  - Backstop: `plotinfo.group_id` (`df.plotinfo.xml:895`, original-name
+    `yoursitecivid`) *is* top-level and holds the id of that same entity
+    ("entity pointed to by group_id"), so the fort still regroups even if
+    the nested pointer is unreadable.
 - **The same unit can be reported dead more than once, and it silently
   corrupts survival analysis.** `manageUnitDeathEvent`
   (`EventManager.cpp:756`) only fires when a unit leaves the `livingUnits`

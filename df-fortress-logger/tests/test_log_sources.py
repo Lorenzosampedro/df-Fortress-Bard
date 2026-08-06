@@ -25,7 +25,7 @@ def write_log(directory, name, identity, events=3, first_unit=0):
 
     `first_unit` keeps unit ids distinct between files. Reusing them makes
     the deaths look like the same unit reported twice, which ingest
-    deliberately collapses (see _drop_repeat_deaths) -- so a fixture that
+    deliberately collapses (see _drop_repeat_events) -- so a fixture that
     reuses ids is testing the de-duplicator, not the grouping.
     """
     lines = [{"tick": 1, "year": 100, "season": "spring",
@@ -276,7 +276,7 @@ def test_deaths_without_a_unit_id_are_left_alone():
     Lua script writes has one. This pins the de-duplicator's own rule
     without claiming the pipeline supports id-less deaths.
     """
-    from analysis.ingest import _drop_repeat_deaths
+    from analysis.ingest import _drop_repeat_events
 
     envelopes = [
         {"year": 113, "tick": 1, "event_type": "unit_death",
@@ -285,14 +285,20 @@ def test_deaths_without_a_unit_id_are_left_alone():
          "payload": {"name": "Other"}},
     ]
 
-    assert len(_drop_repeat_deaths(envelopes)) == 2
+    assert len(_drop_repeat_events(envelopes)) == 2
 
 
-def test_non_death_events_are_never_dropped():
-    """The de-duplicator sees every event, so it has to be inert for
-    everything that isn't a death -- including repeated combat reports,
-    which legitimately recur."""
-    from analysis.ingest import _drop_repeat_deaths
+def test_the_same_announcement_is_only_counted_once():
+    """`report_id` is DF's own announcement id, unique per world -- so the
+    same id twice is one announcement recorded twice, never two events.
+
+    Files written under different save names overlap in time and re-record
+    the same announcements, so this appears as soon as a fort's logs are
+    read together: 274 ids appearing 2-3 times on one real stitched fort.
+    It inflates the per-battle blow counts, which are what the account
+    leans on once individual strikes stop being quoted.
+    """
+    from analysis.ingest import _drop_repeat_events
 
     envelopes = [
         {"year": 113, "tick": 1, "event_type": "combat_strike",
@@ -301,4 +307,33 @@ def test_non_death_events_are_never_dropped():
          "payload": {"report_id": 1}},
     ]
 
-    assert len(_drop_repeat_deaths(envelopes)) == 2
+    assert len(_drop_repeat_events(envelopes)) == 1
+
+
+def test_distinct_announcements_all_survive():
+    """The bound has to be per id, not a blanket collapse of repeats --
+    a fight is many separate reports that look much alike."""
+    from analysis.ingest import _drop_repeat_events
+
+    envelopes = [
+        {"year": 113, "tick": 1, "event_type": "combat_strike",
+         "payload": {"report_id": rid, "text": "The champion stabs."}}
+        for rid in (1, 2, 3)
+    ]
+
+    assert len(_drop_repeat_events(envelopes)) == 3
+
+
+def test_events_with_no_id_of_any_kind_pass_through():
+    """population_change and friends carry neither unit_id nor report_id,
+    and legitimately repeat. They must not be collapsed into one."""
+    from analysis.ingest import _drop_repeat_events
+
+    envelopes = [
+        {"year": 113, "tick": 1, "event_type": "population_change",
+         "payload": {"population": 40}},
+        {"year": 113, "tick": 2, "event_type": "population_change",
+         "payload": {"population": 41}},
+    ]
+
+    assert len(_drop_repeat_events(envelopes)) == 2

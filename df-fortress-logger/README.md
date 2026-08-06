@@ -146,8 +146,17 @@ logged, and their `event_type`:
 
 **`report_attribution`** (periodic snapshot, not an event hook) — the only
 event here that isn't something that happened in the fort. Payload:
-`unit_id`, `category` (`"Combat"`/`"Sparring"`/`"Hunting"`), `report_ids`
-(a list).
+`unit_id`, `name`, `category` (`"Combat"`/`"Sparring"`/`"Hunting"`),
+`report_ids` (a list).
+
+`name` is the unit's readable name at snapshot time. It's here rather than
+being looked up from `unit_arrival`/`unit_death` because those only cover
+units that arrived or died while the logger was running — a fort's
+veterans predate that, so the units most worth naming in a battle were
+exactly the ones that couldn't be. On one real fort, 4 of the 11 units in
+combat attribution were unnameable without it, and they were the entire
+military. It is absent from logs written before the field existed, and
+from units DF gives no name.
 
 Combat reports carry no unit id — only DF's prose, and the names in that
 prose are *job titles*. In one real siege, 1,031 strikes named a

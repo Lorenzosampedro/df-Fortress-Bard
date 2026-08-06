@@ -67,11 +67,19 @@ def main(argv=None):
 
 
 def _print_text(log_path, session_index, wrap_in_prompt):
-    from analysis.ingest import load_timeline, split_sessions
+    from analysis.ingest import (
+        build_report_attribution, build_unit_names, load_timeline,
+        split_sessions,
+    )
     from bard import curate
     from bard.prompt import build_prompt
 
-    sessions = split_sessions(load_timeline(log_path))
+    timeline = load_timeline(log_path)
+    sessions = split_sessions(timeline)
+    # Whole-fort indexes, not per-session -- see curate.curate() for why
+    # a session-scoped index drops most of the joins the log contains.
+    attribution = build_report_attribution(timeline)
+    unit_names = build_unit_names(timeline)
     if not sessions:
         print(f"No events found in {log_path}.", file=sys.stderr)
         return 1
@@ -86,7 +94,7 @@ def _print_text(log_path, session_index, wrap_in_prompt):
         return 1
 
     text = curate.render(
-        curate.curate(session["events"]),
+        curate.curate(session["events"], attribution, unit_names),
         f"The Bard sings of {session['label']}",
     )
     print(build_prompt(text) if wrap_in_prompt else text)
