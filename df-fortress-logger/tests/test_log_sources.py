@@ -195,6 +195,50 @@ def test_a_manifest_naming_a_missing_file_still_works(tmp_path):
     assert len(source["files"]) == 1
 
 
+def test_a_manifest_can_bridge_legacy_logs_to_an_identified_one(tmp_path):
+    """The real Dangledmines case, and the reason the manifest outranks
+    identity rather than merely filling in for its absence.
+
+    Six legacy files carry no identity; the seventh, written by the current
+    script, carries its own. Nothing can group those automatically -- the
+    legacy ones can't be matched to anything -- so without this the fort
+    splits in two again, for a new reason. A human states the answer and it
+    wins over the identity-based grouping.
+    """
+    write_log(tmp_path, "region4", {}, first_unit=0)
+    write_log(tmp_path, "dig", {}, first_unit=100)
+    write_log(tmp_path, "The_Boat_of_Grooving_425", FORT, first_unit=200)
+    write_manifest(tmp_path, "Dangledmines",
+                   ["session_region4.jsonl", "session_dig.jsonl",
+                    "session_The_Boat_of_Grooving_425.jsonl"])
+
+    (source,) = list_log_sources(tmp_path)
+
+    assert source["label"] == "Dangledmines"
+    assert len(source["files"]) == 3
+
+
+def test_a_manifest_may_name_a_file_that_does_not_exist_yet(tmp_path):
+    """How a rename lands without re-fragmenting the fort. The logger used
+    to name logs after the fort's GROUP and now names them after the site,
+    so the next log has a different filename -- listing it in advance means
+    it joins the fort the moment it appears, rather than showing up as a
+    separate source until someone notices."""
+    write_log(tmp_path, "The_Boat_of_Grooving_425", FORT, first_unit=0)
+    write_manifest(tmp_path, "Dangledmines",
+                   ["session_The_Boat_of_Grooving_425.jsonl",
+                    "session_Dangledmines_425.jsonl"])
+
+    (source,) = list_log_sources(tmp_path)
+    assert len(source["files"]) == 1
+
+    # ...and once the renamed log appears, it joins without a manifest edit.
+    write_log(tmp_path, "Dangledmines_425", FORT, first_unit=100)
+
+    (source,) = list_log_sources(tmp_path)
+    assert len(source["files"]) == 2
+
+
 def test_a_corrupt_manifest_is_ignored_rather_than_fatal(tmp_path):
     write_log(tmp_path, "region4", {})
     (tmp_path / "fort_groups.json").write_text("{not json", encoding="utf-8")

@@ -5,6 +5,22 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **A fort has two names, and the obvious one is the wrong one.**
+  `plotinfo.main.fortress_entity` (`original-name='your_site_civ'`) is the
+  **group of dwarves**; `plotinfo.main.fortress_site` (`original-name=
+  'your_site'`, `df.plotinfo.xml:1074`) is the **fortress itself** — the
+  name given at embark, and the only one the player would recognise. They
+  sit on adjacent lines in the same compound, both have a `language_name
+  name`, and both render fine through `translateName`, so nothing about the
+  wrong one looks wrong. A real fort logged as "The Boat of Grooving" is
+  called **Dangledmines** by its player. `fort_name` now comes from the
+  site, with the entity's name kept as `group_name`.
+  - Consequence worth noting: this renames future log files, which would
+    normally re-fragment the fort. It doesn't, because grouping keys on
+    `fort_entity_id` — and for the legacy files, because the manifest lists
+    the not-yet-existing filename in advance. A manifest entry for a
+    missing file is ignored, never an error, which makes naming a future
+    file the cheap way to survive a rename.
 - **`split_sessions` silently dropped every event that fell BETWEEN one
   session's end marker and the next session's start.** It covered events
   before the first marker ("unmarked early history") and after the last

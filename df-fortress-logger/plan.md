@@ -514,12 +514,14 @@ lazily, since most flushes emit nothing), and `build_unit_names` now reads
 arrival/death wins where it exists, and among attribution names the
 *latest* wins, because a promotion is a new fact rather than a duplicate.
 
-The measurement cannot move yet, and that is expected rather than a
-failure: **0 of the 122 existing `report_attribution` events carry a
-name**, since all of them predate the field. Coverage on the Region4 fort
-is still 7/11 with `[408, 544, 560, 717]` unnamed. Re-run the count after
-playing with the new script; that is the number that decides whether B
-worked.
+The measurement cannot move until the logger is reloaded and played: every
+existing `report_attribution` event predates the field and carries no
+name. **Current baseline, on the whole Dangledmines fort (7 files, years
+113-116): 15 of 19 combat units named, unnamed `[408, 544, 560, 717]`** —
+the Spearmaster, champion, militia commander and bookkeeper, i.e. the
+entire military, all predating the logger. The join itself is confirmed
+healthy on real combat: 2,450 of 2,468 strikes in the year-116 log reach
+attribution, so once names flow the rosters will use them.
 
 Note the sequencing hazard this exposed — a capture-side change is only
 verifiable by playing, so `pytest` passing says nothing about whether it
@@ -579,6 +581,21 @@ fort isn't played between sessions — except that once several files load
 as one timeline and sort by game time, one file's events land inside
 another file's gap. The invariant test had eleven arrangements and none
 had that shape. Two now do.
+
+**Fort naming corrected.** `fort_name` was the fortress ENTITY's name
+(`your_site_civ`, the group of dwarves) rather than the fortress site's —
+so a fort the player calls Dangledmines was logged as "The Boat of
+Grooving". Now reads `plotinfo.main.fortress_site.name`, keeping the
+entity's name as `group_name`. Future logs become
+`session_Dangledmines_425.jsonl`; that rename does not re-fragment the
+fort because grouping keys on `fort_entity_id`, and the manifest lists the
+future filename in advance.
+
+Also folded the year-116 log into the Dangledmines group. It turned out
+not to be a new fort at all: same years, 4 identical `(unit_id, name)`
+pairs with the legacy files, and 4 more ids matching with names that
+changed by aging (Ghostly Mechanic → Mechanic, Horse Foal → Horse) —
+continuity evidence rather than contradiction.
 
 **Third item — partial-pair labelling.** `_attributed_pair` currently
 requires BOTH units to be named or it falls back entirely to prose, so one

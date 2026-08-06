@@ -94,8 +94,20 @@ end
 --   df.plotinfo.xml:895 -- $global.plotinfo.group_id (original-name
 --     yoursitecivid) IS top-level, and is the id of that same entity
 --     ("entity pointed to by group_id"). Used as the backstop below.
+--   df.plotinfo.xml:1074 -- $global.plotinfo.main.fortress_site
+--     (original-name your_site), a world_site pointer, sitting directly
+--     below fortress_entity in the same compound.
+--   df.site.xml:306,309 -- world_site (original-name sitest) carries its
+--     own `<compound type-name='language_name' name='name'/>`.
 --   df.entity.xml:1411,1419 -- historical_entity has `id` (key-field) and
 --     a language_name `name`.
+--
+-- THE SITE AND THE GROUP HAVE DIFFERENT NAMES, and only one of them is
+-- the name the player knows. `fortress_entity` is `your_site_civ` -- the
+-- group of dwarves living there -- while `fortress_site` is the fortress
+-- itself, the name given at embark. A real fort logged them as
+-- "The Boat of Grooving" (group) when the player calls it "Dangledmines"
+-- (site). Both are worth keeping; only the site belongs in `fort_name`.
 --   docs/dev/Lua API.rst:1057 -- dfhack.translation.translateName(name
 --     [,in_english[,only_last_name]]) renders a df.language_name.
 --     in_english=true so the key doesn't depend on the generated
@@ -110,13 +122,34 @@ function fort_identity()
         identity.world_name = world_name
     end
 
+    -- The fortress itself -- the name given at embark, and the only one the
+    -- player would recognise.
+    local site = try(function() return df.global.plotinfo.main.fortress_site end)
+    if site then
+        local site_name = try(function()
+            return dfhack.translation.translateName(site.name, true)
+        end)
+        if site_name and site_name ~= '' then
+            identity.fort_name = site_name
+        end
+    end
+
+    -- The group of dwarves living at that site. Its id is what actually
+    -- identifies the fort across saves (see _fort_key in ingest.py), so it
+    -- matters more than its name -- but the name is logged too, since it is
+    -- the one DF uses for the civilization in its own announcements.
     local entity = try(function() return df.global.plotinfo.main.fortress_entity end)
     if entity then
-        local fort_name = try(function()
+        local group_name = try(function()
             return dfhack.translation.translateName(entity.name, true)
         end)
-        if fort_name and fort_name ~= '' then
-            identity.fort_name = fort_name
+        if group_name and group_name ~= '' then
+            identity.group_name = group_name
+            -- Fall back to it if the site had no readable name, so a fort
+            -- still gets a label rather than dropping to the save folder.
+            if not identity.fort_name then
+                identity.fort_name = group_name
+            end
         end
         identity.fort_entity_id = try(function() return entity.id end)
     end

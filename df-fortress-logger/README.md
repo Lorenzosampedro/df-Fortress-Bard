@@ -235,12 +235,24 @@ else. The Bard never aggregates, counts or filters notes the way it does
 combat and casualties — a note arrives already curated.
 
 **`session_started`** / **`session_ended`** (from `fortress-logger.lua`'s
-own `SC_WORLD_LOADED`/`SC_WORLD_UNLOADED` handling) — payload empty. A
-single fort's log file can span multiple separate play sessions (the
-file is opened in append mode, keyed only by the save's world-folder
-name), so these mark where one sitting ends and the next begins within
-that same file — needed for Phase 5's Bard to scope "this session"
-rather than a fort's entire history.
+own `SC_WORLD_LOADED`/`SC_WORLD_UNLOADED` handling). A single fort's log
+file spans multiple separate play sessions (it's opened in append mode),
+so these mark where one sitting ends and the next begins within that same
+file — needed for the Bard to scope "this session" rather than a fort's
+entire history.
+
+`session_started` also carries the fort's **identity**, so a log says
+which fort it belongs to rather than relying on its filename: `fort_name`,
+`group_name`, `world_name`, `fort_entity_id`, `save_folder`.
+
+The two names are not the same thing, and picking the wrong one is easy.
+`fortress_site` is the **fortress** — the name given at embark, the one
+the player would recognise — and that's `fort_name`. `fortress_entity`
+(`your_site_civ`) is the **group of dwarves living there**, logged as
+`group_name`; it's what DF uses for the civilization in its own
+announcements. One real fort's group is "The Boat of Grooving" while its
+player calls it Dangledmines. `fort_entity_id` is what actually groups
+logs, since it's stable across saves and renames.
 
 **Known limitations, deliberately deferred (see `plan.md` phase 4):**
 mood failure outcomes (insanity/ghosts) have no clean report category to
