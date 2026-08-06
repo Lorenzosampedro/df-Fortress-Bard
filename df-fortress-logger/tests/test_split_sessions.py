@@ -51,6 +51,16 @@ ARRANGEMENTS = {
     "back-to-back starts (logger reloaded)": [START, START, DEATH, END],
     "end with no start": [DEATH, END, DEATH],
     "markers only, no events": [START, END],
+    # Looks impossible -- a fort isn't played between sessions -- but once a
+    # fort's several log files load as one timeline and sort by game time,
+    # the markers from different files interleave and one file's events land
+    # inside another file's gap. 1,034 events (5% of the fort) were being
+    # dropped here on the real Region4 logs, and no arrangement above has
+    # this shape, which is why the invariant passed while the bug was live.
+    "events between one session's end and the next's start": [
+        START, DEATH, END, DEATH, DEATH, START, DEATH, END,
+    ],
+    "a gap before a session that never ends": [START, END, DEATH, START, DEATH],
     "the real region2 shape": (
         [DEATH] * 27 + [START, START] + [DEATH] * 17 + [END, START, START, END]
         + [DEATH] * 318

@@ -49,6 +49,11 @@ def main(argv=None):
         "--session", type=int, default=-1,
         help="with --text, which session to render (default: -1, the latest)",
     )
+    parser.add_argument(
+        "--unremembered", action="store_true",
+        help="also tell the playthroughs a later reload discarded, marked "
+             "with ✧ (in the UI this is the 'u' key)",
+    )
     args = parser.parse_args(argv)
 
     log_path = args.log or find_default_log()
@@ -60,13 +65,14 @@ def main(argv=None):
 
     if args.text:
         _force_utf8_stdout()
-        return _print_text(log_path, args.session, args.prompt)
+        return _print_text(log_path, args.session, args.prompt,
+                           args.unremembered)
 
     BardApp(log_path).run()
     return 0
 
 
-def _print_text(log_path, session_index, wrap_in_prompt):
+def _print_text(log_path, session_index, wrap_in_prompt, unremembered=False):
     from analysis.ingest import (
         build_report_attribution, build_unit_names, load_timeline,
         split_sessions,
@@ -74,7 +80,7 @@ def _print_text(log_path, session_index, wrap_in_prompt):
     from bard import curate
     from bard.prompt import build_prompt
 
-    timeline = load_timeline(log_path)
+    timeline = load_timeline(log_path, include_abandoned=unremembered)
     sessions = split_sessions(timeline)
     # Whole-fort indexes, not per-session -- see curate.curate() for why
     # a session-scoped index drops most of the joins the log contains.

@@ -26,11 +26,17 @@ import bisect
 import re
 
 from analysis.ingest import (
+    BRANCH_ABANDONED,
     TICKS_PER_YEAR,
     build_report_attribution,
     build_unit_names,
     classify_arrival,
 )
+
+# Prefixes entries from a playthrough that a later reload discarded, so a
+# history the world does not remember can never be mistaken for the one it
+# does. Joins ⚔ (combat), ⚑ (sparring) and ◆ (population) as a line marker.
+UNREMEMBERED_MARKER = "✧"
 
 # Fortress mode runs 1200 ticks per day (403,200 ticks / 336 days).
 TICKS_PER_DAY = 1200
@@ -857,7 +863,37 @@ def curate(events, attribution=None, unit_names=None):
 
     Falling back to building them from `events` keeps this usable standalone
     (a notebook with one session in hand), at that reduced coverage.
+
+    If `events` contains any `branch == "abandoned"` rows -- playthroughs a
+    later reload threw away, which the loaders only include when explicitly
+    asked -- the two histories are curated SEPARATELY and the abandoned ones
+    marked. Curating them together would silently blend a fort that fell
+    with the one that survived, which is precisely the bug branch detection
+    exists to fix; the point of showing them at all is that they are
+    distinguishable.
     """
+    if events is None or events.empty:
+        return []
+
+    if "branch" in events.columns:
+        lost = events[events["branch"] == BRANCH_ABANDONED]
+        if not lost.empty:
+            entries = _curate_events(
+                events[events["branch"] != BRANCH_ABANDONED],
+                attribution, unit_names)
+            for entry in _curate_events(lost, attribution, unit_names):
+                entry.text = f"{UNREMEMBERED_MARKER} {entry.text}"
+                entries.append(entry)
+            entries.sort(key=lambda e: e.absolute_tick)
+            return entries
+
+    return _curate_events(events, attribution, unit_names)
+
+
+def _curate_events(events, attribution=None, unit_names=None):
+    """curate() for one history -- see there. Split out so that a timeline
+    holding both a kept and an abandoned branch can run this once per
+    branch without recursing forever."""
     if events is None or events.empty:
         return []
 

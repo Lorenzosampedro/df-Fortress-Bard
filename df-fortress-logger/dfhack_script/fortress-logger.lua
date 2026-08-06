@@ -97,6 +97,14 @@ end
 -- nil value" the first time a session actually starts.
 local start_new_session_log
 local stop_session_log
+-- Forward-declared for the same reason: stop_session_log calls it, but it
+-- is defined further down (it needs write_event and the save-watch state).
+local check_world_saved
+
+-- What the save folder looked like the last time we looked at it.
+-- `path` is cached because dfhack.getSavePath() returns nil once the world
+-- has unloaded, and unloading is exactly when the final save needs checking.
+local save_watch = { path = nil, stamp = nil }
 
 function start_new_session_log()
     -- Reuses stop_session_log() rather than closing log_file inline, so
@@ -143,11 +151,22 @@ function start_new_session_log()
         -- is what we want -- reports from before this session were never
         -- logged as events, so there is nothing to join them to.
         report_log_seen = {}
+        -- Baseline the save watch against the world we just loaded, so the
+        -- next change to the save folder reads as a NEW save rather than as
+        -- the one this session was loaded from.
+        save_watch.path, save_watch.stamp = nil, nil
+        check_world_saved('session_start')
     end
 end
 
 function stop_session_log()
     if log_file then
+        -- Before session_ended, because DF writes the save and THEN unloads
+        -- -- so at this point a save-and-quit is already on disk. There is
+        -- no earlier hook available: SC_BEGIN_UNLOAD exists in DFHack's C++
+        -- enum but is deliberately not exposed to Lua (library/lua/
+        -- dfhack.lua defines codes 0-5, 7 and 8, skipping 6).
+        check_world_saved('session_end')
         write_event('session_ended', {})
         log_file:close()
         log_file = nil
@@ -423,12 +442,90 @@ end
 -- re-running fortress-logger would otherwise leave the previous run's
 -- timer alive, firing into stale local state alongside the new one.
 -- Bumping this on load retires the old timer at its next tick.
+-- ============================================================
+-- Save detection (dfhack.getSavePath + dfhack.filesystem.mtime)
+-- ============================================================
+
+-- Why this exists: a fort's real history is a TREE of saves, and the log is
+-- append-only, so it records playthroughs that were later thrown away.
+-- Reloading an older save is detectable after the fact (game time runs
+-- backwards -- see _tag_branches in ingest.py), but QUITTING WITHOUT SAVING
+-- is not: the log simply stops, exactly as it would after a normal save.
+-- Distinguishing those needs a positive record of when saves happened.
+--
+-- There is no save event to hook. DFHack's state-change enum has nine
+-- codes and none of them is a save, so a save can only be observed as a
+-- side effect on disk.
+--
+-- Sources:
+--   docs/dev/Lua API.rst:953 -- dfhack.getSavePath() "Returns the path to
+--     the current save directory, or nil if no save loaded."
+--   docs/dev/Lua API.rst:3304 -- dfhack.filesystem.mtime(path) "Returns the
+--     modification time (in seconds) of the file or directory specified by
+--     path, or -1 if path does not exist."
+--   docs/dev/Lua API.rst:3310 -- dfhack.filesystem.listdir(path) "Lists
+--     files/directories in a directory. Returns {} if path does not exist."
+--     Returns base names only, hence the manual join below.
+--
+-- The directory's own mtime is not enough on its own: rewriting a file in
+-- place doesn't necessarily bump the mtime of the folder containing it. So
+-- take the newest timestamp across the folder AND its immediate entries.
+local function save_stamp(path)
+    local newest = dfhack.filesystem.mtime(path) or -1
+    for _, entry in ipairs(dfhack.filesystem.listdir(path) or {}) do
+        local stamp = dfhack.filesystem.mtime(path .. '/' .. entry)
+        if stamp and stamp > newest then
+            newest = stamp
+        end
+    end
+    return newest
+end
+
+-- Emits `world_saved` when the save folder has changed since last checked.
+-- The first call after a session starts only records a baseline: the folder
+-- already carries the timestamp of the save this session was LOADED from,
+-- which is not a save this session made.
+--
+-- getSavePath() is re-read every time rather than cached, so that a
+-- save-as -- which writes a different folder entirely, leaving the old
+-- one's mtime untouched -- still registers, as a changed path.
+function check_world_saved(reason)
+    local path = dfhack.getSavePath() or save_watch.path
+    if not path then
+        return
+    end
+
+    local ok, stamp = pcall(save_stamp, path)
+    if not ok or not stamp or stamp < 0 then
+        return  -- unreadable folder; never let save-watching break capture
+    end
+
+    if save_watch.stamp == nil then
+        save_watch.path, save_watch.stamp = path, stamp
+        return
+    end
+
+    if path ~= save_watch.path or stamp > save_watch.stamp then
+        write_event('world_saved', {
+            -- Basename only: the full path is machine-specific noise, and
+            -- the folder name is the part that identifies a save-as.
+            save_folder = path:match('([^/\\]+)[/\\]*$') or path,
+            reason = reason,
+        })
+        save_watch.path, save_watch.stamp = path, stamp
+    end
+end
+
 local function schedule_report_snapshot(generation)
     dfhack.timeout(REPORT_SNAPSHOT_TICKS, 'ticks', function()
         if fortress_logger_snapshot_generation ~= generation then
             return
         end
         take_report_snapshot()
+        -- Rides the existing once-per-in-game-day timer rather than adding
+        -- one: a save is not a thing that needs sub-day resolution, and the
+        -- unload path catches the final save exactly.
+        check_world_saved('periodic')
         schedule_report_snapshot(generation)
     end)
 end

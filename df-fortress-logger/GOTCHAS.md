@@ -5,6 +5,73 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **`split_sessions` silently dropped every event that fell BETWEEN one
+  session's end marker and the next session's start.** It covered events
+  before the first marker ("unmarked early history") and after the last
+  ("unmarked later history"), but nothing filled the gaps in the middle —
+  and the invariant test passed the whole time, because none of its eleven
+  arrangements had that shape. It looks impossible: a fort is not being
+  played between sessions. But once a fort's several log files are read as
+  one timeline and sorted by game time, the markers from different files
+  interleave, and one file's events land inside another file's gap.
+  Measured on the real Region4 fort: **1,034 events, 5% of its history**,
+  absent from the account with no error and no gap in the narrative to
+  notice. Found only because two known-abandoned deaths failed to appear
+  in output that should have contained them — the conservation check
+  (`sum(len(session)) == len(timeline)`) is the thing worth re-running on
+  real data whenever the loaders change, since a fixture that never had
+  the shape can't fail.
+- **A fort's history is a TREE of saves, and the log flattens it into a
+  line.** Every save is a node; playing forward makes a branch; loading an
+  older save abandons everything played after it. The log is append-only,
+  so a reloaded fort contains two versions of the same period and the
+  account narrates both. Measured on the real Region4 logs: **five
+  reloads**, two of them rewinding more than a month of fort history, and
+  **146 events** that a later reload threw away. Among them, Aban
+  Gusilolon "Coppergear", Clothier died in a branch that no longer exists
+  — the Bard was mourning a dwarf who is alive.
+  - **The signal is game time running backwards, and it lives only in file
+    order.** Within one continuous play DF's tick only increases, so a
+    `session_started` at a tick below the highest already logged can only
+    mean a reload. `_read_envelopes` sorts everything by game time, which
+    interleaves the branches into one plausible-looking history and
+    destroys the evidence — so `_tag_branches` has to run *before* the
+    sort. Sorting was added for a good reason (de-duplication needs "first
+    in game time"); it just also erased the only thing distinguishing a
+    replay from real history.
+  - **It flips the de-duplication rule, so both rules have to coexist.**
+    For a replayed branch the LAST version is the real one (it's the branch
+    you kept playing). For DFHack's re-reported deaths the FIRST is
+    (the unit was already dead). A real troglodyte died at tick 289381 in
+    an abandoned branch and 344335 in the surviving one, and de-duplicating
+    on `unit_id` alone kept the abandoned time — shortening that unit's
+    lifetime by 46 in-game days in exactly the column `lifelines` fits.
+    The seen-sets are therefore keyed by `(branch, id)`, and branches are
+    resolved *before* de-duplication.
+  - **Detection is per file, and conservative on purpose.** Within a file
+    append order is process order; across files it is recoverable only from
+    filesystem timestamps, which is the silent inference this project
+    refuses to make. Only `session_started` triggers a rewind, because a
+    false positive deletes real history from the account while a false
+    negative just leaves things as they were.
+  - **Quitting without saving is NOT detectable from the log alone** — a
+    trailing abandoned branch looks identical to a normal ending. Now
+    handled by `world_saved` events, with two API traps worth knowing:
+    - **`SC_BEGIN_UNLOAD` exists in C++ but is not exposed to Lua.**
+      `CoreDefs.h:24-33` defines nine codes; `library/lua/dfhack.lua:83-92`
+      publishes only `0,1,2,3,4,5,7,8`, deliberately skipping `6`. So there
+      is no "about to unload" hook — the last chance to observe a save is
+      `SC_WORLD_UNLOADED`, which works only because DF writes the save
+      *before* unloading.
+    - **`dfhack.getSavePath()` returns nil once no save is loaded**, which
+      is exactly the moment the final save needs checking. The path has to
+      be cached while the world is up. It is still re-read every poll
+      rather than cached permanently, because a save-as writes a different
+      folder entirely and leaves the old one's mtime untouched — a changed
+      *path* is itself the save signal there.
+    - A directory's own mtime doesn't necessarily change when a file inside
+      it is rewritten in place, so the check takes the newest mtime across
+      the folder AND its immediate entries.
 - **`fortress_entity` is NOT a top-level `plotinfo` field — it lives in
   `plotinfo.main` — and reading it wrong killed the whole logger.**
   `df.plotinfo.xml:1073` declares it inside `<compound name='main'>`

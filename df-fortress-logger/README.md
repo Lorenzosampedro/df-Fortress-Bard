@@ -144,6 +144,25 @@ logged, and their `event_type`:
 - Trade: `caravan_arrival`, `diplomat_arrival`, `trade_diplomat_arrival`
 - Bonus flavor: `birth_citizen`, `masterpiece_construction`
 
+**`world_saved`** (disk watch, not an event hook) — records that the save
+folder on disk changed. Payload: `save_folder`, `reason`
+(`"session_start"`/`"periodic"`/`"session_end"`).
+
+A fort's history is a tree of saves, and the log is append-only, so it
+records playthroughs that were later thrown away. Reloading an older save
+is detectable afterwards (game time runs backwards), but *quitting without
+saving* is not — the log just stops, exactly as it would after a clean
+save. This is the positive record that makes the difference decidable:
+events after the last `world_saved` were never written to disk.
+
+There is no save event to hook. DFHack's state-change enum has nine codes
+and none is a save (and `SC_BEGIN_UNLOAD` isn't even exposed to Lua), so a
+save is observed as a side effect: `dfhack.getSavePath()` plus the newest
+`dfhack.filesystem.mtime()` across the save folder and its entries,
+checked on the once-per-in-game-day snapshot timer and once more at world
+unload — which is where a save-and-quit gets caught, since DF writes the
+save before unloading.
+
 **`report_attribution`** (periodic snapshot, not an event hook) — the only
 event here that isn't something that happened in the fort. Payload:
 `unit_id`, `name`, `category` (`"Combat"`/`"Sparring"`/`"Hunting"`),
@@ -420,6 +439,27 @@ survival = build_survival_table(dfs["arrivals"], dfs["deaths"])
   tables above are the right shape for measuring one thing; this is the
   shape you need to *narrate* a fort, where the point is that events of
   different types interleave.
+  Every frame from either loader carries two extra columns:
+  - **`source_file`** — which log the event was read from. Once several
+    files load as one fort this stops being obvious, and it's the first
+    thing any duplicate-or-gap investigation needs: it's what separates
+    save-overlap duplicates from DFHack's re-reported deaths, which look
+    identical otherwise.
+  - **`branch`** — `"kept"` or `"abandoned"`. A fort's history is a tree of
+    saves: loading an older save throws away everything played after it,
+    but the append-only log keeps both versions. Events from a playthrough
+    a later reload discarded are marked `abandoned` and **excluded by
+    default** from both loaders — otherwise the account narrates deaths
+    that never happened (the real Region4 logs have 5 reloads and 146 such
+    events). Pass `include_abandoned=True` to get them back; nothing is
+    ever removed from the log files themselves. See GOTCHAS.md.
+  - **`saved`** — `True`, `False`, or `None`. Whether a `world_saved` event
+    covers this one, i.e. whether it was ever written to disk. `False`
+    means provisional: played, but not saved yet — which is the normal
+    state of the session you're currently playing, not a problem. `None`
+    means unknown, which is every log written before `world_saved`
+    existed. Independent of `branch`: they answer "was this written to
+    disk" and "did a later reload throw this away".
 - `split_sessions` — splits that timeline on the `session_started` /
   `session_ended` markers. Handles three real-world messes, and is
   guaranteed to place **every** event in exactly one entry: events logged
@@ -451,6 +491,7 @@ python -m bard                    # newest log in logs/raw/
 python -m bard logs/raw/session_myfort.jsonl
 python -m bard --text             # print the curated log, no UI
 python -m bard --text --prompt    # ...wrapped in the LLM prompt template
+python -m bard --text --unremembered   # include discarded playthroughs
 ```
 
 A terminal app (built with `textual`) that reads the logs and tells you
@@ -476,6 +517,15 @@ directory. Nothing infers this: guessing wrong splices two forts into one
 timeline, which is worse than leaving them apart. A missing or corrupt
 manifest is ignored rather than fatal, and files it doesn't mention are
 still listed on their own.
+
+Press `u` for **unremembered history**. Loading an older save throws away
+everything played after it, but the append-only log keeps both versions —
+so by default the account tells only the history the fort actually has.
+Turn this on and the discarded playthroughs come back, every line prefixed
+`✧`, curated separately so a fort that fell can never be blended into the
+one that survived. On the real Region4 logs that surfaces ten lines,
+including a clothier killed by an olm man in a timeline that no longer
+exists.
 
 - **Liner notes** — a curated, chronological account of the session you
   pick from the sidebar. Curated, not a dump: a real session is ~90%

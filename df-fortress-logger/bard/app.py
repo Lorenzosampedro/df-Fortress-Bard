@@ -215,6 +215,7 @@ class BardApp(App):
 
     BINDINGS = [
         ("l", "pick_log", "Switch fort/log"),
+        ("u", "toggle_unremembered", "Unremembered history"),
         ("c", "copy_log", "Copy notes"),
         ("p", "copy_prompt", "Copy notes + bard prompt"),
         ("s", "save", "Save to file"),
@@ -231,6 +232,13 @@ class BardApp(App):
         self.sources = list_log_sources(self.log_path.parent)
         self.source = self._source_for(self.log_path)
         self.sessions = []
+        # Whether to include playthroughs a later reload threw away. Off by
+        # default: those events did not happen in the history this fort
+        # actually has, and narrating them is the bug branch detection
+        # exists to fix. On, they become a "history the world does not
+        # remember" -- a fort that fell to a siege you reloaded away from is
+        # still a real thing that happened to the player.
+        self.unremembered = False
         self.attribution = {}
         self.unit_names = {}
         self.dataframes = {}
@@ -302,7 +310,7 @@ class BardApp(App):
         """(Re)read whatever source is selected and rebuild both tabs."""
         files = self.source["files"]
         try:
-            timeline = load_timeline(files)
+            timeline = load_timeline(files, include_abandoned=self.unremembered)
             self.sessions = load_timeline_sessions(timeline)
             # Built from the whole fort, not per session. report_id and
             # unit_id are world-global, but a snapshot covering a fight
@@ -312,7 +320,8 @@ class BardApp(App):
             # the log already contains. See curate.curate().
             self.attribution = build_report_attribution(timeline)
             self.unit_names = build_unit_names(timeline)
-            self.dataframes = load_sessions(files)
+            self.dataframes = load_sessions(
+                files, include_abandoned=self.unremembered)
             self.survival = build_survival_table(
                 self.dataframes.get("arrivals"), self.dataframes.get("deaths")
             )
@@ -323,6 +332,8 @@ class BardApp(App):
             return
 
         self.sub_title = self.source["label"]
+        if self.unremembered:
+            self.sub_title += "  ·  including unremembered history"
 
         listing = self.query_one("#sessions", ListView)
         listing.clear()
@@ -340,6 +351,17 @@ class BardApp(App):
             self.query_one("#liner-notes", Static).update(
                 Text(f"No events found in {self.source['label']}.")
             )
+
+    def action_toggle_unremembered(self):
+        """Show or hide the playthroughs a later reload discarded.
+
+        Reloads the source rather than filtering what's already loaded: the
+        survival table, the charts and the report/name indexes are all built
+        from the timeline, so including abandoned events has to happen at
+        the read, not after it.
+        """
+        self.unremembered = not self.unremembered
+        self._load_source()
 
     def action_pick_log(self):
         if not self.sources:

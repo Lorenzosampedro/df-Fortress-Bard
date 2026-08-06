@@ -97,6 +97,11 @@ EVENT_PARSERS = {
     "bard_requested": _flatten,
     "session_started": _flatten,
     "session_ended": _flatten,
+    # Written when the save folder on disk changes. Not something that
+    # happened in the fort -- it marks how far the fort's history was
+    # actually written to disk, so events after the last one are
+    # provisional. See ingest._tag_saved.
+    "world_saved": _flatten,
     "artifact_image": _flatten,
     "population_change": _flatten,
 

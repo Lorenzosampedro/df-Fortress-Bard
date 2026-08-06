@@ -546,6 +546,40 @@ only emission freezes a stale name while emit-on-change needs per-unit
 string comparison. Worth revisiting only if population-level analysis over
 non-combatants is ever wanted, which is not currently planned.
 
+**Provenance + branch detection — DONE.** Every event now carries
+`source_file` and `branch`. A fort's history is a tree of saves, and the
+append-only log was flattening it into a line, so a reloaded fort held two
+versions of the same period and the account told both. Detection uses the
+one signal that exists: game time running backwards, visible only in file
+order — which is why tagging runs *before* the sort that previously
+destroyed it. Measured on Region4: 5 reloads, 146 abandoned events, 4
+deaths that never happened (including a named dwarf, Aban Gusilolon
+"Coppergear", Clothier, who is alive in the canonical history). It also
+corrected a survival-analysis error nobody would have seen — a unit whose
+death was recorded from the abandoned branch, 46 in-game days early.
+
+**Save markers + unremembered history — DONE.** `world_saved` events now
+record when the save folder on disk changes, via `dfhack.getSavePath()` and
+the newest `dfhack.filesystem.mtime()` across it, checked on the existing
+once-per-in-game-day timer and again at world unload. That makes "events
+after the last save were never written to disk" decidable, exposed as a
+`saved` column (True/False/None-for-unknown, independent of `branch`).
+The Bard gained `u` / `--unremembered`, which curates the discarded
+playthroughs *separately* and marks them `✧` — blending them would be the
+same failure branch detection exists to prevent. Ten such lines on Region4.
+
+Verified in-game only as far as the logger loading cleanly; the save
+detection itself has NOT been exercised yet — it needs a real save, an
+autosave and a save-as to confirm all three register.
+
+**Bug found while building it: `split_sessions` was dropping 1,034 events
+(5% of Region4) — fixed.** Events falling between one session's end marker
+and the next session's start were covered by nothing. Invisible because a
+fort isn't played between sessions — except that once several files load
+as one timeline and sort by game time, one file's events land inside
+another file's gap. The invariant test had eleven arrangements and none
+had that shape. Two now do.
+
 **Third item — partial-pair labelling.** `_attributed_pair` currently
 requires BOTH units to be named or it falls back entirely to prose, so one
 unknown combatant hides a known one. Deliberately deferred until B lands:

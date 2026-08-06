@@ -355,12 +355,20 @@ def _drop_repeat_events(envelopes):
         payload = envelope.get("payload")
         payload = payload if isinstance(payload, dict) else {}
 
+        # Keyed by branch as well as id, so de-duplication happens WITHIN a
+        # playthrough rather than across two of them. Without this, a death
+        # logged in an abandoned branch would be kept simply for coming
+        # first in game time, and the real death from the branch that
+        # survived would be dropped as its duplicate -- filtering to
+        # canonical history would then lose the death entirely.
+        branch = envelope.get("_branch", BRANCH_KEPT)
+
         if envelope.get("event_type") == "unit_death":
             unit_id = payload.get("unit_id")
             if unit_id is not None:
-                if unit_id in seen_units:
+                if (branch, unit_id) in seen_units:
                     continue
-                seen_units.add(unit_id)
+                seen_units.add((branch, unit_id))
 
         # Report-based events carry DF's own announcement id, which is
         # unique per world -- so the same report_id twice is the same
@@ -374,17 +382,119 @@ def _drop_repeat_events(envelopes):
         # once individual strikes stop being quoted.
         report_id = payload.get("report_id")
         if report_id is not None:
-            if report_id in seen_reports:
+            if (branch, report_id) in seen_reports:
                 continue
-            seen_reports.add(report_id)
+            seen_reports.add((branch, report_id))
 
         kept.append(envelope)
     return kept
 
 
-def _read_envelopes(session_files):
+BRANCH_KEPT = "kept"
+BRANCH_ABANDONED = "abandoned"
+
+
+def _envelope_tick(envelope):
+    return envelope.get("year", 0) * TICKS_PER_YEAR + envelope.get("tick", 0)
+
+
+def _tag_branches(envelopes):
+    """Mark events that a later reload of an earlier save threw away.
+
+    Dwarf Fortress's real history is a TREE, not a line. Every save is a
+    node; playing forward makes a branch; loading an older save re-branches
+    from that node and abandons everything played after it. The log, being
+    append-only, flattens that tree into a line -- so without this, a fort
+    that was reloaded contains two versions of the same period and the
+    narrative tells both as if they both happened.
+
+    This is not hypothetical. The real Region4 logs contain five reloads,
+    two of which rewound more than a month of fort history.
+
+    The signal is that game time runs backwards. Within one continuous
+    play DF's tick only increases, so a session that STARTS earlier than
+    the highest tick already logged can only mean the world was reloaded to
+    an earlier point. That evidence exists solely in file order, which is
+    why this runs before the sort in _read_envelopes -- sorting by game
+    time interleaves the two branches into one plausible-looking history
+    and destroys the only thing that distinguished them.
+
+    Two deliberate limits:
+
+    - `session_started` is the only trigger. A rewind requires a world
+      load, which always writes that marker, and requiring it keeps this
+      conservative: a false positive silently deletes real history from the
+      account, while a false negative merely leaves things as they already
+      are. Events logged before session markers existed are never tagged
+      abandoned.
+    - Per file only. Within one file, append order IS process order --
+      that is certain. Across files it is not recoverable from the contents
+      (only from filesystem timestamps, which is exactly the kind of silent
+      inference this project has decided not to make). Cross-file overlap
+      is handled instead by de-duplicating on report_id/unit_id.
+
+    Once a rewind to tick T is seen, EVERY earlier-logged event at tick >= T
+    is abandoned, including the part that was never replayed -- the branch
+    was cut at T, so nothing after T on it survives.
+
+    Mutates the envelopes in place, adding `_branch`.
+    """
+    for envelope in envelopes:
+        envelope["_branch"] = BRANCH_KEPT
+
+    highest = None
+    for index, envelope in enumerate(envelopes):
+        tick = _envelope_tick(envelope)
+        if (envelope.get("event_type") == "session_started"
+                and highest is not None and tick < highest):
+            for earlier in envelopes[:index]:
+                if _envelope_tick(earlier) >= tick:
+                    earlier["_branch"] = BRANCH_ABANDONED
+        highest = tick if highest is None else max(highest, tick)
+
+
+def _tag_saved(envelopes):
+    """Mark which events were still unsaved when play stopped.
+
+    Reloading an older save is detectable after the fact, because game time
+    runs backwards (see _tag_branches). Quitting WITHOUT saving is not: the
+    log just stops, exactly as it would after a clean save. The only way to
+    tell them apart is a positive record of saves, which is what the Lua
+    script's `world_saved` events are.
+
+    The rule is simply file order: everything logged up to and including the
+    last observed save was written to disk, everything after it was not.
+    Events after the final save are `saved=False` -- provisional. They are
+    NOT abandoned: while a game is running they are just the current
+    session's play, not yet saved and perfectly real. They only turn out to
+    be fiction if the player quits without saving and the fort is later
+    reloaded from an earlier point, at which point _tag_branches marks them
+    abandoned on its own.
+
+    Logs from before `world_saved` existed contain no save markers at all,
+    and get `saved=None` (unknown) rather than False -- otherwise every
+    historic log would read as entirely unsaved, which is a claim the data
+    does not support.
+
+    Mutates the envelopes in place, adding `_saved`.
+    """
+    last_save = None
+    for index, envelope in enumerate(envelopes):
+        if envelope.get("event_type") == "world_saved":
+            last_save = index
+
+    for index, envelope in enumerate(envelopes):
+        if last_save is None:
+            envelope["_saved"] = None
+        else:
+            envelope["_saved"] = index <= last_save
+
+
+def _read_envelopes(session_files, include_abandoned=False):
     envelopes = []
     for file_path in session_files:
+        source = Path(file_path).name
+        from_this_file = []
         # DF unit names can contain non-UTF-8 bytes (leftover CP437-era
         # special characters from DF's internal string encoding) inside
         # otherwise-valid JSON. errors="replace" swaps just those bytes for
@@ -394,12 +504,28 @@ def _read_envelopes(session_files):
             for raw_line in f:
                 envelope = schema.parse_line(raw_line)
                 if envelope is not None:
-                    envelopes.append(envelope)
+                    # Provenance. Once several files load as one fort, "which
+                    # file did this come from" stops being answerable, and it
+                    # is the first question every duplicate/gap investigation
+                    # needs -- it separates save-overlap duplicates from
+                    # DFHack's re-reported deaths, which look identical
+                    # otherwise.
+                    envelope["_source_file"] = source
+                    from_this_file.append(envelope)
+        # Both run before the sort, while file order still means process
+        # order -- which is the only thing either of them can read.
+        _tag_branches(from_this_file)
+        _tag_saved(from_this_file)
+        envelopes.extend(from_this_file)
+
     # Sort before de-duplicating: "the first death wins" has to mean first in
     # GAME time, not first in file order. Once several files are read as one
     # fort they arrive in filename order, which is unrelated to chronology.
     envelopes.sort(key=lambda e: (e.get("year", 0), e.get("tick", 0)))
-    return _drop_repeat_events(envelopes)
+    envelopes = _drop_repeat_events(envelopes)
+    if include_abandoned:
+        return envelopes
+    return [e for e in envelopes if e.get("_branch") != BRANCH_ABANDONED]
 
 
 def _build_event_dataframes(envelopes):
@@ -410,7 +536,16 @@ def _build_event_dataframes(envelopes):
         parser = schema.EVENT_PARSERS.get(event_type)
         if parser is None:
             continue  # not yet supported by schema.py (future phase-4 type)
-        rows_by_type.setdefault(event_type, []).append(parser(envelope))
+        row = parser(envelope)
+        # Carried alongside the parsed payload rather than through the
+        # parsers, so every event type gets provenance without each schema
+        # parser having to know about it. The analysis path needs this as
+        # much as the narrative one -- a survival curve fitted over an
+        # abandoned branch is wrong in a way nothing else would reveal.
+        row["source_file"] = envelope.get("_source_file")
+        row["branch"] = envelope.get("_branch", BRANCH_KEPT)
+        row["saved"] = envelope.get("_saved")
+        rows_by_type.setdefault(event_type, []).append(row)
 
     return {
         event_type: pd.DataFrame(rows)
@@ -535,7 +670,7 @@ def _backfill_payload_names(payload, creature_names, creature_plurals):
     return payload
 
 
-def load_timeline(path):
+def load_timeline(path, include_abandoned=False):
     """Every event in chronological order, as one dataframe.
 
     The per-event-type dataframes load_sessions() returns are the right
@@ -548,9 +683,21 @@ def load_timeline(path):
     so flattening them into one table gives a very wide, mostly-empty
     frame; narrative code wants each event's own fields intact anyway.
 
-    Columns: absolute_tick, year, season, tick, event_type, payload.
+    Columns: absolute_tick, year, season, tick, event_type, payload,
+    source_file, branch.
+
+    `source_file` is which log the event was read from, which stops being
+    obvious the moment several files load as one fort. `branch` is "kept"
+    or "abandoned" -- see _tag_branches. Abandoned events are events a
+    later reload threw away, so they are EXCLUDED by default: they did not
+    happen in the history this fort actually has, and narrating them is the
+    bug this exists to fix. Pass include_abandoned=True to get them back
+    (they are still in the log files either way -- nothing is ever
+    deleted), which is what a "history the world does not remember" view
+    would want.
     """
-    envelopes = _read_envelopes(_find_session_files(path))
+    envelopes = _read_envelopes(_find_session_files(path),
+                                include_abandoned=include_abandoned)
     creature_names = load_creature_names(path)
     creature_plurals = load_creature_names(path, form="name_plural")
     rows = [
@@ -566,10 +713,15 @@ def load_timeline(path):
                 e["payload"] if isinstance(e["payload"], dict) else {},
                 creature_names, creature_plurals,
             ),
+            "source_file": e.get("_source_file"),
+            "branch": e.get("_branch", BRANCH_KEPT),
+            "saved": e.get("_saved"),
         }
         for e in envelopes
     ]
-    timeline = pd.DataFrame(rows, columns=["tick", "year", "season", "event_type", "payload"])
+    timeline = pd.DataFrame(rows, columns=["tick", "year", "season", "event_type",
+                                           "payload", "source_file", "branch",
+                                           "saved"])
     if timeline.empty:
         timeline["absolute_tick"] = []
         return timeline
@@ -746,6 +898,20 @@ def split_sessions(timeline):
         elif next_start is not None:
             stop = next_start
 
+        # Events sitting BETWEEN the previous session's end marker and this
+        # session's start. Easy to assume cannot exist -- a fort is not
+        # being played between sessions -- but once a fort's several log
+        # files are read as one timeline and sorted by game time, the
+        # markers from different files interleave, and one file's events
+        # land inside another file's gap. Measured on the real Region4
+        # fort: 1,034 events, 5% of its history, previously dropped here
+        # without a trace. `source_file` is what makes them explicable.
+        if start > covered_until:
+            gap = _make(timeline.iloc[covered_until:start],
+                        "Unmarked history", False)
+            if gap:
+                sessions.append(gap)
+
         entry = _make(timeline.iloc[start:stop], f"Session {n + 1}", complete)
         if entry:
             sessions.append(entry)
@@ -834,9 +1000,15 @@ def build_survival_table(arrivals_df, deaths_df, observed_until_tick=None):
     return table[table["duration"] >= 0].reset_index(drop=True)
 
 
-def load_sessions(path):
+def load_sessions(path, include_abandoned=False):
     """Load one session .jsonl file, or a directory of session_*.jsonl
     files, into a dict of dataframes.
+
+    Every frame carries `source_file` and `branch` columns. Events from
+    playthroughs a later reload abandoned are excluded by default -- see
+    load_timeline for why, and note it matters more here: `duration` feeds
+    the survival analysis, and a dwarf who died only in a branch that was
+    thrown away is not a death this fort ever had.
 
     Returns a dict with:
     - one entry per raw event type present (e.g. "unit_arrival", "unit_death")
@@ -850,7 +1022,7 @@ def load_sessions(path):
     has it filled in from there -- see load_creature_names().
     """
     session_files = _find_session_files(path)
-    envelopes = _read_envelopes(session_files)
+    envelopes = _read_envelopes(session_files, include_abandoned=include_abandoned)
     dataframes = _build_event_dataframes(envelopes)
 
     creature_names = load_creature_names(path)
