@@ -1,0 +1,37 @@
+{
+  "_comment": [
+    "Hand-written grouping for logs that cannot identify themselves.",
+    "",
+    "These six files are ONE fort. They are separate only because the logger",
+    "used to name each log after the save folder, and Dwarf Fortress changes",
+    "that on every save-as and every autosave. Logs written by the current",
+    "script carry their own fort identity and group automatically -- this",
+    "file is only needed for logs written before that.",
+    "",
+    "Evidence they are the same fort: the six share named units by unit id",
+    "(e.g. session_autosave_2 and session_region4 share 18 identical",
+    "unit_id/name pairs, including Olin Shorastthum \"Wiremuscle\",",
+    "Spearmaster), and form a single connected group by that measure.",
+    "session_region2 shares NOTHING with any of them and is correctly left",
+    "out -- it is a different world, years 63-64 rather than 113-116.",
+    "",
+    "Note these files overlap in time rather than sitting end to end, and 11",
+    "units are reported dead in two of them at different ticks. That is not",
+    "a contradiction to resolve here: ingest.py keeps only each unit's first",
+    "death (see _drop_repeat_deaths), because DFHack re-reports a death when",
+    "a corpse is still on the map at load time."
+  ],
+  "groups": [
+    {
+      "label": "Region4 fort (years 113-116, stitched)",
+      "files": [
+        "session_region4.jsonl",
+        "session_autosave_2.jsonl",
+        "session_drain.jsonl",
+        "session_gabbro_floodgate.jsonl",
+        "session_dig.jsonl",
+        "session_autosave_1.jsonl"
+      ]
+    }
+  ]
+}

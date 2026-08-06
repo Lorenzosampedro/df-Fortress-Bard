@@ -97,6 +97,45 @@ def _scan_session_file(session_file):
     return identity, count
 
 
+FORT_GROUPS_FILE = "fort_groups.json"
+
+
+def _load_fort_groups(directory):
+    """Hand-written groupings for logs that can't identify themselves.
+
+    Logs written before sessions recorded their fort identity have an empty
+    `session_started` payload, so nothing in them says which fort they
+    belong to and no amount of inference is safe -- guessing wrong splices
+    two forts into one timeline. This file is how a human states the answer.
+
+    Shape: {"groups": [{"label": str, "files": [names...]}]}. Paths are
+    relative to the log directory. Unknown files are ignored rather than
+    erroring, so deleting a log doesn't break the manifest.
+
+    Only needed for legacy logs. Anything the current script writes carries
+    its own identity and groups without help.
+    """
+    manifest = Path(directory) / FORT_GROUPS_FILE
+    if not manifest.is_file():
+        return []
+    try:
+        with open(manifest, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, ValueError):
+        return []
+
+    groups = []
+    for index, group in enumerate(payload.get("groups") or []):
+        files = [Path(directory) / name for name in group.get("files") or []]
+        files = [f for f in files if f.is_file()]
+        if files:
+            groups.append({
+                "label": group.get("label") or f"group {index + 1}",
+                "files": files,
+            })
+    return groups
+
+
 def list_log_sources(path):
     """Session logs grouped by the fort they belong to, newest activity first.
 
@@ -115,8 +154,35 @@ def list_log_sources(path):
     path = Path(path)
     session_files = sorted(path.glob("session_*.jsonl")) if path.is_dir() else [path]
 
+    # A manifest overrides identity-based grouping, because it's the only
+    # thing that can speak for logs that carry no identity at all.
+    manual_groups = _load_fort_groups(path if path.is_dir() else path.parent)
+    claimed = {f for group in manual_groups for f in group["files"]}
+
     sources = {}
+    for index, group in enumerate(manual_groups):
+        events = 0
+        modified = 0.0
+        identity = {}
+        for session_file in group["files"]:
+            file_identity, count = _scan_session_file(session_file)
+            events += count
+            modified = max(modified, session_file.stat().st_mtime)
+            identity = {**file_identity, **identity}
+        if events:
+            key = f"manual:{index}"
+            sources[key] = {
+                "key": key,
+                "identity": identity,
+                "files": list(group["files"]),
+                "events": events,
+                "modified": modified,
+                "label": group["label"],
+            }
+
     for session_file in session_files:
+        if session_file in claimed:
+            continue
         identity, count = _scan_session_file(session_file)
         if count == 0:
             continue  # empty or unreadable; nothing to offer
@@ -138,7 +204,10 @@ def list_log_sources(path):
         source["identity"] = {**identity, **source["identity"]}
 
     for source in sources.values():
-        source["label"] = _fort_label(source)
+        # A manifest label is a human's answer; never overwrite it.
+        source.setdefault("label", None)
+        if not source["label"]:
+            source["label"] = _fort_label(source)
 
     return sorted(sources.values(), key=lambda s: -s["modified"])
 
@@ -254,6 +323,45 @@ def _backfill_race_names(df, creature_names, creature_plurals=None):
     return df
 
 
+def _drop_repeat_deaths(envelopes):
+    """Keep only the first death logged for any given unit.
+
+    A unit can be reported dead more than once. DFHack's
+    manageUnitDeathEvent (EventManager.cpp:756) only fires when a unit
+    leaves the `livingUnits` set it maintains *per DFHack process*: at load
+    it walks every unit, and a corpse still on the map counts as active, so
+    it gets re-added as living and fires a second death when it is finally
+    removed. Quitting and reloading is enough to produce this -- no
+    save-scumming required, though replaying a reloaded save does it too.
+
+    Measured on real logs: 7 units in one fort's single log file, plus 11
+    more once its other logs were included. region2, played in fewer
+    sittings, had none -- which is why this went unnoticed.
+
+    It matters because `duration` (arrival -> death) is what the survival
+    analysis fits, and a death re-reported a year late silently stretches
+    that unit's lifetime. The first report is the real one: the unit was
+    already dead for every later one.
+
+    Deliberately done here, on the envelopes, so both load paths
+    (load_timeline for narrative, load_sessions for analysis) get the same
+    history -- a dwarf who dies twice in the account is just as wrong as one
+    who dies twice in the survival table.
+    """
+    seen = set()
+    kept = []
+    for envelope in envelopes:
+        if envelope.get("event_type") == "unit_death":
+            payload = envelope.get("payload")
+            unit_id = payload.get("unit_id") if isinstance(payload, dict) else None
+            if unit_id is not None:
+                if unit_id in seen:
+                    continue
+                seen.add(unit_id)
+        kept.append(envelope)
+    return kept
+
+
 def _read_envelopes(session_files):
     envelopes = []
     for file_path in session_files:
@@ -267,7 +375,11 @@ def _read_envelopes(session_files):
                 envelope = schema.parse_line(raw_line)
                 if envelope is not None:
                     envelopes.append(envelope)
-    return envelopes
+    # Sort before de-duplicating: "the first death wins" has to mean first in
+    # GAME time, not first in file order. Once several files are read as one
+    # fort they arrive in filename order, which is unrelated to chronology.
+    envelopes.sort(key=lambda e: (e.get("year", 0), e.get("tick", 0)))
+    return _drop_repeat_deaths(envelopes)
 
 
 def _build_event_dataframes(envelopes):

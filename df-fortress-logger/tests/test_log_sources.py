@@ -20,12 +20,18 @@ import pytest
 from analysis.ingest import list_log_sources
 
 
-def write_log(directory, name, identity, events=3):
-    """One session log: a session_started carrying `identity`, then events."""
+def write_log(directory, name, identity, events=3, first_unit=0):
+    """One session log: a session_started carrying `identity`, then events.
+
+    `first_unit` keeps unit ids distinct between files. Reusing them makes
+    the deaths look like the same unit reported twice, which ingest
+    deliberately collapses (see _drop_repeat_deaths) -- so a fixture that
+    reuses ids is testing the de-duplicator, not the grouping.
+    """
     lines = [{"tick": 1, "year": 100, "season": "spring",
               "event_type": "session_started", "payload": identity}]
     lines += [{"tick": 10 + i, "year": 100, "season": "spring",
-               "event_type": "unit_death", "payload": {"unit_id": i}}
+               "event_type": "unit_death", "payload": {"unit_id": first_unit + i}}
               for i in range(events)]
     path = directory / f"session_{name}.jsonl"
     path.write_text(
@@ -132,10 +138,167 @@ def test_a_grouped_fort_loads_as_one_timeline(tmp_path):
     produces -- otherwise the fort is still read one fragment at a time."""
     from analysis.ingest import load_timeline
 
-    write_log(tmp_path, "region4", FORT, events=5)
-    write_log(tmp_path, "autosave_1", FORT, events=3)
+    write_log(tmp_path, "region4", FORT, events=5, first_unit=0)
+    write_log(tmp_path, "autosave_1", FORT, events=3, first_unit=100)
     (source,) = list_log_sources(tmp_path)
 
     timeline = load_timeline(source["files"])
 
     assert len(timeline) == source["events"]
+
+
+# ------------------------------------------------------------------
+# Manual grouping, for logs that can't identify themselves
+# ------------------------------------------------------------------
+
+def write_manifest(directory, label, files):
+    (directory / "fort_groups.json").write_text(
+        json.dumps({"groups": [{"label": label, "files": files}]}),
+        encoding="utf-8")
+
+
+def test_a_manifest_groups_logs_that_carry_no_identity(tmp_path):
+    """The real case: six legacy files, one fort, nothing in them saying so."""
+    write_log(tmp_path, "region4", {}, first_unit=0)
+    write_log(tmp_path, "autosave_1", {}, first_unit=100)
+    write_log(tmp_path, "dig", {}, first_unit=200)
+    write_manifest(tmp_path, "Region4 fort",
+                   ["session_region4.jsonl", "session_autosave_1.jsonl",
+                    "session_dig.jsonl"])
+
+    (source,) = list_log_sources(tmp_path)
+
+    assert source["label"] == "Region4 fort"
+    assert len(source["files"]) == 3
+
+
+def test_a_manifest_does_not_swallow_unrelated_logs(tmp_path):
+    """region2 is a different world and must stay its own source even when
+    a manifest is present."""
+    write_log(tmp_path, "region4", {}, first_unit=0)
+    write_log(tmp_path, "region2", {}, first_unit=100)
+    write_manifest(tmp_path, "Region4 fort", ["session_region4.jsonl"])
+
+    labels = {s["label"] for s in list_log_sources(tmp_path)}
+
+    assert labels == {"Region4 fort", "region2"}
+
+
+def test_a_manifest_naming_a_missing_file_still_works(tmp_path):
+    """Deleting a log shouldn't break the manifest that mentions it."""
+    write_log(tmp_path, "region4", {})
+    write_manifest(tmp_path, "Region4 fort",
+                   ["session_region4.jsonl", "session_gone.jsonl"])
+
+    (source,) = list_log_sources(tmp_path)
+
+    assert len(source["files"]) == 1
+
+
+def test_a_corrupt_manifest_is_ignored_rather_than_fatal(tmp_path):
+    write_log(tmp_path, "region4", {})
+    (tmp_path / "fort_groups.json").write_text("{not json", encoding="utf-8")
+
+    assert len(list_log_sources(tmp_path)) == 1
+
+
+# ------------------------------------------------------------------
+# Repeat deaths -- DFHack reports some units dead more than once
+# ------------------------------------------------------------------
+
+def death(unit_id, year, tick, name="Urist"):
+    return {"tick": tick, "year": year, "season": "spring",
+            "event_type": "unit_death",
+            "payload": {"unit_id": unit_id, "name": name, "race": 100}}
+
+
+def write_events(directory, name, events):
+    path = directory / f"session_{name}.jsonl"
+    path.write_text("\n".join(json.dumps(e) for e in events) + "\n",
+                    encoding="utf-8")
+    return path
+
+
+def test_a_unit_reported_dead_twice_dies_once(tmp_path):
+    """DFHack's manageUnitDeathEvent tracks living units per PROCESS, so a
+    corpse still on the map at load is re-added as living and fires a second
+    death when it's finally removed. Real logs had 7 of these in one file."""
+    from analysis.ingest import load_sessions
+
+    write_events(tmp_path, "fort", [death(288, 113, 1000), death(288, 115, 9000)])
+
+    deaths = load_sessions(tmp_path)["deaths"]
+
+    assert len(deaths) == 1
+
+
+def test_the_first_death_is_the_one_kept(tmp_path):
+    """The later report is of a unit that was already dead. Keeping it would
+    stretch that unit's lifetime by however long the corpse lingered --
+    which is exactly what the survival analysis measures."""
+    from analysis.ingest import load_sessions
+
+    write_events(tmp_path, "fort", [death(288, 115, 9000), death(288, 113, 1000)])
+
+    deaths = load_sessions(tmp_path)["deaths"]
+
+    assert deaths.iloc[0]["year"] == 113
+
+
+def test_first_means_first_in_game_time_not_in_file_order(tmp_path):
+    """Once several files load as one fort they arrive in filename order,
+    which has nothing to do with chronology."""
+    from analysis.ingest import load_sessions
+
+    write_events(tmp_path, "a_later", [death(288, 115, 9000)])
+    write_events(tmp_path, "b_earlier", [death(288, 113, 1000)])
+
+    deaths = load_sessions(tmp_path)["deaths"]
+
+    assert len(deaths) == 1
+    assert deaths.iloc[0]["year"] == 113
+
+
+def test_different_units_are_not_collapsed(tmp_path):
+    from analysis.ingest import load_sessions
+
+    write_events(tmp_path, "fort", [death(1, 113, 1000), death(2, 113, 1001)])
+
+    assert len(load_sessions(tmp_path)["deaths"]) == 2
+
+
+def test_deaths_without_a_unit_id_are_left_alone():
+    """A death with no unit_id can't be matched to any other, so it must
+    pass through rather than being collapsed into the previous one.
+
+    Tested against the de-duplicator directly, not through load_sessions:
+    the wider pipeline requires unit_id for other reasons, and every log the
+    Lua script writes has one. This pins the de-duplicator's own rule
+    without claiming the pipeline supports id-less deaths.
+    """
+    from analysis.ingest import _drop_repeat_deaths
+
+    envelopes = [
+        {"year": 113, "tick": 1, "event_type": "unit_death",
+         "payload": {"name": "Nameless"}},
+        {"year": 113, "tick": 2, "event_type": "unit_death",
+         "payload": {"name": "Other"}},
+    ]
+
+    assert len(_drop_repeat_deaths(envelopes)) == 2
+
+
+def test_non_death_events_are_never_dropped():
+    """The de-duplicator sees every event, so it has to be inert for
+    everything that isn't a death -- including repeated combat reports,
+    which legitimately recur."""
+    from analysis.ingest import _drop_repeat_deaths
+
+    envelopes = [
+        {"year": 113, "tick": 1, "event_type": "combat_strike",
+         "payload": {"report_id": 1}},
+        {"year": 113, "tick": 1, "event_type": "combat_strike",
+         "payload": {"report_id": 1}},
+    ]
+
+    assert len(_drop_repeat_deaths(envelopes)) == 2

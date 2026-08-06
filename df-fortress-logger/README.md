@@ -461,6 +461,13 @@ attributed and stay listed separately; the picker shows event counts so a
 fragment looks like one, and the app says so on startup if the log it
 opened appears to be part of a much larger one.
 
+For legacy logs, `logs/raw/fort_groups.json` states the answer by hand —
+`{"groups": [{"label": ..., "files": [...]}]}`, paths relative to the log
+directory. Nothing infers this: guessing wrong splices two forts into one
+timeline, which is worse than leaving them apart. A missing or corrupt
+manifest is ignored rather than fatal, and files it doesn't mention are
+still listed on their own.
+
 - **Liner notes** — a curated, chronological account of the session you
   pick from the sidebar. Curated, not a dump: a real session is ~90%
   combat spam, so each fight collapses into a blow count, a roster of who

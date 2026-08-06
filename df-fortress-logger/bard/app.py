@@ -343,6 +343,12 @@ class BardApp(App):
 
     def _build_charts(self):
         container = self.query_one("#charts", ScrollableContainer)
+        # Clear first: this runs again on every fort switch, and mounting
+        # without removing appends the new fort's charts BELOW the old ones,
+        # leaving the previous fort's data at the top of the pane. It looked
+        # correct until logs became switchable, because the container was
+        # only ever built once into an empty pane.
+        container.remove_children()
         built = charts_module.build_all(self.dataframes, self.survival)
         if not built:
             container.mount(Static("No chartable data in this log yet."))

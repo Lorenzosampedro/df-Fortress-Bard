@@ -5,6 +5,22 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **The same unit can be reported dead more than once, and it silently
+  corrupts survival analysis.** `manageUnitDeathEvent`
+  (`EventManager.cpp:756`) only fires when a unit leaves the `livingUnits`
+  set DFHack keeps **per process**. At load it walks every unit, and a
+  corpse still on the map counts as *active*, so it gets re-added as living
+  and fires a second death when it is finally removed. Quitting and
+  reloading is enough — no save-scumming needed, though replaying a
+  reloaded save produces it too. Measured: **7 units in one fort's single
+  log file**, 11 more once its other logs were included, gaps of 179k–738k
+  ticks (0.4–1.8 in-game years) between the two reports. A shorter-played
+  fort (region2) had none, which is why it went unnoticed. This matters
+  because `duration` (arrival → death) is what `lifelines` fits, and a death
+  re-reported a year late stretches that unit's lifetime by exactly that
+  much. `analysis/ingest.py::_drop_repeat_deaths` keeps each unit's FIRST
+  death — the unit was already dead for every later report — and does it on
+  the envelopes so the narrative and the analysis get the same history.
 - **`json.encode` writes fractional numbers using the machine's LOCALE
   decimal separator, producing invalid JSON.** On a Spanish-locale Windows
   box, `37.815` came out as `37,815`, and Python's `json.loads` rejects the
