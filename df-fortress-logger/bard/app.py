@@ -459,9 +459,39 @@ class BardApp(App):
         self.notify(f"Saved to {notes_path.parent}")
 
 
+# Events that mean "the logger was running", not "something happened in the
+# fort". A session containing only these is a stub.
+_EMPTY_SESSION_EVENTS = frozenset({
+    "session_started", "session_ended", "world_saved", "bard_requested",
+    "report_attribution",
+})
+
+
 def load_timeline_sessions(timeline):
+    """The sessions worth offering in the picker.
+
+    Reloading the Lua script starts a new session, so a stretch of
+    development leaves behind a run of 1-2 event stubs -- 13 of 27 sessions
+    on the Dangledmines fort, each holding nothing but its own markers.
+    They aren't wrong, they're just not sittings anyone wants to hear about.
+
+    Filtered HERE rather than in split_sessions, which guarantees every
+    event lands in exactly one session and is tested on that. This drops
+    nothing: the timeline, attribution, unit names and dataframes are all
+    built from the whole fort before this runs, so a hidden stub's events
+    still reach the analysis. It only decides what the list offers.
+    """
     from analysis.ingest import split_sessions
-    return split_sessions(timeline)
+
+    sessions = split_sessions(timeline)
+    worth_showing = [
+        s for s in sessions
+        if not set(s["events"]["event_type"]).issubset(_EMPTY_SESSION_EVENTS)
+    ]
+    # A fort whose every session is a stub (a fresh embark, or a log that
+    # only ever recorded markers) would otherwise render an empty picker
+    # and no account at all. Showing the stubs beats showing nothing.
+    return worth_showing or sessions
 
 
 def find_default_log():
