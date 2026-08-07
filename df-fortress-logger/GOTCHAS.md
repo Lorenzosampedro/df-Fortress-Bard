@@ -5,6 +5,60 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **`getReadableDescription()` returns an artifact's NAME and nothing
+  else — the one case where you most want the rest.** Its helper
+  `get_base_desc` (DFHack `library/modules/Items.cpp:751-758`) tries three
+  things in order: book title, artifact name, then
+  `Items::getDescription(item, 0, true)`. The artifact branch `return`s, so
+  the third line is unreachable for any artifact:
+  ```cpp
+  if (auto artifact = get_artifact(item); artifact && artifact->name.has_name)
+      return translateName(...) + ", " + translateName(...) + " (" + type + ")";
+  return Items::getDescription(item, 0, true);   // not reached
+  ```
+  The docs say only "a string generally fit to usefully describe the item
+  to the player", which is true and gives no hint of the branch. Six real
+  artifacts were logged as `"Dolil Tokthat, The Locks of Scorning (Crown)"`
+  — no material, no quality markers, no decorations — and nothing looked
+  broken, because a name *is* a description. Log **both**:
+  `getReadableDescription()` for the name the player knows it by, and
+  `getDescription(item, 0, true)` for the decorated form.
+- **The flavour prose ("menaces with spikes of steel") is generated into a
+  UI buffer on demand and cannot be read from an event hook.** DF composes
+  it into `main_interface.view_sheets` only when the player opens the item
+  sheet; before that the field is empty. DFHack's own `markdown.lua` gets
+  it by writing `df.global.gps.mouse_x/mouse_y` and firing
+  `gui.simulateInput(screen, '_MOUSE_L')` three times to walk the tabs —
+  a screen-scraper, with hardcoded offsets its own comment admits may
+  "change with DF updates/patches". That is unusable from a hook: the
+  synthetic clicks land on whatever the player is actually looking at.
+  **The facts behind the prose are plain fields, though**, so capture those
+  and compose the sentence in Python: `item_constructed.improvements`
+  (`df.item.xml:1462`) — one improvement ≈ one clause (`BANDS` → "encircled
+  with bands of X", `SPIKES` → "menaces with spikes of X"). Statues, slabs
+  and figurines are easier still: they each carry a plain `description`
+  string field (`df.item.xml:1539/1546/1612`) that DF already wrote.
+- **Reading a field a DF class doesn't declare RAISES — it does not return
+  nil — so `if item.improvements then` is not a guard.** For a
+  non-`item_constructed` item that line *is* the crash it was meant to
+  prevent. Guard by class instead: `df.item_constructed:is_instance(item)`.
+  - The failure mode is worse than a crash, because writes that already
+    happened stay written. An error partway through a handler aborts the
+    rest silently: `artifact_creation` was written first and landed fine,
+    the `artifact_image` write below it never ran, and the log showed a
+    plausible artifact with no engraved scene. **6 `artifact_creation`
+    events, 0 `artifact_image`.** When one event type is mysteriously
+    absent while a related one is present, suspect a raise in the shared
+    handler, not a missing hook. Order writes so the cheap, certain ones
+    don't mask a failure in what follows — or wrap the risky part in
+    `pcall`.
+  - The specific wrong field: `itemimprovement_art_imagest` nests its ids
+    one level deeper than it looks. `df.item.xml:258-265` declares
+    `<compound name='image'>` holding `id` and `subid`, and the base
+    `itemimprovement` class declares no `id` at all — so it is
+    `imp.image.id` / `imp.image.subid`, never `imp.id`. The stray "not a
+    compound" note in the XML refers to DF's own memory layout, not to how
+    df-structures exposes it.
 - **A fort has two names, and the obvious one is the wrong one.**
   `plotinfo.main.fortress_entity` (`original-name='your_site_civ'`) is the
   **group of dwarves**; `plotinfo.main.fortress_site` (`original-name=

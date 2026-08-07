@@ -103,10 +103,38 @@ to artifacts before logging. Payload: `item_id`, `item_type`,
 `item_subtype` (raw subtype int — resolving to a readable name is left to
 Python, same "Lua stays dumb" principle as arrival classification),
 `creator_hf_id` (a **historical figure** id, not a unit id — from
-`item:getMaker()`), `quality`, `description` (the full translated/decorated
-description string, via `dfhack.items.getReadableDescription()` — this is
-the item's *name*, e.g. "Dolil Tokthat, The Locks of Scorning (Crown)",
-not the engraved scene described below).
+`item:getMaker()`), `quality`, `description` (via
+`dfhack.items.getReadableDescription()` — this is the item's *name*, e.g.
+"Dolil Tokthat, The Locks of Scorning (Crown)", not the engraved scene
+described below).
+
+Since **phase 8** it also carries what that name was hiding. For an
+artifact — and only for an artifact — `getReadableDescription()` returns
+the name and stops, because its helper short-circuits on the artifact
+branch before reaching the decorated description (see GOTCHAS). So the
+payload adds: `decorated_description` (`dfhack.items.getDescription(item,
+0, true)`, the item-description string with quality and improvement
+markers), `material` (via `dfhack.matinfo.decode(item)`), `improvements`,
+and `art_description`.
+
+`improvements` is a list, one entry per decoration on the item, each with
+`type` (the `improvement_type` enum name — `BANDS`, `SPIKES`, `COVERED`,
+`RINGS_HANGING`, …), plus `material`, `maker_hf_id` and `quality` where
+DF recorded them, `specific_type` for `ITEMSPECIFIC`, and
+`written_content_ids` for `WRITING`/`PAGES`. **These are the facts DF's own
+flavour prose is generated from** — one improvement is roughly one clause
+of "This object menaces with spikes of steel. It is encircled with bands of
+rope reed cloth." That sentence itself can't be captured: DF composes it
+into a UI buffer only when the player opens the item sheet, and the only
+way to read it is to fake mouse clicks (which is what DFHack's own
+`markdown.lua` does). Logging the structured facts instead keeps to this
+project's "Lua stays dumb" rule, and means `bard/curate.py` can rewrite the
+phrasing later without replaying a fort.
+
+`art_description` is prose DF *did* already write and store, for the three
+item classes that keep it as a plain string field rather than generating
+it: statues, figurines (an `art_string`) and slabs (the engraved
+`memorial`). Absent on everything else.
 
 **`artifact_image`** (from the same `onItemCreated` handler, fired
 alongside `artifact_creation` when present) — the engraved/decorated
@@ -116,7 +144,17 @@ description: `item.improvements` → the entry where
 `imp:getType() == ART_IMAGE` → `art_image_chunk`/`art_image`
 (`elements`/`properties`/`event`). Only covers items whose image comes
 via `.improvements` (weapons, armor, crowns, etc.) — statues/figurines
-carry an `.image` field directly instead, not yet handled. Payload:
+carry an `.image` field directly instead, not yet handled.
+
+**Never actually fired before phase 8.** The traversal read `imp.id`, but
+`itemimprovement_art_imagest` nests those ids one level deeper
+(`imp.image.id`), and reading an undeclared field raises in DFHack Lua
+rather than returning nil. Because `artifact_creation` is written *first*,
+the raise aborted the handler after the creation event had already landed
+— so the logs show 6 `artifact_creation` and 0 `artifact_image`, with
+nothing to suggest anything had gone wrong. Any artifact created before
+phase 8 has permanently lost its engraved scene; there's no backfill,
+since the event fires only at creation. Payload:
 `item_id`, `elements` (rendered text per depicted subject, e.g. `["a
 lion", "a dwarf"]`), `properties` (rendered verb text, e.g. `["killing"]`
 — matches up with `elements` by position/index, not resolved further
@@ -679,3 +717,19 @@ Built in phases:
    double-count closed, and job-cancel spam plus blow-by-blow mechanics
    rejected explicitly rather than by omission, (c) ✅ docs.
    **Unverified in-game** — the Lua has not been run since the change.
+8. 🟡 Artifact descriptions — artifacts were logged with a name and nothing
+   else. Three separate silent failures: `getReadableDescription()`
+   short-circuits on artifacts and never reaches the decorated description;
+   the `artifact_image` traversal read a field that doesn't exist at that
+   level, raising mid-handler *after* `artifact_creation` had been written
+   (6 creations logged, 0 images); and only the first `ART_IMAGE`
+   improvement was read, so every band, spike and encrustation was dropped.
+   ✅ `improvements`/`material`/`decorated_description`/`art_description` on
+   the payload, the image traversal fixed, and `bard/curate.py` composing
+   the decoration prose DF only ever writes into its own UI.
+   **Unverified in-game.** Deferred: an artifact census over
+   `df.global.world.artifacts.all` — `onItemCreated` explicitly skips
+   traders, migrants and invaders, so imported artifacts never fire it at
+   all, and nothing predating the logger is covered either. That census is
+   the natural first piece of the planned "state of the fort" overview
+   rather than a standalone errand.

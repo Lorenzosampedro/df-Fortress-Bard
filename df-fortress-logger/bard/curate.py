@@ -282,6 +282,69 @@ def _fmt_unit_death(payload):
     return line + "."
 
 
+# One clause per decoration, keyed by the improvement_type enum name the
+# Lua script logs. This is the half of the job DF does inside its own item
+# sheet -- it turns the same structured facts into "This object menaces with
+# spikes of steel". The prose is generated on demand into a UI buffer and
+# can't be read from an event hook (see fortress-logger.lua's note on
+# improvements_of), so the facts come across structured and the sentence is
+# composed here. That also means the phrasing below can be rewritten any
+# time without replaying a fort -- the log holds the facts, not the wording.
+#
+# Participial form ("encircled", not "it is encircled") so several chain
+# cleanly off one "Made of steel, ...".
+# ART_IMAGE is deliberately absent: the engraved scene is far richer than a
+# clause and gets its own artifact_image event and formatter.
+_IMPROVEMENT_CLAUSES = {
+    "BANDS": "encircled with bands of {material}",
+    "SPIKES": "menacing with spikes of {material}",
+    "COVERED": "encrusted with {material}",
+    "RINGS_HANGING": "hung with rings of {material}",
+    "THREAD": "threaded with {material}",
+    "CLOTH": "covered in {material}",
+    "SEWN_IMAGE": "sewn with an image in {material}",
+    "ILLUSTRATION": "illustrated in {material}",
+    "INSTRUMENT_PIECE": "fitted with pieces of {material}",
+    "COLORATION": "colored with {material}",
+    "WRITING": "inscribed with writing",
+    "PAGES": "bound with pages",
+    "IMAGE_SET": "set with images",
+}
+
+
+def _improvement_clauses(improvements):
+    """Decoration clauses, in the order DF stored them, without repeats.
+
+    DF routinely records several improvements of the same type and material
+    on one item (three separate bands of the same cloth). Listing each would
+    read as a stutter -- "encircled with bands of pig tail cloth, encircled
+    with bands of pig tail cloth" -- so identical clauses collapse to one.
+    Same type in DIFFERENT materials stays separate: that's a real detail.
+    """
+    clauses = []
+    for improvement in improvements or []:
+        if not isinstance(improvement, dict):
+            continue
+        template = _IMPROVEMENT_CLAUSES.get(improvement.get("type"))
+        if template is None:
+            # ITEMSPECIFIC names the part it added (a handle, rollers); every
+            # other unmapped type is either ART_IMAGE or something a future
+            # DF version introduced, and is better skipped than guessed at.
+            if improvement.get("type") != "ITEMSPECIFIC":
+                continue
+            part = str(improvement.get("specific_type") or "part").lower()
+            template = f"fitted with a {part.replace('_', ' ')}"
+            if improvement.get("material"):
+                template += " of {material}"
+        material = improvement.get("material")
+        if "{material}" in template and not material:
+            continue  # a clause naming a material it doesn't have says nothing
+        clause = template.format(material=material)
+        if clause not in clauses:
+            clauses.append(clause)
+    return clauses
+
+
 def _fmt_artifact_creation(payload):
     description = payload.get("description")
     if not description:
@@ -290,7 +353,31 @@ def _fmt_artifact_creation(payload):
     quality = payload.get("quality")
     if quality is not None:
         line += f" (quality {quality})"
-    return line + "."
+    line += "."
+
+    # The material and decorations, which used to be missing entirely:
+    # getReadableDescription short-circuits to the artifact's NAME and never
+    # reaches the decorated item description, so every artifact logged before
+    # phase 8 has a name and nothing else. Old rows simply have neither key
+    # and fall through to the bare line above.
+    material = payload.get("material")
+    clauses = _improvement_clauses(payload.get("improvements"))
+    if material and clauses:
+        line += f" Made of {material}, {_join(clauses)}."
+    elif material:
+        line += f" Made of {material}."
+    elif clauses:
+        line += f" It is {_join(clauses)}."
+
+    # Prose DF wrote and stored rather than generating on demand -- statues,
+    # figurines and slabs carry it as a plain string field. A slab's is its
+    # engraved memorial, which is the whole point of the object.
+    art_description = payload.get("art_description")
+    if art_description:
+        art_description = str(art_description).strip().rstrip(".")
+        if art_description:
+            line += f" {art_description[0].upper()}{art_description[1:]}."
+    return line
 
 
 def _fmt_artifact_image(payload):

@@ -775,3 +775,110 @@ today's fix.
 In-game check: confirm `"event_type": "report"` lines appear, and that
 `GHOST_ATTACK` or `STRESSED_CITIZEN` is among them. Phase 6's unconfirmed
 `name`-on-attribution measurement becomes checkable in the same session.
+
+## Phase 8 — Artifact descriptions (done, unverified in-game)
+
+Written 2026-08-07. Triggered by "artifacts are still lacking" — the
+descriptions in the log were just names. The starting question was whether
+DF's flavour prose could be captured at all, since DFHack's own
+`markdown.lua` only gets it by simulating mouse clicks.
+
+### What the research settled
+
+The prose ("This object menaces with spikes of steel") is composed into
+`main_interface.view_sheets` on demand, when the player opens the item
+sheet. It is not stored. `markdown.lua` reads it by writing
+`df.global.gps.mouse_x/mouse_y` and firing `gui.simulateInput(screen,
+'_MOUSE_L')` three times to walk the tabs, then reading the buffer — a
+screen-scraper with hardcoded per-mode offsets its own comment admits may
+break on DF updates. **Unusable from an event hook**: the synthetic clicks
+land on whatever the player is actually looking at.
+
+But the prose is generated from data that is on the struct permanently:
+`item_constructed.improvements`, one improvement ≈ one clause. Capturing
+those and composing the sentence in Python is both possible headlessly and
+the better fit for this project — the log holds facts, `curate.py` holds
+wording, and the wording stays revisable without replaying a fort.
+
+### Three silent failures found on the way
+
+1. **`getReadableDescription()` short-circuits on artifacts.**
+   `Items.cpp:751-758` tries book title → artifact name → decorated
+   description, and the artifact branch returns early. For the one case
+   this handler filters to, it yields the name alone. Six real artifacts
+   were logged this way and nothing looked wrong, because a name *is* a
+   description. The comment in the Lua had noticed the symptom and
+   explained it as the two functions being different data; they are the
+   same function, on the wrong side of a branch.
+2. **`artifact_image` had never fired.** The traversal read `imp.id`, but
+   `itemimprovement_art_imagest` nests the ids under a `compound name=
+   'image'` (`df.item.xml:258-265`) and the base class declares no `id`.
+   Reading an undeclared field *raises* in DFHack Lua. Since
+   `artifact_creation` is written first, the raise aborted the rest of the
+   handler after the creation event had landed: 6 creations, 0 images, no
+   visible error. DF's own logs neither confirm nor deny it — they only
+   cover sessions later than those artifacts — but df-structures settles
+   it independently.
+3. **Only the first `ART_IMAGE` improvement was read**, then `break`.
+   Every band, spike and encrustation on every artifact was dropped.
+
+### What landed
+
+**Lua.** `improvements_of()` walks the whole vector, reading base-class
+fields only (`mat_type`/`mat_index`/`maker`/`quality`/`getType()`) with
+subtype fields behind `is_instance` guards. `art_description_of()` reads
+the plain `description` string that statues, figurines and slabs already
+carry. `artifact_creation` gains `decorated_description`, `material`,
+`improvements`, `art_description`. The image traversal is fixed and both
+loops now guard with `df.item_constructed:is_instance(item)` rather than
+`if item.improvements then` — which was never a guard, since that line is
+itself the raise it was meant to prevent.
+
+**Python.** `_IMPROVEMENT_CLAUSES` maps each `improvement_type` to one
+participial clause, composed in `_fmt_artifact_creation`. Identical
+clauses collapse (DF records three separate bands of the same cloth);
+same type in different materials stays separate. `ART_IMAGE` is
+deliberately unmapped — the engraved scene has its own richer event.
+Unknown types are skipped rather than guessed at, so a future DF version
+adding one can't produce invented prose.
+
+**Tests.** `test_artifact_descriptions.py` (18). Against the unfixed code
+11 fail; the 7 that pass are regression guards — chiefly that artifacts
+logged before this phase, which have none of the new keys, still render
+the old line rather than crashing.
+
+**Not verified.** The Lua has not been executed; no interpreter locally.
+In-game check: create or wait for an artifact and confirm
+`artifact_creation` now carries `improvements`/`material`, and that an
+`artifact_image` line appears at all for an item with an engraved scene.
+
+### Deferred, deliberately
+
+- **Artifact census over `df.global.world.artifacts.all`.**
+  `onItemCreated` is documented as skipping "traders, migrants, invaders,
+  and spider webs", so artifacts that arrive with visitors or caravans
+  never fire it, and nothing predating the logger is covered. The vector is
+  global and readable headlessly (`exportlegends.lua` walks it the same
+  way). Folded into the "state of the fort" work below rather than done
+  standalone — it needs its own thinking about deduplicating against
+  `artifact_creation`.
+- **UI simulation** for the real prose. Viable only as a player-invoked
+  `bard-describe` command, never from a hook, and fragile across DF UI
+  patches. Options 1+3 above get the same content without touching the
+  screen, so this stays unbuilt.
+- **Resolving `written_content_ids` to titles.** Ids are logged; the
+  lookup is a separate piece of research, same boundary as the history
+  events on `artifact_image`.
+- **Statues/figurines whose image comes via `.image` directly** rather than
+  through `.improvements` — still unhandled, unchanged from phase 4.
+
+## Next — "State of the fort" (intent recorded, not started)
+
+Lorenzo's stated goal, 2026-08-07: an overview of the fort's *current*
+condition, displayed transversally to the per-session liner notes rather
+than inside one. Two open questions, both to be settled before any code:
+what data it contains, and how it surfaces in the TUI. Likely needs
+census-style hooks that sweep world state on load rather than reacting to
+events — the artifact census above is the natural first piece. The logger
+is event-driven by design, so it captures *change* well and *current
+state* not at all.

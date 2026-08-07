@@ -645,6 +645,114 @@ end
 -- way UNIT_DEATH's full-unit-list scan is.
 eventful.enableEvent(eventful.eventType.ITEM_CREATED, 4)
 
+-- The decorations DF composes its flavour prose FROM.
+--
+-- "This object menaces with spikes of steel. It is encircled with bands of
+-- rope reed cloth." is generated on demand into a UI scratch buffer
+-- (main_interface.view_sheets) when the player opens the item sheet -- which
+-- is why DFHack's own markdown.lua has to fake three mouse clicks to read
+-- it, and why it cannot be captured from an event hook without hijacking the
+-- player's screen. But the FACTS behind it are a plain field:
+-- item_constructed.improvements (df.item.xml:1462, a
+-- stl-vector<itemimprovement*> declared on item_constructed, original-name
+-- `improvement`). Each entry maps to roughly one clause of that prose, so
+-- logging them structurally lets Python compose the sentence -- and lets the
+-- phrasing be revised later without replaying the fort. That is the same
+-- dumb-Lua/smart-Python split the rest of this script follows.
+--
+-- Fields read off the BASE class itemimprovement (df.item.xml:218-225), so
+-- they are valid for every subtype: mat_type/mat_index, maker
+-- (original-name artist_hfid), quality, and the getType() vmethod returning
+-- the improvement_type enum (df.d_basics.xml:3869 -- ART_IMAGE, COVERED,
+-- RINGS_HANGING, BANDS, SPIKES, ITEMSPECIFIC, THREAD, CLOTH, SEWN_IMAGE,
+-- PAGES, ILLUSTRATION, INSTRUMENT_PIECE, WRITING, IMAGE_SET, COLORATION).
+-- Subtype-specific fields are read only behind an is_instance check, since
+-- reading a field a class does not declare RAISES in DFHack Lua rather than
+-- returning nil.
+--
+-- That last point is also a bug fix: the previous version of this handler
+-- guarded with `if item.improvements then`, which cannot be false -- for a
+-- non-item_constructed artifact it raises "Cannot read field". Guarded with
+-- df.item_constructed:is_instance(item) now, matching exportlegends.lua.
+local function improvements_of(item)
+    if not df.item_constructed:is_instance(item) then
+        return nil
+    end
+
+    local improvements = {}
+    for _, imp in ipairs(item.improvements) do
+        local imp_type = imp:getType()
+        local entry = {
+            type = df.improvement_type[imp_type] or imp_type,
+            quality = df.item_quality[imp.quality],
+        }
+
+        -- -1 is DF's "no material", same convention as elsewhere in this file.
+        if imp.mat_type ~= -1 then
+            local matinfo = dfhack.matinfo.decode(imp.mat_type, imp.mat_index)
+            if matinfo then
+                entry.material = matinfo:toString()
+            end
+        end
+        if imp.maker ~= -1 then
+            entry.maker_hf_id = imp.maker
+        end
+
+        -- itemimprovement_itemspecificst declares its own `type` field
+        -- (df.item.xml:284-286, enum itemimprovement_specific_type,
+        -- df.d_basics.xml:3888 -- HANDLE/ROLLERS/TRACTION_BENCH_*). Note it
+        -- shadows nothing: the base class exposes getType() as a vmethod,
+        -- not a field, so `imp.type` exists on this subtype ALONE.
+        if df.itemimprovement_itemspecificst:is_instance(imp) then
+            entry.specific_type = df.itemimprovement_specific_type[imp.type]
+        end
+
+        -- written_content ids, not the text -- resolving them to titles is a
+        -- separate lookup this handler deliberately doesn't do (see the
+        -- scope note on history events below; same reasoning). exportlegends
+        -- .lua reads .contents off these two subtypes the same way.
+        if df.itemimprovement_writingst:is_instance(imp)
+            or df.itemimprovement_pagesst:is_instance(imp) then
+            local contents = {}
+            for _, content_id in ipairs(imp.contents) do
+                table.insert(contents, content_id)
+            end
+            if #contents > 0 then
+                entry.written_content_ids = contents
+            end
+        end
+
+        table.insert(improvements, entry)
+    end
+
+    if #improvements == 0 then
+        return nil
+    end
+    return improvements
+end
+
+-- Prose DF has ALREADY written and stored, for the three item classes that
+-- carry it as a plain string field rather than generating it on demand:
+--   item_statuest.description  (df.item.xml:1539, original-name art_string)
+--   item_slabst.description    (df.item.xml:1546, original-name memorial --
+--                               the engraved text, e.g. a death memorial)
+--   item_figurinest.description (df.item.xml:1612, original-name art_string)
+-- No UI, no generation, no assembly: it is sitting on the struct. Checked by
+-- class rather than by pcall so this documents exactly which three have it
+-- -- if a DF update adds a fourth, this silently skips it instead of
+-- silently succeeding on something unverified.
+local function art_description_of(item)
+    if df.item_statuest:is_instance(item)
+        or df.item_slabst:is_instance(item)
+        or df.item_figurinest:is_instance(item) then
+        local description = item.description
+        if description and description ~= '' then
+            return description
+        end
+    end
+    return nil
+end
+
 eventful.onItemCreated.fortress_logger = function(item_id)
     local item = df.item.find(item_id)
     if not item then
@@ -657,10 +765,44 @@ eventful.onItemCreated.fortress_logger = function(item_id)
 
     -- dfhack.items.getReadableDescription(item): "a string generally fit
     -- to usefully describe the item to the player" -- Lua API.rst line
-    -- ~2199. This is the translated, decorated description (name +
-    -- material/quality/improvement markers) exactly as DF's own UI would
-    -- show it -- what phase 4's "descriptions for artifacts" needed, with
-    -- no manual assembly from the generated `language_name` required.
+    -- ~2199.
+    --
+    -- CORRECTION (phase 8): the comment that stood here claimed this was
+    -- "the translated, decorated description (name + material/quality/
+    -- improvement markers)". It is not, and specifically not for the one
+    -- case this handler filters to. library/modules/Items.cpp:751-758
+    -- (`get_base_desc`, called by getReadableDescription) tries three
+    -- things IN ORDER: book title, then artifact name, then
+    -- Items::getDescription(item, 0, true). The artifact branch returns
+    -- early:
+    --     if (auto artifact = get_artifact(item); artifact && artifact->name.has_name)
+    --         return translateName(...) + ", " + translateName(...) + " (" + type + ")";
+    --     return Items::getDescription(item, 0, true);   // unreachable here
+    -- so for an artifact -- and ONLY for an artifact -- it yields the name
+    -- and nothing else. The earlier note below spotted the symptom (a real
+    -- logged "Dolil Tokthat, The Locks of Scorning (Crown)" carries no
+    -- material, quality or decoration) but read it as the two functions
+    -- being different data. They are the same function; we were on the
+    -- wrong side of a short-circuit.
+    --
+    -- Both are logged now because they genuinely differ and both are
+    -- wanted: `description` is the name the player knows the artifact by,
+    -- `decorated_description` is DF's item-description string with quality
+    -- and improvement markers (Lua API.rst ~2191:
+    -- dfhack.items.getDescription(item, type[, decorate]) -- "type of 0
+    -- results in a string like `prickle berries [2]`", decorate "adds
+    -- markings for quality and improvements").
+    --
+    -- dfhack.matinfo.decode(matinfo|item|plant|obj) -- Lua API.rst:815,
+    -- the single-argument item overload -- plus info:toString()
+    -- (Lua API.rst:302) gives the base material as readable text. The
+    -- same pair is used on artifacts by DFHack's own exportlegends.lua.
+    local material = nil
+    local matinfo = dfhack.matinfo.decode(item)
+    if matinfo then
+        material = matinfo:toString()
+    end
+
     write_event('artifact_creation', {
         item_id = item_id,
         item_type = df.item_type[item:getType()],
@@ -668,6 +810,10 @@ eventful.onItemCreated.fortress_logger = function(item_id)
         creator_hf_id = item:getMaker(),
         quality = item:getQuality(),
         description = dfhack.items.getReadableDescription(item),
+        decorated_description = dfhack.items.getDescription(item, 0, true),
+        material = material,
+        art_description = art_description_of(item),
+        improvements = improvements_of(item),
     })
 
     -- ------------------------------------------------------------
@@ -714,13 +860,36 @@ eventful.onItemCreated.fortress_logger = function(item_id)
     --    handling as a follow-up, not guessed at here. Also not covered:
     --    statues/figurines carry an `.image` field directly rather than
     --    via `.improvements` -- a second case for that follow-up too.
+    -- FIXED (phase 8): this read `imp.id` / `imp.subid`. Those fields do not
+    -- exist at that level. df.item.xml:258-265 declares
+    -- itemimprovement_art_imagest with the ids nested one deeper:
+    --     <class-type type-name='itemimprovement_art_imagest' inherits-from='itemimprovement'>
+    --         <compound name='image'>
+    --             <int32_t name='id' original-name='art_image_chunk_id' .../>
+    --             <int16_t name='subid' original-name='art_image_chunk_member' .../>
+    -- and the base itemimprovement class declares no `id` at all (it has
+    -- mat_type/mat_index/maker/masterpiece_event/quality/skill_rating/
+    -- age_counter and nothing else). Reading a field a DF class does not
+    -- declare RAISES rather than returning nil, so this aborted the handler
+    -- the first time an artifact with an engraved scene was created.
+    --
+    -- It failed silently from the outside because artifact_creation is
+    -- written BEFORE this block: the creation event landed in the log, the
+    -- image event never did, and nothing looked wrong. Consistent with the
+    -- real logs -- 6 artifact_creation events, 0 artifact_image, including a
+    -- crown and two goblets, item types that very often carry a scene.
+    -- (DF's own error logs neither confirm nor deny it; they only cover
+    -- sessions later than those artifacts.)
+    --
+    -- Also no longer `break`s on the first ART_IMAGE improvement, since
+    -- improvements_of() above now needs to walk the whole vector anyway.
     local art_image = nil
-    if item.improvements then
+    if df.item_constructed:is_instance(item) then
         for _, imp in ipairs(item.improvements) do
-            if imp:getType() == df.improvement_type.ART_IMAGE then
-                local chunk = df.art_image_chunk.find(imp.id)
+            if df.itemimprovement_art_imagest:is_instance(imp) then
+                local chunk = df.art_image_chunk.find(imp.image.id)
                 if chunk then
-                    local member = chunk.images[imp.subid]
+                    local member = chunk.images[imp.image.subid]
                     if member then
                         art_image = member.art_image
                     end
