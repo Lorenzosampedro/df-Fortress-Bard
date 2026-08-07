@@ -805,70 +805,35 @@ end
 -- cost-sensitive, so a low value is used for prompt detection.
 eventful.enableEvent(eventful.eventType.REPORT, 1)
 
--- One event_type per report.type category (a relabeling of an
--- unambiguous, already-named fact from the game, not a judgment call --
--- same reasoning as filtering item.flags.artifact in Lua). The AMBUSH_*
--- family (14 raw categories -- individual ambusher/thief/snatcher
--- variants) is consolidated under a single 'ambush' event_type rather
--- than fragmenting into 14 near-duplicate types; the raw category name
--- is still logged via `report_type` below so nothing is lost.
-local REPORT_EVENT_NAMES = {
-    -- Moods (start -> outcome arc)
-    [df.announcement_type.STRANGE_MOOD] = 'strange_mood',
-    [df.announcement_type.ARTIFACT_BEGUN] = 'artifact_begun',
-    [df.announcement_type.MADE_ARTIFACT] = 'made_artifact',
-    [df.announcement_type.NAMED_ARTIFACT] = 'named_artifact',
-
-    -- Combat: notable-creature arrivals
-    [df.announcement_type.BEAST_AMBUSH] = 'beast_ambush',
-    [df.announcement_type.MEGABEAST_ARRIVAL] = 'megabeast_arrival',
-    [df.announcement_type.WEREBEAST_ARRIVAL] = 'werebeast_arrival',
-    -- Combat: the AMBUSH_* family, consolidated
-    [df.announcement_type.AMBUSH_DEFENDER] = 'ambush',
-    [df.announcement_type.AMBUSH_RESIDENT] = 'ambush',
-    [df.announcement_type.AMBUSH_THIEF] = 'ambush',
-    [df.announcement_type.AMBUSH_THIEF_SUPPORT_SKULKING] = 'ambush',
-    [df.announcement_type.AMBUSH_THIEF_SUPPORT_NATURE] = 'ambush',
-    [df.announcement_type.AMBUSH_THIEF_SUPPORT] = 'ambush',
-    [df.announcement_type.AMBUSH_MISCHIEVOUS] = 'ambush',
-    [df.announcement_type.AMBUSH_SNATCHER] = 'ambush',
-    [df.announcement_type.AMBUSH_SNATCHER_SUPPORT] = 'ambush',
-    [df.announcement_type.AMBUSH_AMBUSHER_NATURE] = 'ambush',
-    [df.announcement_type.AMBUSH_AMBUSHER] = 'ambush',
-    [df.announcement_type.AMBUSH_INJURED] = 'ambush',
-    [df.announcement_type.AMBUSH_OTHER] = 'ambush',
-    [df.announcement_type.AMBUSH_INCAPACITATED] = 'ambush',
-    -- Combat: wound/dismemberment flavor text (funny/gory hit
-    -- descriptions) -- high volume during a fight, accepted deliberately
-    -- rather than capped (see plan.md). Pairing a strike with the death
-    -- it caused is a Phase 5 curation task, not solved here.
-    [df.announcement_type.COMBAT_STRIKE_DETAILS] = 'combat_strike',
-    [df.announcement_type.COMBAT_STRIKE_DETAILS_2] = 'combat_strike',
-    [df.announcement_type.COMBAT_GRAB_TEAR] = 'combat_grab_tear',
-
-    -- Tantrums
-    [df.announcement_type.BERSERK_CITIZEN] = 'tantrum',
-
-    -- Nobility. The original phase-4 scan of announcement_type stopped
-    -- partway through the enum (~121 of the real 357 categories) and
-    -- missed these two -- found later once a real mayor election wasn't
-    -- being captured in-game. Both are tagged alert_type='NOBLE' in
-    -- df.g_src.basics.xml with no further distinguishing comment, so
-    -- they're kept as separate event_types rather than guessed to be
-    -- interchangeable:
-    [df.announcement_type.NOBLE_ARRIVAL] = 'noble_arrival',
-    [df.announcement_type.FORT_POSITION_SUCCESSION] = 'noble_position_change',
-    [df.announcement_type.ELECTION_RESULTS] = 'election_results',
-
-    -- Trade
-    [df.announcement_type.CARAVAN_ARRIVAL] = 'caravan_arrival',
-    [df.announcement_type.DIPLOMAT_ARRIVAL] = 'diplomat_arrival',
-    [df.announcement_type.TRADE_DIPLOMAT_ARRIVAL] = 'trade_diplomat_arrival',
-
-    -- Bonus flavor, not on the original phase-4 list
-    [df.announcement_type.BIRTH_CITIZEN] = 'birth_citizen',
-    [df.announcement_type.MASTERPIECE_CONSTRUCTION] = 'masterpiece_construction',
-}
+-- Every report is logged, whatever its category. Which KIND of event it is
+-- gets decided in analysis/schema.py, from the `report_type` below.
+--
+-- This used to be a 33-entry whitelist here, with unlisted categories
+-- dropped on the spot. DF has 357 announcement categories, so 324 were
+-- being thrown away at the source -- and thrown away permanently, because
+-- DF caps world.status.reports at 10,000 entries and discards the oldest,
+-- so nothing can be recovered after the fact. A census of a live fort
+-- found 12 GHOST_ATTACK, 21 STRESSED_CITIZEN, 4 POSSESSED_TANTRUM, 5
+-- MASTERPIECE_CRAFTED and the MOOD_BUILDING_CLAIMED step of the mood arc
+-- sitting in DF's own log, none of which had ever reached the JSONL.
+--
+-- The whitelist was also the wrong SHAPE of decision for this file to be
+-- making. Choosing which categories matter is interpretation, and this
+-- script is deliberately dumb (see CLAUDE.md); Python can revise that
+-- choice against forts already recorded, and Lua cannot. See plan.md
+-- phase 7.
+--
+-- Listed here as the record of what phase 4 had curated, since those names
+-- are now seeded into schema.REPORT_EVENT_OVERRIDES and each has to keep
+-- mapping to the same string for old and new logs to line up:
+--   moods:     STRANGE_MOOD, ARTIFACT_BEGUN, MADE_ARTIFACT, NAMED_ARTIFACT
+--   creatures: BEAST_AMBUSH, MEGABEAST_ARRIVAL, WEREBEAST_ARRIVAL
+--   ambush:    the 14 AMBUSH_* variants -> 'ambush'
+--   combat:    COMBAT_STRIKE_DETAILS(_2) -> 'combat_strike', COMBAT_GRAB_TEAR
+--   tantrum:   BERSERK_CITIZEN -> 'tantrum'
+--   nobility:  NOBLE_ARRIVAL, FORT_POSITION_SUCCESSION, ELECTION_RESULTS
+--   trade:     CARAVAN_ARRIVAL, DIPLOMAT_ARRIVAL, TRADE_DIPLOMAT_ARRIVAL
+--   flavor:    BIRTH_CITIZEN, MASTERPIECE_CONSTRUCTION
 
 eventful.onReport.fortress_logger = function(report_id)
     local report = df.report.find(report_id)
@@ -876,14 +841,19 @@ eventful.onReport.fortress_logger = function(report_id)
         return
     end
 
-    local event_type = REPORT_EVENT_NAMES[report.type]
-    if not event_type then
-        return -- not a category this project logs
-    end
+    -- No filtering: every category is written, and schema.py turns
+    -- `report_type` into an event_type. There is deliberately no early
+    -- return here any more -- see the note above the handler.
+    --
+    -- `df.announcement_type[...]` yields nil for a value outside the enum
+    -- (a DF version newer than the pinned df-structures would do it), so
+    -- fall back to the raw number rather than writing a null category that
+    -- Python then can't name or group.
+    local report_type = df.announcement_type[report.type] or report.type
 
-    write_event(event_type, {
+    write_event('report', {
         report_id = report_id,
-        report_type = df.announcement_type[report.type],
+        report_type = report_type,
         text = report.text,
         pos_x = report.pos.x,
         pos_y = report.pos.y,

@@ -89,6 +89,71 @@ SCOPING_EVENTS = ("session_started", "session_ended", "bard_requested")
 # in summarize(), since "1,400 events happened" shouldn't count bookkeeping.
 DATA_EVENTS = ("report_attribution",)
 
+# Stress warnings recur for the same unhappy dwarf, so they're collapsed
+# into runs rather than printed one per warning. A week, because stress
+# builds over a season and a per-day window would split one bad winter into
+# a dozen lines.
+STRESS_RUN_GAP_TICKS = TICKS_PER_DAY * 7
+
+# The same death, told twice.
+#
+# Since phase 7 the logger captures DF's own death ANNOUNCEMENTS as well as
+# the `unit_death` events from eventful.onUnitDeath. They describe the same
+# deaths, so narrating both would print every casualty twice. `unit_death`
+# wins: it carries unit_id, cause, killer and race as struct fields, which
+# is what _aggregate_deaths groups on and what the survival analysis keys
+# on -- the announcement is only the prose version of a fact already held.
+#
+# The gap this leaves is a death DF announces but onUnitDeath misses. None
+# has been observed, and a death arriving only as prose would be unusable
+# for the survival table anyway.
+DUPLICATE_EVENTS = ("citizen_death", "pet_death")
+
+# Real events, captured on purpose, deliberately not narrated.
+#
+# Phase 7 made the logger record all 357 announcement categories instead of
+# 33, which means the choice of what belongs in a story now lives here.
+# Everything below was seen in a real fort's census and rejected with a
+# reason -- listed explicitly, because "not in FORMATTERS" is exactly the
+# silent omission that hid 324 categories for four phases.
+NOISE_EVENTS = (
+    # 961 of 10,000 reports in one fort. "Urist cancels Store Item: item
+    # inaccessible" is a fact about pathing, not about the fortress.
+    "cancel_job",
+    # Routine production and mining chatter.
+    "quota_filled",
+    "struck_mineral",
+    "nothing_to_catch_in_water",
+    "construction_suspended",
+    "linkage_suspended",
+    # render() already groups the account under season headings, so a
+    # "it is now summer" line would restate its own heading.
+    "season_spring", "season_summer", "season_autumn", "season_winter",
+    "current_weather",
+    "weather_becomes_clear", "weather_becomes_rain", "weather_becomes_snow",
+)
+
+# Blow-by-blow mechanics -- 87% of a fort's reports. Not narrated
+# individually, and deliberately NOT added to COMBAT_EVENTS either: the
+# battle summary counts "blows struck", and folding dodges and parries into
+# that count would change what every existing battle line claims. Feeding
+# them to the combat aggregator to enrich rosters and attribution coverage
+# is worth doing on its own evidence, separately from this phase.
+COMBAT_DETAIL_EVENTS = (
+    "combat_block", "combat_dodge", "combat_parry", "combat_jump_dodge_strike",
+    "combat_start_charge", "combat_surprise_charge", "combat_charge_collision",
+    "combat_charge_attacker_bounce_back", "combat_charge_attacker_tumbles",
+    "combat_charge_defender_knocked_over", "combat_charge_defender_tumbles",
+    "combat_charge_tangle_together", "combat_charge_tangle_tumble",
+    "combat_wrestle_catch_attack", "combat_wrestle_lock",
+    "combat_wrestle_release_grip", "combat_wrestle_release_latch",
+    "combat_wrestle_release_lock", "combat_wrestle_throw",
+    "combat_event_enraged", "combat_event_winded", "combat_event_latch_general",
+    "stand_up", "not_stunned", "mat_breath", "break_grip", "fall_over",
+    "unit_projectile_slam", "item_attachment", "lose_emotion", "exhaustion",
+    "caught_in_flames",
+)
+
 
 class Entry:
     """One line of the finished account."""
@@ -323,6 +388,81 @@ FORMATTERS = {
     "caravan_arrival": _fmt_report_text,
     "diplomat_arrival": _fmt_report_text,
     "trade_diplomat_arrival": _fmt_report_text,
+
+    # ---- Added in phase 7b ----
+    # These categories were being dropped by the Lua whitelist, so no fort
+    # has ever had them in its account. Counts in brackets are from the
+    # census of one live fort's 10,000-report window (plan.md phase 7).
+
+    # Ghosts [12 + 2]. The fort is haunted and the log never said so.
+    "ghost_attack": _fmt_report_text,
+    "building_toppled_by_ghost": _fmt_report_text,
+
+    # The mood arc's missing first act [4]. STRANGE_MOOD says a dwarf was
+    # taken; this is the moment the player watches them seize a workshop.
+    "mood_building_claimed": _fmt_report_text,
+
+    # Masterworks [5]. Only MASTERPIECE_CONSTRUCTION was kept before, so
+    # every masterwork craft, engraving, dye and meal went unrecorded.
+    "masterpiece_crafted": _fmt_report_text,
+    "masterpiece_engraving": _fmt_report_text,
+    "dyed_masterpiece": _fmt_report_text,
+    "cooked_masterpiece": _fmt_report_text,
+    "magma_defaces_engraving": _fmt_report_text,
+
+    # The tantrum spiral's end states [1 + 4 + 1]. Only BERSERK_CITIZEN was
+    # kept, and it didn't fire once in the census -- so "tantrums" as a
+    # tracked event type had been capturing nothing while the real spiral
+    # played out. The stress warnings that lead here go through
+    # _aggregate_stress instead, being far more numerous.
+    "citizen_tantrum": _fmt_report_text,
+    "possessed_tantrum": _fmt_report_text,
+    "citizen_lost_to_stress": _fmt_report_text,
+    "citizen_missing": _fmt_report_text,
+
+    # Disasters [2].
+    "cave_collapse": _fmt_report_text,
+    "building_destroyed_or_toppled": _fmt_report_text,
+    "undead_attack": _fmt_report_text,
+
+    # Discoveries -- the moments a fort remembers digging into.
+    "feature_discovery": _fmt_report_text,
+    "struck_economic_mineral": _fmt_report_text,
+
+    # Nobility and law [7 + 5].
+    "new_mandate": _fmt_report_text,
+    "new_work_mandate": _fmt_report_text,
+    "mandate_ends": _fmt_report_text,
+    "demand_forgotten": _fmt_report_text,
+    "new_guild": _fmt_report_text,
+
+    # Migrant waves as DF announces them. unit_arrival still drives the
+    # counted wave line; this is the fort being told it's growing, which is
+    # a different beat, including the seasons nobody came.
+    "migrant_arrival": _fmt_report_text,
+    "migrant_arrival_named": _fmt_report_text,
+    "d_migrant_arrival": _fmt_report_text,
+    "d_migrants_arrival": _fmt_report_text,
+    "d_migrant_arrival_discouraged": _fmt_report_text,
+    "d_no_migrant_arrival": _fmt_report_text,
+
+    # The trade arc beyond the caravan's arrival [1 + 1 + 2 + 2 + 2].
+    "liaison_arrival": _fmt_report_text,
+    "merchants_embarked": _fmt_report_text,
+    "merchants_unloading": _fmt_report_text,
+    "merchants_leaving_soon": _fmt_report_text,
+    "merchant_wagons_bypassed": _fmt_report_text,
+
+    # Diplomacy with the outside world [1 + 1].
+    "agreement_warning": _fmt_report_text,
+    "agreement_satisfied": _fmt_report_text,
+    "agreement_abandoned": _fmt_report_text,
+    "petition_ignored": _fmt_report_text,
+
+    # Lives, rather than deaths [25 + 2].
+    "somebody_grows_up": _fmt_report_text,
+    "marriage": _fmt_report_text,
+    "no_marriage_celebration": _fmt_report_text,
 }
 
 
@@ -796,6 +936,41 @@ def _aggregate_deaths(rows):
     return entries
 
 
+def _aggregate_stress(rows):
+    """Stress warnings collapse into runs; one on its own keeps DF's words.
+
+    The same miserable dwarf is warned about repeatedly, so a fort having a
+    bad winter emits the same sentence over and over -- 21 in the census
+    window, and that fort was doing fine. Printed one per warning, a real
+    crisis would bury everything else in the account.
+
+    A run says how many warnings, not how many dwarves: report payloads
+    carry no unit_id (only combat reports get attribution), so the distinct
+    citizens behind them can't be counted without parsing names out of
+    prose, which is the kind of guess this project keeps having to undo.
+
+    A single warning is still a sentence rather than a tally, matching
+    _aggregate_deaths -- one unhappy dwarf is a character, not a statistic.
+    """
+    entries = []
+
+    for run in _chain_group(rows, STRESS_RUN_GAP_TICKS):
+        first = run[0]
+        count = len(run)
+        if count == 1:
+            text = _fmt_report_text(first["payload"])
+        else:
+            text = (f"⚠ Unhappiness spread through the fortress — "
+                    f"{count} stress warnings.")
+        if text:
+            entries.append(Entry(
+                first["absolute_tick"], first["year"], first["season"],
+                text, "stress",
+            ))
+
+    return entries
+
+
 def _aggregate_population(rows):
     """One population line per season, not one per change.
 
@@ -922,12 +1097,17 @@ def _curate_events(events, attribution=None, unit_names=None):
     entries += _aggregate_combat(combat_rows, death_ticks, attribution, unit_names)
 
     entries += _aggregate_population(by_type.get("population_change", []))
+    entries += _aggregate_stress(by_type.get("stressed_citizen", []))
 
     # Everything else, one entry per event, via the formatter registry.
     handled = (set(COMBAT_EVENTS)
-               | {"unit_arrival", "unit_death", "population_change"}
+               | {"unit_arrival", "unit_death", "population_change",
+                  "stressed_citizen"}
                | set(SCOPING_EVENTS)
-               | set(DATA_EVENTS))
+               | set(DATA_EVENTS)
+               | set(DUPLICATE_EVENTS)
+               | set(NOISE_EVENTS)
+               | set(COMBAT_DETAIL_EVENTS))
     for event_type, type_rows in by_type.items():
         if event_type in handled:
             continue
@@ -950,10 +1130,15 @@ def summarize(events):
     if events is None or events.empty:
         return {}
     counts = events["event_type"].value_counts().to_dict()
+    # Bookkeeping isn't something that happened in the fort, and since phase
+    # 7 the log also carries the categories nobody narrates -- job-cancel
+    # spam and blow-by-blow mechanics were 97% of one fort's reports. Left
+    # in, "9,800 events happened" would be true and tell the reader nothing.
+    # Combat still gets its own honest count in `combat_reports` below.
+    uncounted = (set(DATA_EVENTS) | set(NOISE_EVENTS)
+                 | set(DUPLICATE_EVENTS) | set(COMBAT_DETAIL_EVENTS))
     return {
-        # Bookkeeping events aren't things that happened in the fort, so
-        # they'd inflate this without meaning anything to the reader.
-        "events": int(len(events) - sum(counts.get(t, 0) for t in DATA_EVENTS)),
+        "events": int(len(events) - sum(counts.get(t, 0) for t in uncounted)),
         "deaths": int(counts.get("unit_death", 0)),
         "arrivals": int(counts.get("unit_arrival", 0)),
         "artifacts": int(counts.get("artifact_creation", 0)),

@@ -294,6 +294,9 @@ pipeline; add an entry here immediately whenever a new one turns up.
   match count against the enum's actual size (or grep for the closing
   `</enum-type>` tag) rather than trusting an arbitrary line-range dump
   looks complete just because it stopped producing output.
+  *(Phase 7 removed the whitelist entirely rather than continuing to patch
+  categories into it — the incompleteness was never going to be fixable by
+  scanning harder. The grep lesson still stands.)*
 - **A community script that "looks like" precedent may never have
   actually run.** `Tachytaenius/df-hacking-modding/megabeast-source-ritual.lua`
   appeared to demonstrate the exact `art_image_chunk`/`art_image`
@@ -451,3 +454,49 @@ pipeline; add an entry here immediately whenever a new one turns up.
   *Horizontal's* width, so its right-hand 38 columns rendered off the edge
   of the screen at every terminal size, quietly clipping every chart.
   Siblings that should share a row need an explicit `width: 1fr`.
+- **DF keeps only the last 10,000 reports, then discards the oldest.** An
+  in-game census of `df.global.world.status.reports` on a live fort
+  returned *exactly* 10,000 entries — a round number that is the cap, not
+  a coincidence. So the report vector is a rolling window, not the fort's
+  history: the JSONL is the only durable record, and anything the logger
+  did not capture as it happened cannot be recovered afterwards. Two
+  consequences. There is no backfill — a category added to the logger
+  starts producing data from that moment, never retroactively. And a
+  census taken this way undercounts anything old; it answers "what is DF
+  holding right now", not "what has this fort ever emitted".
+- **`onReport` fires for reports DF never displays, and DFHack does no
+  filtering of its own.** `manageReportEvent` (DFHack
+  `library/modules/EventManager.cpp`) walks every new entry in
+  `world.status.reports` and calls every handler, consulting no
+  announcement settings. DF keeps recorded and displayed reports in two
+  *separate* vectors — `announcement_handlerst` (df.announcement.xml:179-181)
+  has `reports` (original-name `global`) alongside `announcements`
+  (original-name `display`) — and it is the global one EventManager reads.
+  The `d_init.announcements.flags` bitfield is presentational
+  (`PAUSE`/`RECENTER`/`A_DISPLAY`/`D_DISPLAY`/`DO_MEGA`/`ALERT`), so those
+  settings should not gate capture. **Still unverified:** whether DF
+  appends to `status.reports` at all for a category with its flags off.
+  Every category checked on a real install was `D_DISPLAY=true`, so there
+  was nothing disabled to test against — this only matters for someone who
+  has customised their announcement settings.
+  Two of the flags are NOT presentational: `UNIT_COMBAT_REPORT` and
+  `UNIT_COMBAT_REPORT_ALL_ACTIVE` govern whether a report is filed into the
+  unit's own `unit.reports.log[...]` — which is exactly what
+  `report_attribution` reads. Those can affect attribution coverage
+  independently of whether the report itself is logged.
+- **A filter deleted in one layer can survive in the next, and the fix
+  then looks like it did nothing.** Phase 7 removed the Lua's 33-of-357
+  announcement whitelist, but `schema.EVENT_PARSERS` was a *second*
+  whitelist: its comment said "anything missing from this dict is silently
+  dropped by ingest.py's `_build_event_dataframes`". Fixing only the Lua
+  would have put ghosts into the JSONL and then dropped them on the way
+  into pandas — same missing ghosts, one layer further along, and the
+  obvious conclusion would have been that the Lua fix didn't work.
+  `schema.parser_for()` now falls back to `_flatten` so nothing is dropped
+  for lack of an entry. When removing a filter, follow the data all the way
+  to where it is consumed and check for others; a pipeline of registries
+  tends to grow one whitelist per stage. `bard/curate.py`'s `FORMATTERS` is
+  the third and is *deliberately* still a whitelist — narration is a
+  curation choice — which is why `NOISE_EVENTS`/`COMBAT_DETAIL_EVENTS` list
+  the rejected categories explicitly rather than letting them fall through
+  unlisted.

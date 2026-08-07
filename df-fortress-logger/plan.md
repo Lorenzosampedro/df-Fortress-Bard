@@ -614,3 +614,164 @@ attribution data so far is sparring, where nothing dies. Real
 `Combat`-category volume is 15 reports. Keep `probe-report-units` handy
 for a siege, but do NOT leave it running during one — it costs ~2.77 ms
 per report against a ~10 ms frame budget.
+
+---
+
+## Phase 7 — Log every announcement (planned, not started)
+
+Written 2026-08-06, before any code changes. Triggered by four reported
+gaps in the logs — ghosts, artifacts, moods and warnings — which turned
+out to be one structural cause, not four.
+
+### The problem
+
+`fortress-logger.lua` maps `report.type` through a 33-entry
+`REPORT_EVENT_NAMES` table and returns early on a miss. DF has **357**
+announcement types, so **324 are dropped at the source, irreversibly.**
+
+GOTCHAS.md:283 already records that this table came from a scan that
+covered ~121 of 357 categories. Mayor elections were found missing later,
+in-game, and patched in. Ghosts, tantrums and masterworks are the same
+bug — nobody had hit the moment that revealed each one.
+
+An in-game census of `world.status.reports` on a live fort confirmed it:
+
+| recorded by DF | logged by us |
+|---|---|
+| 12 `GHOST_ATTACK`, 2 `BUILDING_TOPPLED_BY_GHOST` | 0 |
+| 21 `STRESSED_CITIZEN`, 1 `CITIZEN_TANTRUM`, 4 `POSSESSED_TANTRUM`, 1 `CITIZEN_LOST_TO_STRESS` | 0 |
+| 4 `MOOD_BUILDING_CLAIMED` (the workshop-claim step of the mood arc) | 0 |
+| 5 `MASTERPIECE_CRAFTED`, 2 `CAVE_COLLAPSE` | 0 |
+
+Overall: 10,000 reports in the vector, 2,926 captured (29%), 7,074
+dropped. The narrative payload — 52 distinct types covering ghosts, moods,
+mandates, migrants, seasons, discoveries — is only **358 events (3.6%)**.
+The rest is blow-by-blow combat (87%) and `CANCEL_JOB` spam (10%).
+
+**The census total was exactly 10,000** — DF caps the report vector and
+discards the oldest. So the game itself forgets; the JSONL is the only
+durable record. This also means capture must happen live: there is no
+backfill.
+
+### Why a whitelist at all is the bug
+
+`onReport` dropping unknown categories is filtering in Lua, on
+unreplayable data — the one thing CLAUDE.md says the Lua must not do.
+Adding ghosts + masterworks + tantrums yields a 40-entry whitelist with
+the identical bug for the remaining ~315.
+
+Verified from DFHack source (`library/modules/EventManager.cpp`,
+`manageReportEvent`): it walks every new entry in
+`df::global::world->status.reports` and fires every handler, consulting no
+announcement flags. DFHack hands us 100% of what it sees. The loss is
+entirely ours.
+
+### There are TWO whitelists
+
+`schema.py`'s `EVENT_PARSERS` comment: *"Anything missing from this dict
+is silently dropped by ingest.py's `_build_event_dataframes`."* Fixing
+only the Lua moves the loss one layer down and changes nothing
+observable. Both must go in the same phase.
+
+### Design
+
+**Lua — a deletion.** Remove `REPORT_EVENT_NAMES` and the early return.
+Every report is written as `event_type: "report"` with `report_type`
+carrying the announcement name (already logged today), plus the existing
+text/pos/report_id.
+
+**Python — where the choosing moves.** `schema.py` gains a
+`report_type -> event_type` mapping seeded with today's exact 33 names, so
+downstream sees identical `event_type` values. Unmapped categories default
+to the lowercased announcement name (`GHOST_ATTACK` -> `ghost_attack`).
+`EVENT_PARSERS` stops being a whitelist: anything without a special parser
+falls back to `_flatten` instead of being dropped.
+
+The point of moving it: the mapping becomes revisable against forts
+already recorded, without replaying anything.
+
+**Backward compatibility.** Old logs carry a specific `event_type` and no
+`"report"` envelope — normalisation is a no-op. New logs normalise to the
+same names. `curate.py`, `charts.py` and `ingest.py` need no changes in
+this phase.
+
+**Optional, same handler:** log `report.flags.continuation`
+(df.announcement.xml:32, already cited in GOTCHAS.md:176). `curate.py`
+currently *infers* continuation with a text regex; logging the real flag
+replaces a heuristic with a fact. Small and adjacent — veto if it feels
+like scope creep.
+
+### Risks
+
+1. **Volume ~3.4x** report events. Accepted: the corpus is 6.9 MB and
+   storage was separately evaluated and dismissed on 2026-08-06.
+2. **Write throughput during a siege** — the handler does a JSON encode
+   and file write per report, and would go from ~2,900 to ~10,000 per
+   session. Currently handles the majority already. Measure for stalls
+   rather than assume.
+3. **Death double-counting (phase B).** `CITIZEN_DEATH` (11) and
+   `PET_DEATH` (11) announcements would now be logged *alongside* the
+   existing `unit_death` events from the separate `onUnitDeath` hook. The
+   Bard could narrate every death twice.
+4. **`_fold_continuations` behaviour shifts.** curate.py:434 drops orphan
+   continuations whose parent was an unlogged category. Logging everything
+   makes orphans nearly extinct — an improvement, but it changes existing
+   combat summaries.
+
+### Phases
+
+- **7A — capture.** Lua inversion, schema normalisation, `EVENT_PARSERS`
+  default. Verify in-game that `GHOST_ATTACK` reaches the JSONL. Stop for
+  review. *Note: 7A alone will not change what the Bard shows.*
+- **7B — narrate.** `curate.py` decides what surfaces: the mood arc with
+  its claim step, the stress -> tantrum -> lost-to-stress spiral, ghosts,
+  masterworks. Resolve the death double-count. Decide whether combat
+  minutiae (dodge/parry/block) enriches a fight or drowns it.
+- **7C — docs.** README event-type table, GOTCHAS entries for the 10,000
+  cap and the two-whitelist trap.
+
+### Tests
+
+- An old-format line and a new-format `"report"` line for the same
+  announcement normalise to the same `event_type`.
+- An unmapped `report_type` still lands in a dataframe — proves the
+  `EVENT_PARSERS` whitelist is genuinely dead, which is the failure that
+  would otherwise be silent.
+- Existing session fixtures ingest identically before and after.
+
+### Phase 7 — implemented 2026-08-06
+
+**7A (capture).** `REPORT_EVENT_NAMES` and its early return deleted from
+`fortress-logger.lua`; every report now writes as `event_type: "report"`
+with `report_type` carrying the category (falling back to the raw int if
+outside the pinned enum). `schema.py` resolves it in `parse_line` — the
+one point every line passes through — defaulting to the lowercased
+category, with `REPORT_EVENT_OVERRIDES` holding only the deliberate
+consolidations. `schema.parser_for()` replaces the `EVENT_PARSERS`
+whitelist so nothing is dropped for lack of an entry.
+
+**7B (narrate).** ~40 new FORMATTERS entries, all using DF's own prose.
+`_aggregate_stress` collapses stress-warning runs (a week's window) since
+that was the only new category with real volume risk. `DUPLICATE_EVENTS`
+closes the death double-count — `unit_death` wins over DF's death
+announcements, being the source with unit_id/cause/killer that the
+survival table keys on. `NOISE_EVENTS` and `COMBAT_DETAIL_EVENTS` list the
+rejected categories explicitly, and are excluded from `summarize()`'s
+headline count.
+
+**Deliberately deferred:** folding dodges/parries/blocks into
+`_aggregate_combat`. It would enrich rosters and attribution coverage, but
+it changes what "N blows struck" claims on every existing battle line, so
+it deserves its own evidence rather than riding along here.
+
+**Tests.** `test_report_normalization.py` (18) and `test_curate_phase7.py`
+(20). Checked against the unfixed code: 17 of 18 and 15 of 20 fail there.
+The 5 that pass either way are regression guards — uncurated types were
+already skipped by omission, so they document the intent (someone adding
+`citizen_death` to FORMATTERS later gets caught) rather than proving
+today's fix.
+
+**Not verified.** The Lua has not been executed — no interpreter locally.
+In-game check: confirm `"event_type": "report"` lines appear, and that
+`GHOST_ATTACK` or `STRESSED_CITIZEN` is among them. Phase 6's unconfirmed
+`name`-on-attribution measurement becomes checkable in the same session.

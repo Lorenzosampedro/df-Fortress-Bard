@@ -533,10 +533,11 @@ def _build_event_dataframes(envelopes):
     rows_by_type = {}
     for envelope in envelopes:
         event_type = envelope["event_type"]
-        parser = schema.EVENT_PARSERS.get(event_type)
-        if parser is None:
-            continue  # not yet supported by schema.py (future phase-4 type)
-        row = parser(envelope)
+        # Never None -- an event type schema.py has no special parser for
+        # still gets flattened and still reaches a dataframe. Skipping them
+        # here (what this used to do) was a second silent whitelist behind
+        # the Lua one. See schema.parser_for and plan.md phase 7.
+        row = schema.parser_for(event_type)(envelope)
         # Carried alongside the parsed payload rather than through the
         # parsers, so every event type gets provenance without each schema
         # parser having to know about it. The analysis path needs this as

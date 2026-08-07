@@ -47,6 +47,15 @@ Every JSONL line shares a common envelope:
 not an absolute counter — it resets every year, so anything computing a
 duration across a year boundary needs to combine `year` and `tick` itself.
 
+**One `event_type` is not final on disk.** Announcement-derived events are
+written as `"event_type": "report"` with the DF category in
+`payload.report_type`, and `analysis/schema.py` resolves them to a
+specific type (`ghost_attack`, `combat_strike`, …) as each line is parsed.
+Anything reading the JSONL directly rather than through `ingest.py` has to
+do that itself — see **Fort reports** below. Logs written before phase 7
+carry the specific `event_type` already and pass through untouched, so
+both formats reach the rest of the pipeline identically.
+
 ### Event types implemented so far
 
 **`unit_arrival`** (from `eventful.onUnitNewActive`) — fires for any unit
@@ -119,30 +128,51 @@ left as a known follow-up, not attempted here).
 
 **Fort reports** (from `eventful.onReport`) — DF generates a `report` for
 almost everything notable that happens, each with a `.type` category and
-a pre-written `.text` line. Rather than one dedicated EventManager hook
-per category, the Lua script filters `report.type` to a curated allow-list
-and emits **one `event_type` per category** (see `plan.md` phase 4 for the
-full design reasoning from the `/grilling` pass that settled this).
+a pre-written `.text` line. **All 357 categories are logged, unfiltered.**
+Rather than one dedicated EventManager hook per category, the Lua script
+writes every report as `event_type: "report"`, and `analysis/schema.py`
+resolves it into a specific event type on the way in.
+
 Every report-based event shares this payload shape: `report_id`,
 `report_type` (the raw DF category name, e.g. `"AMBUSH_THIEF"` — kept
 even when several categories map to the same `event_type`), `text` (DF's
 own generated line), `pos_x`/`pos_y`/`pos_z` (map tile; `-30000` is DF's
-"no location" sentinel, not a real coordinate). Categories currently
-logged, and their `event_type`:
-- Moods: `strange_mood`, `artifact_begun`, `made_artifact`, `named_artifact`
-- Combat: `beast_ambush`, `megabeast_arrival`, `werebeast_arrival`,
-  `ambush` (consolidates 14 raw `AMBUSH_*` categories — thief/snatcher/
-  ambusher variants — under one type; the specific variant survives in
-  `report_type`), `combat_strike` (wound/dismemberment flavor text —
-  high volume during a fight, logged in full rather than sampled),
-  `combat_grab_tear`
-- Tantrums: `tantrum`
-- Nobility: `noble_arrival` (a noble arriving from outside), plus
-  `noble_position_change`/`election_results` (an existing citizen's
-  position changing — added after the original `announcement_type` scan
-  turned out to be incomplete, see GOTCHAS.md)
-- Trade: `caravan_arrival`, `diplomat_arrival`, `trade_diplomat_arrival`
-- Bonus flavor: `birth_citizen`, `masterpiece_construction`
+"no location" sentinel, not a real coordinate).
+
+*This used to be a 33-entry allow-list in the Lua, with unlisted
+categories dropped on the spot — 324 of 357 thrown away at the source.
+That is unrecoverable: DF caps its report vector at 10,000 entries and
+discards the oldest, so an announcement reaches the JSONL or it is gone.
+A census of a live fort found 12 `GHOST_ATTACK`, 21 `STRESSED_CITIZEN`,
+4 `POSSESSED_TANTRUM`, 5 `MASTERPIECE_CRAFTED` and the
+`MOOD_BUILDING_CLAIMED` step of the mood arc sitting in DF's own log,
+none of which had ever been captured. Deciding in Python instead means
+the mapping can be revised against forts already recorded. See `plan.md`
+phase 7.*
+
+**Resolving `report_type` → `event_type`** (`analysis/schema.py`): the
+default is the lowercased DF category, so `GHOST_ATTACK` becomes
+`ghost_attack` with no table entry needed. `REPORT_EVENT_OVERRIDES` holds
+only the deliberate exceptions:
+- `ambush` — consolidates 14 raw `AMBUSH_*` categories (thief/snatcher/
+  ambusher variants) under one type; the specific variant survives in
+  `report_type`
+- `combat_strike` — `COMBAT_STRIKE_DETAILS` and `COMBAT_STRIKE_DETAILS_2`
+  are the same event split across two categories
+- `tantrum` (`BERSERK_CITIZEN`) and `noble_position_change`
+  (`FORT_POSITION_SUCCESSION`) — names kept from the pre-phase-7 logs so
+  old and new sessions match on the same strings
+
+Categories curated for narration so far — moods (`strange_mood`,
+`artifact_begun`, `made_artifact`, `named_artifact`), combat
+(`beast_ambush`, `megabeast_arrival`, `werebeast_arrival`, `ambush`,
+`combat_strike`, `combat_grab_tear`), `tantrum`, nobility
+(`noble_arrival`, `noble_position_change`, `election_results`), trade
+(`caravan_arrival`, `diplomat_arrival`, `trade_diplomat_arrival`) and
+flavor (`birth_citizen`, `masterpiece_construction`). Everything else is
+now **captured and queryable but not yet narrated** — the Bard ignores
+event types it has no formatter for, so ghosts and stress warnings reach
+the dataframes without appearing in the liner notes (phase 7B).
 
 **`world_saved`** (disk watch, not an event hook) — records that the save
 folder on disk changed. Payload: `save_folder`, `reason`
@@ -632,3 +662,20 @@ Built in phases:
    in, (c) ⬜ tentative stretch — an actual AI-generated song, still
    undecided pending an API/cost decision, and deliberately optional:
    (a)'s copy-paste workflow gets the same result at no cost.
+6. 🟡 Naming the fighters — `report_attribution`, so combat is joined to
+   real `unit_id`s instead of DF's reassignable job titles. Capture, the
+   sparring filter and whole-fort indexes are done; names on the
+   attribution payload have landed in code but are still unconfirmed on
+   real data (every existing event predates the field), and partial-pair
+   labelling is deferred. See `plan.md`.
+7. 🟡 Log every announcement — the Lua's 33-of-357 category allow-list was
+   dropping ghosts, stress warnings, masterworks and the workshop-claim
+   step of the mood arc, permanently. (a) ✅ capture: whitelist removed,
+   `report_type` → `event_type` resolved in `schema.py`, and
+   `EVENT_PARSERS` no longer silently drops uncurated types,
+   (b) ✅ narrate: ~40 new event types in the account (ghosts, the mood
+   arc's claim step, masterworks, the tantrum spiral, cave-ins, mandates,
+   the trade arc), stress warnings collapsed into runs, the death
+   double-count closed, and job-cancel spam plus blow-by-blow mechanics
+   rejected explicitly rather than by omission, (c) ✅ docs.
+   **Unverified in-game** — the Lua has not been run since the change.

@@ -12,6 +12,67 @@ import warnings
 REQUIRED_ENVELOPE_FIELDS = ("tick", "year", "season", "event_type", "payload")
 
 
+# The envelope the Lua script writes for every announcement it sees. It says
+# only "this is a report"; which KIND of event it is lives in
+# payload["report_type"] and is decided here instead. See plan.md phase 7.
+RAW_REPORT_EVENT = "report"
+
+# Deliberate consolidations, and nothing else.
+#
+# Every other announcement category becomes its lowercased name
+# (GHOST_ATTACK -> ghost_attack), so this table holds only the cases where
+# that rule would be wrong -- which makes each entry a decision someone made
+# rather than a line of boilerplate.
+#
+# This used to live in fortress-logger.lua as a 33-entry whitelist, and
+# anything missing from it was dropped at the source, forever: 324 of DF's
+# 357 announcement types, including every ghost, every stress warning and
+# the workshop-claim step of the mood arc. Deciding here instead means the
+# mapping can be revised against forts already recorded -- announcements
+# cannot be replayed, so this is the only layer where changing our minds is
+# still possible.
+REPORT_EVENT_OVERRIDES = {
+    # 14 raw ambusher/thief/snatcher variants, one story beat.
+    "AMBUSH_DEFENDER": "ambush",
+    "AMBUSH_RESIDENT": "ambush",
+    "AMBUSH_THIEF": "ambush",
+    "AMBUSH_THIEF_SUPPORT_SKULKING": "ambush",
+    "AMBUSH_THIEF_SUPPORT_NATURE": "ambush",
+    "AMBUSH_THIEF_SUPPORT": "ambush",
+    "AMBUSH_MISCHIEVOUS": "ambush",
+    "AMBUSH_SNATCHER": "ambush",
+    "AMBUSH_SNATCHER_SUPPORT": "ambush",
+    "AMBUSH_AMBUSHER_NATURE": "ambush",
+    "AMBUSH_AMBUSHER": "ambush",
+    "AMBUSH_INJURED": "ambush",
+    "AMBUSH_OTHER": "ambush",
+    "AMBUSH_INCAPACITATED": "ambush",
+
+    # DF splits one blow across two categories; they are the same event.
+    "COMBAT_STRIKE_DETAILS": "combat_strike",
+    "COMBAT_STRIKE_DETAILS_2": "combat_strike",
+
+    # Names kept from the pre-phase-7 logs so existing sessions, curate.py
+    # and charts.py all keep matching on the same strings.
+    "BERSERK_CITIZEN": "tantrum",
+    "FORT_POSITION_SUCCESSION": "noble_position_change",
+}
+
+
+def report_event_type(report_type):
+    """`event_type` for one announcement category name.
+
+    Falls back to the lowercased category rather than to a catch-all,
+    because an unmapped category is a real event nobody has curated yet,
+    not an error -- and a lowercased DF name is already a usable event type.
+    """
+    if not report_type:
+        return RAW_REPORT_EVENT
+    report_type = str(report_type)
+    override = REPORT_EVENT_OVERRIDES.get(report_type)
+    return override if override else report_type.lower()
+
+
 def parse_line(raw_line):
     """Parse one JSONL line into an envelope dict, or None if malformed.
 
@@ -33,6 +94,18 @@ def parse_line(raw_line):
         if field not in envelope:
             warnings.warn(f"skipping line missing '{field}': {raw_line[:80]!r}")
             return None
+
+    # Resolved here, at the one point every line passes through, so the rest
+    # of the pipeline -- de-duplication, session splitting, the timeline,
+    # the dataframes -- never has to know the raw form exists.
+    #
+    # Logs written before phase 7 already carry a specific event_type and no
+    # "report" envelope, so this is a no-op for them: both log formats reach
+    # the rest of the code as the same event_type strings.
+    if envelope["event_type"] == RAW_REPORT_EVENT:
+        payload = envelope.get("payload")
+        if isinstance(payload, dict):
+            envelope["event_type"] = report_event_type(payload.get("report_type"))
 
     return envelope
 
@@ -60,9 +133,14 @@ def parse_unit_death(envelope):
 # Maps event_type string -> the function that flattens that event's payload
 # into a row. Add one entry here per new event type instead of growing an
 # if/elif chain -- ingest.py looks functions up by name rather than needing
-# to know every event type that exists. Anything missing from this dict is
-# silently dropped by ingest.py's _build_event_dataframes, so every
-# event_type the Lua script can emit needs an entry here.
+# to know every event type that exists.
+#
+# This dict is NOT a whitelist. Anything missing from it falls back to
+# _flatten via parser_for() below; entries exist only for types needing
+# reshaping beyond that. It used to be a whitelist, and that was a second
+# silent filter sitting behind the Lua one -- an event could survive
+# capture and still vanish on the way into pandas, which would have made
+# fixing the Lua alone look like it had changed nothing (plan.md phase 7).
 #
 # Phase 4's report-based event types (moods/combat/tantrums/nobility/trade,
 # see plan.md and README) and artifact_creation all use the generic
@@ -124,3 +202,15 @@ EVENT_PARSERS = {
     # (bard/curate.py never aggregates or filters it).
     "player_note": _flatten,
 }
+
+
+def parser_for(event_type):
+    """The parser for an event type -- never None.
+
+    The fallback is the point: DF has 357 announcement categories and this
+    project has opinions about a few dozen. An uncurated category should
+    still reach a dataframe, so the choice of what to narrate stays a
+    curation decision in bard/curate.py rather than being silently pre-made
+    here by omission.
+    """
+    return EVENT_PARSERS.get(event_type, _flatten)
