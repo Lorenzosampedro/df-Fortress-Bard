@@ -315,16 +315,31 @@ pipeline; add an entry here immediately whenever a new one turns up.
   `chunk.images[i]` as if it directly had `art_image`'s fields
   (`.subid`, `.elements`, etc.) — wrong per the struct definition.
   Correct access: `chunk.images[i].art_image`.
-- **DF unit names can contain non-UTF-8 bytes** — real session data has
-  names like `` `Sarveen Hamm' Gamil\x8cton "Trusthalls"`` where byte
-  `0x8c` isn't valid UTF-8 (likely a leftover CP437-era special character
-  from DF's internal string handling). The JSON itself is otherwise valid;
-  only the `name` string's bytes are affected. Bit us in phase 3:
-  `open(file, encoding='utf-8')` raised `UnicodeDecodeError` and refused
-  to read the whole file over one bad byte in one row. Fixed by opening
-  with `errors='replace'` in `ingest.py` (swaps just the bad byte for
-  U+FFFD) — acceptable since nothing analytical depends on `name` being
-  byte-perfect, only on `unit_id`/`race`/`cause`/etc.
+- **DF text is CP437, not UTF-8 — and `errors='replace'` silently destroys
+  every accented name.** Real session data holds names like
+  `Nish Likott\x93sed`, where `0x93` is CP437's `ô`. The JSON structure is
+  valid; only the string values carry high bytes. This bit us twice.
+  First in phase 3, where `open(file, encoding='utf-8')` raised
+  `UnicodeDecodeError` and refused to read a whole file over one byte —
+  "fixed" with `errors='replace'`, on the reasoning that nothing analytical
+  depends on `name`. That was wrong: `name` is displayed, and the Bard
+  showed `D�shmab K�t�kgusil` for what is really `Dôshmab Kätükgusil`.
+  Worse, the loss happens at *decode*, so nothing downstream can recover
+  it — U+FFFD is not reversible.
+  Fixed properly on both sides. Write: `fortress_logger_common.lua`'s
+  `payload_to_utf8` converts every payload string via **`dfhack.df2utf`**
+  (`library/LuaApi.cpp:1368,1393` — the name is `df2utf`, NOT `df2utf8`)
+  so new logs are plain UTF-8. Read: `ingest._decode_log_line` tries UTF-8
+  and falls back to CP437, which recovers the names already sitting in old
+  logs — 788 units on one fort, all previously mangled. CP437 maps all 256
+  byte values so the fallback cannot fail. The one unresolvable case is
+  CP437 bytes that happen to form a valid UTF-8 sequence; nothing in the
+  bytes distinguishes them, but DF's accented characters are single high
+  bytes that fail UTF-8 cleanly.
+  General lesson: `errors='replace'` is a way to keep *reading* a file, not
+  a way to keep its *contents*. Reach for it only where the bytes genuinely
+  don't matter, and check whether the field is ever displayed before
+  deciding that.
 - **Empty Lua tables serialize as `[]`, not `{}`.** `write_event('session_started', {})`
   produces `"payload": []` in the JSONL, because Lua cannot distinguish an
   empty list from an empty map and the JSON encoder guesses "list". Python

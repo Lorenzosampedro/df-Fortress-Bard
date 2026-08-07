@@ -199,6 +199,43 @@ end
 -- whole session and flushes after each write; gui/bard.lua opens,
 -- writes, and closes once per invocation, since it only ever writes a
 -- single event).
+-- DF stores text in CP437, not UTF-8, so a dwarf named Nish Likottôsed
+-- reaches Lua as the byte 0x93 where the ô belongs. Written straight to the
+-- log that byte is not valid UTF-8, and every reader downstream has to cope
+-- with a file that is *almost* UTF-8 -- Python's json/open both choke on it,
+-- and `errors='replace'` turned real names into "Nish Likott?sed" in the
+-- Bard. Converting once, here, means the JSONL is simply a UTF-8 file.
+--
+-- Source: library/LuaApi.cpp:1368,1393 -- `static string df2utf(string s)`,
+-- exposed to Lua via WRAP(df2utf). Note the name is `df2utf`, NOT
+-- `df2utf8`. Documented in docs/dev/Lua API.rst as "Convert a string from
+-- DF's CP437 encoding to UTF-8".
+--
+-- Applied to every string in the payload rather than at each call site, so
+-- a new event type can't forget. ASCII is identical in both encodings, so
+-- this is a no-op for everything except the accented characters in names
+-- and DF's own report prose. Player notes go through it too: they come from
+-- DFHack's showInputPrompt, which is a DF-side text field and so is also
+-- CP437.
+local function payload_to_utf8(value)
+    local kind = type(value)
+    if kind == 'string' then
+        return dfhack.df2utf(value)
+    elseif kind == 'table' then
+        -- Keys are this project's own ASCII identifiers, so only values are
+        -- converted. Keys are copied across unchanged, which also preserves
+        -- the sequential-integer shape json.lua uses to decide list-vs-map
+        -- (see the report_ids note in GOTCHAS).
+        local converted = {}
+        for k, v in pairs(value) do
+            converted[k] = payload_to_utf8(v)
+        end
+        return converted
+    end
+    return value
+end
+
+
 function encode_event(event_type, payload)
     local json = require('json')
 
@@ -214,7 +251,7 @@ function encode_event(event_type, payload)
         year = year,
         season = SEASON_NAMES[month + 1],
         event_type = event_type,
-        payload = payload,
+        payload = payload_to_utf8(payload),
     }
 
     -- json.encode(data, {pretty=false}): source library/lua/json.lua.

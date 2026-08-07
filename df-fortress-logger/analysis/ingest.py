@@ -63,6 +63,31 @@ def _fort_key(identity, session_file):
     return f"file:{Path(session_file).stem}"
 
 
+def _decode_log_line(raw):
+    """One log line's bytes as text, whichever encoding wrote it.
+
+    Logs written before the Lua script converted names (see
+    `payload_to_utf8` in fortress_logger_common.lua) hold DF's raw CP437
+    bytes, so the file is *almost* UTF-8 -- valid JSON structure with a
+    stray 0x93 inside a name. Reading those with `errors="replace"`, which
+    is what this used to do, silently destroyed the name: the real dwarf
+    `Nish Likottôsed` reached the Bard as `Nish Likott?sed`, unrecoverably.
+
+    UTF-8 is tried first so newer logs decode as themselves, with CP437 as
+    the fallback. CP437 maps all 256 byte values, so it cannot fail -- a
+    line always decodes to something rather than losing the file.
+
+    Imperfect in one direction that can't be resolved: CP437 bytes that
+    happen to form a valid UTF-8 sequence decode as the UTF-8 reading.
+    Nothing in the bytes distinguishes the two, and in practice DF's
+    accented characters are single high bytes that fail UTF-8 cleanly.
+    """
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("cp437")
+
+
 def _scan_session_file(session_file):
     """(identity, event_count) for one log, without parsing every line.
 
@@ -74,8 +99,9 @@ def _scan_session_file(session_file):
     identity = {}
     count = 0
     try:
-        with open(session_file, "r", encoding="utf-8", errors="replace") as handle:
-            for line in handle:
+        with open(session_file, "rb") as handle:
+            for raw_line in handle:
+                line = _decode_log_line(raw_line)
                 if not line.strip():
                     continue
                 count += 1
@@ -269,9 +295,12 @@ def load_creature_names(path, form="name"):
         if not dump.exists():
             continue
         try:
-            # errors="replace" for the same reason _read_envelopes uses it.
-            with open(dump, "r", encoding="utf-8", errors="replace") as f:
-                payload = json.load(f)
+            # Same CP437 handling as the session logs (_decode_log_line).
+            # Vanilla creature names are pure ASCII so this changes nothing
+            # today, but a mod with an accented creature name would land
+            # here, and race_name is displayed in the Bard.
+            with open(dump, "rb") as f:
+                payload = json.loads(_decode_log_line(f.read()))
         except (OSError, ValueError):
             continue  # a corrupt dump shouldn't break loading the logs
         creatures = payload.get("creatures")
@@ -495,14 +524,13 @@ def _read_envelopes(session_files, include_abandoned=False):
     for file_path in session_files:
         source = Path(file_path).name
         from_this_file = []
-        # DF unit names can contain non-UTF-8 bytes (leftover CP437-era
-        # special characters from DF's internal string encoding) inside
-        # otherwise-valid JSON. errors="replace" swaps just those bytes for
-        # U+FFFD rather than failing the whole file -- only the `name`
-        # field is affected, not unit_id/race/cause/duration. See GOTCHAS.md.
-        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+        # Opened as bytes so CP437-era names survive: see _decode_log_line.
+        # This used to be errors="replace", which kept the file readable but
+        # replaced the accented character in every affected dwarf's name
+        # with U+FFFD before anything downstream ever saw it.
+        with open(file_path, "rb") as f:
             for raw_line in f:
-                envelope = schema.parse_line(raw_line)
+                envelope = schema.parse_line(_decode_log_line(raw_line))
                 if envelope is not None:
                     # Provenance. Once several files load as one fort, "which
                     # file did this come from" stops being answerable, and it
