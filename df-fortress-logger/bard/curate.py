@@ -25,6 +25,7 @@ fields (deaths, arrivals, artifacts, population) need composing here.
 import bisect
 import re
 
+from analysis import schema
 from analysis.ingest import (
     BRANCH_ABANDONED,
     TICKS_PER_YEAR,
@@ -271,14 +272,104 @@ def _fmt_report_text(payload):
     return text.strip() if text else None
 
 
+# DF's causes as verb phrases, so the sentence reads as English rather than
+# as an enum. "Sodel drowned" / "Tosid was crushed by a cavein", not "died
+# of DROWN" / "died of cavein" -- which is what a bare lowercased enum name
+# produced.
+#
+# Taken from DFHack's own DEATH_TYPES table in gui/unit-info-viewer.lua,
+# which is the canonical phrasing its UI shows, rather than invented here.
+# Entries that table renders as "experienced death by X" are dropped: those
+# are placeholders for causes nobody has written prose for, and falling
+# through to the generic "died of x" below reads better than repeating
+# DFHack's stopgap. The handful of enum values its table doesn't reach at all
+# (LEAPT_FROM_HEIGHT, DROWN_SELF, EXECUTION_GENERIC) fall through the same way.
+_CAUSE_PHRASES = {
+    "OLD_AGE": "died of old age",
+    "HUNGER": "starved to death",
+    "THIRST": "died of dehydration",
+    "SHOT": "was shot and killed",
+    "BLEED": "bled to death",
+    "DROWN": "drowned",
+    "SUFFOCATE": "suffocated",
+    "STRUCK_DOWN": "was struck down",
+    "SCUTTLE": "was scuttled",
+    "COLLISION": "didn't survive a collision",
+    "MAGMA": "took a magma bath",
+    "MAGMA_MIST": "took a magma shower",
+    "DRAGONFIRE": "was incinerated by dragon fire",
+    "FIRE": "was killed by fire",
+    "CAVEIN": "was crushed by a cave-in",
+    "DRAWBRIDGE": "was smashed by a drawbridge",
+    "FALLING_ROCKS": "was killed by falling rocks",
+    "MURDER": "was murdered",
+    "TRAP": "was killed by a trap",
+    "VANISH": "vanished",
+    "HEAT": "suffered heat stroke",
+    "COLD": "died of hypothermia",
+    "ENCASE_ICE": "was preserved in ice",
+    "BEHEAD": "became headless",
+    "CRUCIFY": "was crucified",
+    "LEAVE_OUT_IN_AIR": "choked on air",
+    "MELT": "melted",
+    "INFECTION": "succumbed to infection",
+    "SCARE": "was scared to death",
+    "DRAIN_BLOOD": "was drained of blood",
+    "VEHICLE": "became roadkill",
+    "FALLING_OBJECT": "was killed by a falling object",
+    "MEMORIALIZE": "was put to rest with a memorial",
+}
+
+
 def _fmt_unit_death(payload):
-    line = f"{_who(payload)} died"
-    cause = _readable_cause(payload.get("cause"))
-    if cause:
-        line += f" of {cause}"
+    token = schema.classify_death(payload)
+
+    # Butchery reads as a different kind of sentence -- nobody "died of
+    # butchery", and a slaughtered llama is a fort decision rather than a
+    # misfortune. DF records no incident, no killer and no announcement for
+    # it, so without this it landed in the account as a bare "Llama (tame)
+    # died." alongside the goblin ambush victims.
+    if token == "butchered":
+        return f"{_who(payload)} was slaughtered."
+
+    # Inferred from the body, not named by DF -- but stated plainly, because
+    # counters2.stored_fat's own df-structures comment ("hunger leads to
+    # death only when 0") makes it as solid as a recorded cause. Without
+    # this the chart said "starvation" while the account beside it said only
+    # "Kadol Rimtar, Peasant died." -- exactly the drift the shared
+    # classifier exists to prevent.
+    if token == "starvation":
+        return f"{_who(payload)} starved to death."
+
+    raw_cause = payload.get("cause")
+    phrase = _CAUSE_PHRASES.get(str(raw_cause).upper()) if raw_cause else None
+    if phrase:
+        line = f"{_who(payload)} {phrase}"
+        cause = raw_cause  # suppresses the wound detail below, as before
+    else:
+        line = f"{_who(payload)} died"
+        cause = _readable_cause(raw_cause)
+        if cause:
+            line += f" of {cause}"
     killer = _race_label(payload, prefix="killer_race_")
     if killer:
         line += f", slain by a {killer}"
+
+    # Where the wound record adds something the cause and killer don't. Kept
+    # to the two facts that are unambiguous rather than the whole autopsy:
+    # a severed part and a stuck weapon are stated by DF's own flags, not
+    # inferred from a threshold.
+    autopsy = payload.get("autopsy")
+    if isinstance(autopsy, dict) and not cause:
+        wound = autopsy.get("last_wound")
+        if isinstance(wound, dict):
+            part = wound.get("body_part")
+            if wound.get("severed_part") and part:
+                line += f" — the {part} severed"
+            elif wound.get("stuck_weapon") and part:
+                line += f" — a weapon still lodged in the {part}"
+            elif part:
+                line += f" — last wounded in the {part}"
     return line + "."
 
 
@@ -1004,6 +1095,12 @@ def _aggregate_deaths(rows):
                 # One anonymous death is still a sentence, not a tally --
                 # keep the cause and killer the single formatter adds.
                 text = _fmt_unit_death(first["payload"])
+            elif all(schema.classify_death(r["payload"]) == "butchered"
+                     for r in group):
+                # A run of slaughtered livestock is the most common death
+                # cluster in a settled fort, and "16 llamas died" reads as a
+                # catastrophe rather than a butchery order being filled.
+                text = f"{count} {_race_plural(first['payload'])} were slaughtered."
             else:
                 # Mirrors _fmt_unit_death's shape ("X died of Y, slain by
                 # a Z"), but only claims the parts the whole group agrees on.

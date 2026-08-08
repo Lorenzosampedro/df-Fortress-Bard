@@ -541,6 +541,130 @@ end
 -- frequency keeps detection prompt.
 eventful.enableEvent(eventful.eventType.UNIT_DEATH, 1)
 
+-- The body at the moment of death -- an autopsy, not a verdict.
+--
+-- Why this exists: `unit.counters.death_cause` is -1 for 586 of 614 real
+-- logged deaths, and that is NOT missing data. DF only sets a cause code
+-- for *special* deaths (drowning, collision, cave-in, old age, thirst).
+-- Dying of weapon wounds is the default and gets no code at all --
+-- DFHack's own deathcause.lua renders -1 as literally "died", treating it
+-- as an expected outcome rather than an error. So asking DF for the cause
+-- can never explain the majority of deaths; the body has to be read
+-- instead.
+--
+-- Chosen over the richer history-event route (history_event_hist_figure_
+-- diedst, which carries slayer AND the weapon item) because that only
+-- exists for HISTORICAL FIGURES. The causeless deaths here are
+-- overwhelmingly animals and olm men -- 337 olm men alone -- which are not
+-- histfigs. A body has wounds regardless of whether the world remembers
+-- the creature. The histfig event is still worth adding later, as an
+-- enrichment for dwarves, not as the primary source.
+--
+-- Everything below is pre-death state, so it is already settled by the
+-- time onUnitDeath fires -- unlike death_cause, which demonstrably is not
+-- always populated yet. Facts only: no thresholds are invented here, and
+-- the classification lives in analysis/schema.py where it can be revised
+-- against logs already on disk.
+--
+-- Sources (df.unit.xml unless noted):
+--   :2815  unit.body.wounds -- stl-vector<unit_wound*>
+--   :2835-2836  unit.body.blood_max / blood_count
+--   :2820  unit.body.body_plan -> caste_body_info (df.creature.xml:491),
+--          whose .body_parts[] are body_part_raw (df.creature.xml:399)
+--          with a `name_singular` vector -- same [0].value shape as
+--          creature_raw.name used by race_name_of() above.
+--   :2090  unit_wound -- id, parts (unit_wound_layerst, :1973, carrying
+--          body_part_id), age, attacker_unit_id, attacker_hist_figure_id,
+--          flags, syndrome_id
+--   :2081  unit_wound_flag -- severed_part/popped_out/stuck_weapon/
+--          diagnosed/sutured/infection
+--   :2954  counters2.stored_fat, whose own comment reads "hunger leads to
+--          death only when 0" -- the one starvation signal with a
+--          documented threshold, which is why it is the only one used.
+local function body_part_name(unit, body_part_id)
+    if not body_part_id or body_part_id < 0 then
+        return nil
+    end
+    local body_plan = unit.body.body_plan
+    if not body_plan then
+        return nil
+    end
+    local part = body_plan.body_parts[body_part_id]
+    if not part or #part.name_singular == 0 then
+        return nil
+    end
+    return part.name_singular[0].value
+end
+
+local function autopsy_of(unit)
+    local autopsy = {}
+
+    -- Blood is logged as both numbers rather than a ratio: DF's own BLEED
+    -- death_type exists and does get set (4 real cases), so second-guessing
+    -- it with a made-up "below X% means bled out" threshold would invent a
+    -- verdict DF declined to give. Python can compute the ratio if it ever
+    -- earns one.
+    autopsy.blood_count = unit.body.blood_count
+    autopsy.blood_max = unit.body.blood_max
+    autopsy.infection_level = unit.body.infection_level
+
+    autopsy.stored_fat = unit.counters2.stored_fat
+    autopsy.hunger_timer = unit.counters2.hunger_timer
+    autopsy.thirst_timer = unit.counters2.thirst_timer
+
+    local wounds = unit.body.wounds
+    autopsy.wound_count = #wounds
+    if #wounds == 0 then
+        return autopsy
+    end
+
+    -- `age` counts up from when the wound was inflicted, so the SMALLEST
+    -- age is the most recent -- i.e. the killing blow, for anything that
+    -- died fighting. Ties keep the first seen, which is arbitrary but
+    -- stable; a unit taking two wounds on the same tick has no meaningful
+    -- "last" one anyway.
+    local newest, severed, infected = nil, 0, false
+    for _, wound in ipairs(wounds) do
+        if wound.flags.severed_part then
+            severed = severed + 1
+        end
+        if wound.flags.infection then
+            infected = true
+        end
+        if not newest or wound.age < newest.age then
+            newest = wound
+        end
+    end
+
+    autopsy.severed_parts = severed
+    autopsy.infection = infected
+
+    if newest then
+        local part_id = nil
+        if #newest.parts > 0 then
+            part_id = newest.parts[0].body_part_id
+        end
+        autopsy.last_wound = {
+            age = newest.age,
+            attacker_unit_id = (newest.attacker_unit_id ~= -1)
+                and newest.attacker_unit_id or nil,
+            attacker_hf_id = (newest.attacker_hist_figure_id ~= -1)
+                and newest.attacker_hist_figure_id or nil,
+            body_part = body_part_name(unit, part_id),
+            severed_part = newest.flags.severed_part,
+            stuck_weapon = newest.flags.stuck_weapon,
+            infection = newest.flags.infection,
+            -- Links the wound to a syndrome (forgotten beast extract, a
+            -- poison). The syndrome itself is not resolved here -- that is
+            -- the eventful.onSyndrome hook's job if it ever lands.
+            syndrome_id = (newest.syndrome_id ~= -1)
+                and newest.syndrome_id or nil,
+        }
+    end
+
+    return autopsy
+end
+
 eventful.onUnitDeath.fortress_logger = function(unit_id)
     local unit = df.unit.find(unit_id)
     if not unit then
@@ -579,10 +703,6 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
     -- bitfield types contain a bi-directional mapping between key
     -- strings and values").
     local cause_id = unit.counters.death_cause
-    local cause_name = 'unknown'
-    if cause_id and cause_id ~= -1 then
-        cause_name = df.death_type[cause_id] or 'unknown'
-    end
 
     local killer_unit_id = nil
     local killer_race = nil
@@ -590,6 +710,21 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
     local incident = df.incident.find(unit.counters.death_id)
     if incident then
         death_year = incident.event_year
+
+        -- SECOND copy of the cause, on the incident record
+        -- (df.incident.xml:138 -- `<enum type-name='death_type'
+        -- name='death_cause' original-name='kill_cause'/>`). This incident
+        -- was already being fetched for event_year and criminal; the field
+        -- was simply never read. Used only as a fallback, since the unit's
+        -- own counter is what DFHack's deathcause.lua trusts first.
+        -- Whether it is ever populated when the unit counter is not is
+        -- genuinely unknown -- it costs one field read to find out, and
+        -- `cause_source` below records which one answered.
+        if (cause_id == nil or cause_id == -1)
+            and incident.death_cause ~= nil and incident.death_cause ~= -1 then
+            cause_id = incident.death_cause
+        end
+
         if incident.criminal and incident.criminal ~= -1 then
             killer_unit_id = incident.criminal
             local killer = df.unit.find(killer_unit_id)
@@ -597,6 +732,23 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
                 killer_race = killer.race
             end
         end
+    end
+
+    -- nil, NOT the string 'unknown'.
+    --
+    -- The old code turned -1 into 'unknown', which claims ignorance where
+    -- DF said "nothing special happened". It then became a single
+    -- 586-tall "unknown" bar in the Bard's deaths-by-cause chart, burying
+    -- the fact that 489 of those 614 deaths DO know their killer. `cause`
+    -- is now absent when DF recorded none, and `cause_id` is kept as the
+    -- raw -1 so a reader can tell "DF said no cause" apart from "this log
+    -- predates the field".
+    local cause_name = nil
+    local cause_source = nil
+    if cause_id and cause_id ~= -1 then
+        cause_name = df.death_type[cause_id]
+        cause_source = (cause_id == unit.counters.death_cause)
+            and 'unit_counter' or 'incident'
     end
 
     write_event('unit_death', {
@@ -610,9 +762,25 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
         death_year = death_year,
         cause_id = cause_id,
         cause = cause_name,
+        cause_source = cause_source,
         killer_unit_id = killer_unit_id,
         killer_race = killer_race,
         killer_race_name = race_name_of(killer_race),
+        -- DF creates no death incident for butchery, and there is no
+        -- slaughter announcement anywhere in the 357-entry announcement_type
+        -- enum (checked) -- so a butchered animal has no cause, no killer
+        -- and no report, and is indistinguishable from a mystery. This flag
+        -- is the only signal available. Note it is BUTCHERABLE, "marked for
+        -- slaughter" (df.unit.xml:1389) -- it means marked, not butchered,
+        -- so it is a strong hint rather than proof and Python treats it as
+        -- one (see schema.classify_death).
+        marked_for_slaughter = unit.flags2.slaughter,
+        -- HAS_BEEN_KILLED, "killed by kill function (slightly different
+        -- from dead, not necessarily violent death)" (df.unit.xml:1375).
+        -- Logged to find out empirically whether it separates butchery from
+        -- death by wounds; nothing depends on it yet.
+        was_killed = unit.flags2.killed,
+        autopsy = autopsy_of(unit),
         -- Same reasoning as unit_arrival: lets the analysis layer separate
         -- "a dwarf died" from "a vulture died", which matters a lot for
         -- survival curves (see analysis/ingest.py build_survival_table).

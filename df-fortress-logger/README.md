@@ -90,11 +90,57 @@ sidesteps both. Payload: `population`, `previous`.
 
 **`unit_death`** (from `eventful.onUnitDeath`) — payload: `unit_id`,
 `name`, `race`, `race_name`, `caste`, `civ_id`, `birth_year`,
-`death_year`, `cause_id`/`cause` (resolved from
-`unit.counters.death_cause` at the time of death, since this can't be
-looked up later from just the JSONL),
+`death_year`, `cause_id`/`cause`/`cause_source`,
 `killer_unit_id`/`killer_race`/`killer_race_name` (if a killer was
-recorded), `is_citizen`, `is_animal`.
+recorded), `marked_for_slaughter`, `was_killed`, `autopsy`, `is_citizen`,
+`is_animal`. All resolved at the time of death, since none of it can be
+looked up later from just the JSONL.
+
+**On `cause`, and why most deaths don't have one.** DF assigns a cause code
+only for *special* deaths — drowning, collision, cave-in, old age. **Death
+from weapon wounds is the default and gets no code**, which is why
+`unit.counters.death_cause` is `-1` for 586 of 614 real logged deaths.
+That's DF's normal value, not missing data; DFHack's own `deathcause.lua`
+renders `-1` as literally "died".
+
+Logs written before **phase 9** put the string `"unknown"` there, which
+claimed ignorance where DF had said "nothing special happened" — and
+produced a single "unknown" bar taller than every other bar combined, while
+489 of those same deaths knew exactly who did the killing. `cause` is now
+absent when DF recorded none; `cause_id` keeps the raw `-1` so "DF said no
+cause" stays distinguishable from "this log predates the field".
+`cause_source` records which field answered — `unit_counter`, or `incident`
+for the fallback read off `incident.death_cause`.
+
+**`autopsy`** is the answer to "what killed this?" for everything DF
+declines to name — read off the body rather than asked of the game. It
+carries `blood_count`/`blood_max`, `infection_level`, `stored_fat`,
+`hunger_timer`, `thirst_timer`, `wound_count`, `severed_parts`,
+`infection`, and `last_wound` (the newest wound by `age`, i.e. the killing
+blow for anything that died fighting: `attacker_unit_id`/`attacker_hf_id`,
+`body_part`, `severed_part`, `stuck_weapon`, `infection`, `syndrome_id`).
+
+This was chosen over the richer `history_event_hist_figure_diedst` route —
+which carries the slayer *and* the weapon item — for one reason:
+**history events exist only for historical figures**, and the deaths that
+need explaining are overwhelmingly animals and olm men. A body has wounds
+whether or not the world remembers the creature. The histfig event is still
+worth adding as an enrichment for dwarves; it just can't be the primary
+source.
+
+Deliberately facts only, no thresholds: blood is logged as both numbers
+rather than a "bled out" verdict, because DF has its own `BLEED` cause and
+does set it. `analysis/schema.py`'s `classify_death()` turns all of this
+into a single token (`wounds`, `butchered`, `starvation`, a DF cause name,
+or `unrecorded`), and both `bard/charts.py` and `bard/curate.py` go through
+it so the chart and the account can't disagree.
+
+**Butchery** has no source at all: DF files no death incident for it and
+there is no slaughter entry anywhere in the 357-value `announcement_type`
+enum. `marked_for_slaughter` (`unit.flags2.slaughter`) is the only signal,
+and its original name is `BUTCHERABLE` — *marked for* slaughter, not
+butchered — so `classify_death` lets any evidence of an actual killing
+outrank it.
 
 **`artifact_creation`** (from `eventful.onItemCreated`, filtered to
 `item.flags.artifact`) — `onItemCreated` fires for every item creation
@@ -733,3 +779,19 @@ Built in phases:
    all, and nothing predating the logger is covered either. That census is
    the natural first piece of the planned "state of the fort" overview
    rather than a standalone errand.
+9. 🟡 Death causes — 586 of 614 deaths were logged as cause `"unknown"`,
+   which read as a broken pipeline but was really DF's normal `-1` for
+   "died of wounds", and buried the 489 of those that knew their killer.
+   ✅ `cause` is `nil` rather than a fake `"unknown"`, `incident.death_cause`
+   read as a fallback, `marked_for_slaughter`/`was_killed` captured so
+   butchered livestock stops looking like a mystery, and an `autopsy` block
+   (wounds, blood, starvation state, and the killing blow's body part) that
+   works on animals — unlike the histfig death event, which only covers
+   historical figures. `schema.classify_death()` is the one classifier both
+   the chart and the account use. **The chart improvement is retroactive:**
+   on existing logs it goes from one "unknown" bar of 586 to
+   445 wounds / 84 no cause recorded / 11 struck down / 6 collision /
+   4 bleed. The `autopsy` half is **unverified in-game.**
+   Deferred: `eventful.onUnitAttack` (exact killing blow, but the noisiest
+   hook available — needs its own volume measurement), `onSyndrome`
+   (forgotten-beast extract deaths), and the histfig death event's weapon.

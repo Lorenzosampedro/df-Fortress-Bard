@@ -882,3 +882,159 @@ census-style hooks that sweep world state on load rather than reacting to
 events — the artifact census above is the natural first piece. The logger
 is event-driven by design, so it captures *change* well and *current
 state* not at all.
+
+## Phase 9 — Death causes (done, autopsy unverified in-game)
+
+Written 2026-08-07. Triggered by "unknown is polluting the data" — deaths
+from obvious in-game causes (combat, butchery) logged with no cause.
+
+### What the measurement showed
+
+Not a capture bug. `unit.counters.death_cause` is `-1` for **586 of 614**
+real deaths, and `-1` is DF's normal value: it assigns a cause code only
+for *special* deaths (drowning, collision, cave-in, old age, thirst).
+Death from weapon wounds is the default and gets none. DFHack's own
+`deathcause.lua` renders `-1` as literally `"died"`.
+
+The pipeline was in better shape than the chart suggested:
+
+| | count |
+|---|---|
+| deaths | 614 |
+| incident record found | 580 |
+| **killer known** | **489 (80%)** |
+| neither cause nor killer | 112 (45 of them animals) |
+
+So four deaths in five already knew who did the killing. The Lua wrote the
+string `"unknown"` for all 586, and `charts.py` bucketed on it, producing
+one bar taller than every other combined. The Bard's *prose* was already
+fine — `_readable_cause` mapped `"unknown"` to `None` — so the complaint
+was entirely about the chart and the dataframe.
+
+### Routes considered
+
+- **Autopsy** (`unit.body.wounds`/`blood_count`/`counters2.stored_fat`) —
+  chosen. Works on **animals**, which is what the causeless deaths mostly
+  are (337 olm men in one fort).
+- **`history_event_hist_figure_diedst`** — richer (slayer *and* the weapon
+  item, which is what `deathcause.lua` prefers) but exists **only for
+  historical figures**. Rejected as primary, kept as a future enrichment
+  for dwarves. This reversed the initial recommendation, which had led with
+  the histfig event before the coverage question was asked.
+- **`eventful.onUnitAttack(attacker, defender, wound)`** — the most precise
+  option available: the last landed blow before a death *is* the killing
+  blow, no correlation needed. Deferred because it is also the noisiest
+  hook in the API and deserves a volume measurement of its own, not a
+  ride-along.
+- **`onSyndrome`** — forgotten-beast extract deaths currently read as
+  causeless. Deferred.
+- **Parsing DF's death announcement text** — cheap and retroactive, but
+  English string-matching. Rejected as a primary source.
+- **Incident census over `world.incidents.all`** — folded into the "state
+  of the fort" work with the artifact census, same shape.
+
+### What landed
+
+**Lua.** `cause` is `nil` when DF recorded none (never the fake string);
+`cause_id` keeps the raw `-1`; `cause_source` says which field answered.
+`incident.death_cause` read as a fallback — a second copy on a record that
+was *already being fetched* for `event_year`/`criminal` and simply never
+read. `marked_for_slaughter`/`was_killed` flags. `autopsy_of()` reads
+wounds (newest by `age` = the killing blow, with body part resolved through
+`body_plan.body_parts[].name_singular[0]`), blood, and starvation state.
+
+**Python.** `schema.classify_death()` — one classifier, tokens not prose,
+in the analysis layer because both `charts.py` and `curate.py` need to
+agree. Deliberately conservative: DF's verdict wins outright; starvation is
+claimed only at `stored_fat == 0` (the one threshold df-structures actually
+documents); low blood is *not* second-guessed into "bled out", because DF
+has a `BLEED` cause and does set it.
+
+### The NaN bug, found on real data
+
+`classify_death` ran on both raw payload dicts and dataframe rows.
+**`bool(float("nan"))` is `True`**, so `if row.get("killer_unit_id")` read
+a missing killer as a present one — 91 of 550 deaths misfiled as
+death-by-wounds, and the chart reported 529 wound deaths when only 489 rows
+have a killer at all. Nothing raised; the number stayed plausible. Found by
+checking the output against the earlier measurement rather than by a test —
+the unit tests all used plain dicts with `None` and could never have hit
+it. `schema._present()` now handles it, and five tests cover the seam
+including one that asserts the dict and dataframe paths agree.
+
+**Result, retroactive on existing logs:** one `unknown` bar of 586 becomes
+445 killed by wounds / 84 no cause recorded / 11 struck down / 6 collision
+/ 4 bleed.
+
+**Tests.** `test_death_causes.py` (24).
+
+**Not verified.** The `autopsy` block has not run in-game. In-game check:
+confirm `autopsy.wound_count` is non-zero for a combat death and that
+`last_wound.body_part` resolves to a readable name; confirm
+`marked_for_slaughter` is still set at death for a butchered animal (it is
+"marked for", so it may be cleared by the time the unit dies — if so,
+butchery detection needs `was_killed` instead, which is why that flag is
+logged).
+
+### Also measured
+
+Phase 6's open question: `name` is present on **36 of 274** attribution
+events (13%).
+
+### Phase 9 addendum — found while writing worked examples
+
+Generating sample output rather than describing it surfaced three things
+the implementation had wrong:
+
+1. **`death_type` has a `SLAUGHTER` value**, near the end of the enum —
+   missed by reading only as far as `COLLISION`. So DF sometimes names
+   butchery itself. Left unhandled, a butchered animal would land on
+   `slaughter` when DF labelled it and `butchered` when the heuristic
+   guessed, splitting one real category across two chart bars.
+   `classify_death` now maps both to `butchered`. (Same
+   stop-reading-early mistake as the earlier `announcement_type` scan;
+   now recorded in GOTCHAS as a pattern rather than a one-off.)
+2. **`classify_death` said "starvation" while the account said "died".**
+   The formatter read `payload["cause"]`, which DF leaves unset for
+   starvation — so the token never reached the prose. Exactly the chart-vs-
+   account drift the shared classifier was introduced to prevent, sitting
+   in the code that introduced it.
+3. **"died of cavein" / "died of drown"** — lowercasing an enum name reads
+   as an enum. DFHack's own `DEATH_TYPES` table
+   (`gui/unit-info-viewer.lua`) has canonical verb phrases; `_CAUSE_PHRASES`
+   now mirrors it, minus its "experienced death by X" placeholders.
+
+Worth noting the method: none of the three came from a test or a review
+pass. They came from rendering real sentences and reading them. Tests
+confirmed the code did what it was told; only the output showed that what
+it was told was wrong.
+
+### Phase 9 addendum 2 — capping the cause chart
+
+`death_type` has 55 values; 46 are reachable in fortress mode once the
+eight worldgen-only executions and the four DF marks "does not happen
+anymore?" are excluded. With classify_death's own four tokens on top, the
+chart's theoretical maximum is **58 bars**. `app.py` sizes a bar chart as
+`12 + len(labels) * (widest + 2)`, so width grows linearly with bar count
+and an uncapped chart gets unreadable rather than dense.
+
+Capped at `MAX_CAUSE_BARS = 12` via `_cap_with_other()`: top 11 plus an
+explicit "other" summing the tail. Deliberately **not** `.head(12)`, which
+is what `deaths_by_race` does — dropping the tail is fine for races, which
+nobody reads as a census, but this chart exists to account for every death
+and bars that stop summing to the death count would misreport the fort.
+"other" is appended last rather than sorted into place, since it's a bucket
+rather than a cause and readers expect a bar chart's ranking to be real.
+
+The unrecorded-share note is computed *before* capping, so its denominator
+is every death rather than the visible ones.
+
+Two test-writing notes worth keeping:
+- The first version of the "counted before capping" test asserted a >25%
+  unrecorded share could be folded away. It can't — anything over 25% of
+  the total cannot be crowded out of the top 11. The test was rewritten to
+  pin the denominator, which is the property that actually breaks if
+  capping ever switches from folding to dropping.
+- An earlier version used 400 of 1600 unrecorded and expected the warning.
+  That's exactly 0.25 and the threshold is strictly greater, so the code
+  was right and the test's arithmetic was wrong.

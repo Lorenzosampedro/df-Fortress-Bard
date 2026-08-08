@@ -15,6 +15,7 @@ there isn't enough data (a chart that can't be drawn should say so, not
 crash or draw an empty box).
 """
 
+from analysis import schema
 from analysis.ingest import TICKS_PER_YEAR
 
 TICKS_PER_DAY = 1200
@@ -115,27 +116,101 @@ def survival_by_race(dataframes, survival):
                      "fraction surviving", series=series, note=note)
 
 
+# A fort can produce a lot of distinct causes. `death_type` has 55 values;
+# 46 of them are reachable in fortress mode once worldgen-only executions
+# and the four DF marks "does not happen anymore?" are excluded, and
+# classify_death adds wounds/butchered/starvation/unrecorded on top. Most
+# are exotic (boil, condense, encase_lava), but a long fort will still
+# accumulate a tail of one-death causes.
+#
+# That matters because app.py sizes a bar chart as
+# `12 + len(labels) * (widest + 2)` -- width grows linearly with the number
+# of bars, so an uncapped cause chart gets unreadable rather than dense.
+MAX_CAUSE_BARS = 12
+
+
+def _cap_with_other(counts, limit):
+    """Keep the largest `limit - 1` entries; sum the rest into "other".
+
+    Returns (counts, folded_count).
+
+    Deliberately NOT `.head(n)`, which is what deaths_by_race does. Dropping
+    the tail is fine for races -- nobody reads that chart as a census -- but
+    this chart exists to account for every death, and bars that silently
+    stop summing to the death count would misreport the fort. Folding keeps
+    the total honest and still bounds the width.
+    """
+    if len(counts) <= limit:
+        return counts, 0
+
+    head = counts.iloc[:limit - 1]
+    tail = counts.iloc[limit - 1:]
+    # Appended last rather than sorted into place: "other" is a bucket, not
+    # a cause, and readers scan a bar chart left to right expecting the
+    # ranking to be real.
+    capped = head.copy()
+    capped["other"] = int(tail.sum())
+    return capped, len(tail)
+
+
+# Prose for each token schema.classify_death can return. Kept here rather
+# than in the classifier so the wording stays a presentation choice.
+_CAUSE_LABELS = {
+    "wounds": "killed by wounds",
+    "butchered": "butchered",
+    "starvation": "starvation",
+    schema.UNRECORDED_DEATH: "no cause recorded",
+}
+
+
 def deaths_by_cause(dataframes, survival):
-    """What actually kills things in this fort."""
+    """What actually kills things in this fort.
+
+    This used to read `cause` straight off the row and bucket everything
+    else as "unknown", which produced one bar taller than all the others
+    combined -- 586 of 614 on a real fort. That bar was a lie of omission:
+    DF simply doesn't assign a cause code to death by wounds, and 489 of
+    those deaths knew exactly who did the killing. Grouping now goes
+    through schema.classify_death so the chart says the same thing the
+    account beside it does.
+    """
     deaths = dataframes.get("deaths")
-    if deaths is None or deaths.empty or "cause" not in deaths:
+    if deaths is None or deaths.empty:
+        return None
+    if "cause" not in deaths and "autopsy" not in deaths:
         return None
 
-    counts = deaths["cause"].fillna("unknown").value_counts()
-    labels = [str(c).replace("_", " ").lower() for c in counts.index]
+    tokens = deaths.apply(
+        lambda row: schema.classify_death(row.to_dict()), axis=1
+    )
+    counts = tokens.value_counts()
+
+    # Counted before any capping, so the note below reports the fort rather
+    # than the part of it that fit on screen.
+    unrecorded = int(counts.get(schema.UNRECORDED_DEATH, 0))
+    total = int(counts.sum())
+
+    counts, folded = _cap_with_other(counts, MAX_CAUSE_BARS)
+    labels = [
+        _CAUSE_LABELS.get(c, str(c).replace("_", " ").lower())
+        for c in counts.index
+    ]
     values = [int(v) for v in counts.values]
 
-    note = None
-    unknown = counts.get("unknown", 0)
-    if unknown and unknown / counts.sum() > 0.5:
-        # Worth surfacing rather than hiding: it's a data-quality fact
-        # about the log, not a fact about the fort.
-        note = (
-            f"{unknown} of {int(counts.sum())} deaths have no recorded cause — "
-            "DF leaves death_cause unset for many non-combat deaths."
+    notes = []
+    if unrecorded and unrecorded / total > 0.25:
+        # Still worth surfacing, but it now means what it says: these are
+        # deaths with no cause, no killer, no wounds and no slaughter mark
+        # -- a genuinely empty record, not DF declining to name a cause.
+        notes.append(
+            f"{unrecorded} of {total} deaths left no trace at all — "
+            "no cause, killer, wounds or slaughter mark."
         )
+    if folded:
+        notes.append(f"{folded} rarer causes grouped as 'other'.")
     return ChartData("bars", "Deaths by cause", "cause", "deaths",
-                     labels=labels, values=values, note=note)
+                     labels=labels, values=values,
+                     note=" ".join(notes) or None)
 
 
 def deaths_by_race(dataframes, survival):

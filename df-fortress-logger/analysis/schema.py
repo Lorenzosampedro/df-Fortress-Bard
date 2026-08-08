@@ -130,6 +130,110 @@ def parse_unit_death(envelope):
     return _flatten(envelope)
 
 
+# What killed a unit, as a stable token -- NOT a phrase.
+#
+# This lives in the analysis layer, not in the Bard, because two consumers
+# need to agree: `bard/charts.py` groups deaths by it, and `bard/curate.py`
+# turns it into prose. If each derived its own answer they would drift, and
+# a chart that disagreed with the account it sits next to is worse than
+# either alone. Tokens here, wording there -- the same split the log itself
+# uses.
+#
+# Why this is needed at all: DF records a cause code only for *special*
+# deaths (drowning, collision, cave-in, old age). Death by wounds is the
+# default and gets none -- 586 of 614 real deaths. The old Lua wrote the
+# string "unknown" for those, which read as missing data and produced one
+# enormous "unknown" bar, while 489 of them knew their killer perfectly
+# well.
+UNRECORDED_DEATH = "unrecorded"
+
+
+def _present(value):
+    """Truthiness that survives a pandas round-trip.
+
+    `classify_death` is called two ways: on a raw payload dict straight off
+    the JSONL (from curate.py), where a missing field is absent or None, and
+    on a dataframe row (from charts.py), where pandas has filled it with
+    NaN. **`bool(float("nan"))` is True**, so a plain `if row.get(...)` reads
+    "no killer was recorded" as "a killer was recorded".
+
+    Not hypothetical: it classified 91 of 550 real deaths as death-by-wounds
+    on the strength of a killer id that was NaN, which is how the chart came
+    to show 529 wound deaths when only 489 rows have a killer at all. It
+    raises nothing and the number stays plausible, which is exactly why it
+    needs a named helper rather than care at each call site.
+    """
+    if value is None:
+        return False
+    if isinstance(value, float) and value != value:  # NaN != NaN
+        return False
+    return bool(value)
+
+
+def classify_death(row):
+    """Best available account of what killed a unit, as a token.
+
+    Ordered by how much the answer can be trusted, most first. Deliberately
+    conservative: where DF declined to give a verdict and no *documented*
+    signal contradicts it, this returns a wounds/unrecorded token rather
+    than inventing a threshold. The numbers behind the judgement are all in
+    the payload, so a future version can be less cautious without needing
+    the fort replayed.
+    """
+    if not isinstance(row, dict):
+        return UNRECORDED_DEATH
+
+    # 1. DF's own verdict, when it gave one. Nothing beats it.
+    #    _present matters here too: a NaN cause stringifies to the label
+    #    "nan", which would put a bar called "nan" on the chart.
+    cause = row.get("cause")
+    if _present(cause) and cause != "unknown":  # "unknown" == pre-phase-9 logs
+        cause = str(cause).upper()
+        # DF has its own SLAUGHTER death_type (df.d_basics.xml, near the end
+        # of the enum -- easy to miss if you stop reading at COLLISION, which
+        # is what happened here first time round). When it IS set, it says
+        # exactly what the marked_for_slaughter heuristic below is guessing
+        # at, so both must land on the same token -- otherwise butchered
+        # livestock splits across two bars on the chart depending on whether
+        # DF felt like naming it.
+        if cause == "SLAUGHTER":
+            return "butchered"
+        return cause.lower()
+
+    autopsy = row.get("autopsy")
+    if not isinstance(autopsy, dict):
+        autopsy = {}
+
+    # 2. Butchery. DF files no incident and emits no announcement for it, so
+    #    absence-of-everything plus the slaughter mark is all there is. The
+    #    flag alone is not enough -- it means "marked for slaughter", and an
+    #    animal marked for slaughter can still be eaten by a goblin first --
+    #    so a known killer or a recorded wound outranks it.
+    if (_present(row.get("marked_for_slaughter"))
+            and not _present(row.get("killer_unit_id"))
+            and not _present(autopsy.get("wound_count"))):
+        return "butchered"
+
+    # 3. Starvation. The one inference with a documented threshold:
+    #    counters2.stored_fat's own df-structures comment reads "hunger
+    #    leads to death only when 0". Thirst has no such documented point,
+    #    so dehydration is deliberately NOT guessed at here.
+    if autopsy.get("stored_fat") == 0:
+        return "starvation"
+
+    # 4. Wounds. Not a cause DF names, but a fact: something injured this
+    #    unit and then it died. Far more honest than "unknown", and the
+    #    killer/body part are in the payload for the prose to use.
+    if _present(autopsy.get("wound_count")):
+        return "wounds"
+
+    # 5. A killer but no wound record -- still not a mystery.
+    if _present(row.get("killer_unit_id")):
+        return "wounds"
+
+    return UNRECORDED_DEATH
+
+
 # Maps event_type string -> the function that flattens that event's payload
 # into a row. Add one entry here per new event type instead of growing an
 # if/elif chain -- ingest.py looks functions up by name rather than needing

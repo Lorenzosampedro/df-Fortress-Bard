@@ -5,6 +5,63 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **`bool(float("nan"))` is `True`, so a missing pandas field reads as
+  present.** Any function called both on a raw payload dict (missing key →
+  absent/`None`) and on a dataframe row (missing key → `NaN`) needs a
+  NaN-aware check, because `if row.get("killer_unit_id"):` is true for a
+  killer that was never recorded. It cost `classify_death` 91 of 550 real
+  deaths, filed as death-by-wounds on the strength of a killer id that was
+  `NaN` — the chart read 529 wound deaths where only 489 rows have a killer.
+  Nothing raised and the number stayed plausible. `schema._present()` is the
+  named helper; use it rather than remembering at each call site. Watch for
+  the string form too: a `NaN` that reaches `str()` becomes the label
+  `"nan"`, which will happily appear as a bar on a chart.
+- **`unit.counters.death_cause == -1` is DF's NORMAL value, not missing
+  data.** DF assigns a cause code only for *special* deaths — drowning,
+  collision, cave-in, old age, thirst. **Death from weapon wounds is the
+  default and gets no code at all.** 586 of 614 real logged deaths are -1,
+  and DFHack's own `deathcause.lua` renders -1 as literally `"died"`,
+  treating it as an expected outcome:
+  ```lua
+  if cause == -1 then return "died" else return DEATH_TYPES[cause]:trim() end
+  ```
+  Logging -1 as the string `"unknown"` therefore claims ignorance where DF
+  said "nothing special happened", and buries the fact that 489 of those
+  same deaths know exactly who did the killing. Log `nil` and let the
+  analysis layer decide.
+  - Two more sources for the same question, neither of which we read at
+    first: `incident.death_cause` (`df.incident.xml:138`) is a **second
+    copy** on the incident record that was already being fetched for
+    `event_year`/`criminal`; and `history_event_hist_figure_diedst`
+    (`df.history_event.xml:742`) carries `death_cause`, `slayer_hf` **and a
+    `weapon` compound** with the actual item — which is what `deathcause.lua`
+    prefers whenever the unit is a historical figure. The catch is coverage:
+    history events exist only for histfigs, and the deaths that need
+    explaining most are animals (337 olm men in one fort). `unit.body.wounds`
+    works on anything with a body.
+  - **Butchery leaves almost no trace.** DF creates no death incident for
+    it, and there is no slaughter or butchery entry in the whole 357-value
+    `announcement_type` enum (checked — only `PET_DEATH` exists). The
+    fallback signal is `unit.flags2.slaughter`, whose original name is
+    `BUTCHERABLE`, "marked for slaughter" — *marked*, not *butchered*, so an
+    animal marked for the butcher and then eaten by a goblin still has it
+    set. Treat it as a hint that loses to any evidence of an actual killing.
+  - **`death_type` has a `SLAUGHTER` value, near the END of the enum.**
+    Missed on the first pass by reading only as far as `COLLISION` — the
+    same stop-reading-early mistake already recorded above for
+    `announcement_type`. **These enums are long and the interesting values
+    are not at the front:** past the executions sit `INFECTION`, `SCARE`,
+    `DRAIN_BLOOD`, `SLAUGHTER`, `VEHICLE`, `FALLING_OBJECT`,
+    `LEAPT_FROM_HEIGHT`, `DROWN_SELF`. Read to the closing tag. Where DF
+    names a cause that a heuristic elsewhere also infers, both must produce
+    the same token, or one real-world category splits across two buckets
+    depending on whether DF felt like labelling it.
+  - **DFHack has canonical prose for every cause**, in
+    `gui/unit-info-viewer.lua`'s `DEATH_TYPES` table — verb phrases like
+    "was struck down", "didn't survive a collision", "was crushed by
+    cavein". Reuse it rather than lowercasing the enum name, which produces
+    "died of cavein". Entries it renders as "experienced death by X" are
+    placeholders, not phrasing worth copying.
 - **`getReadableDescription()` returns an artifact's NAME and nothing
   else — the one case where you most want the rest.** Its helper
   `get_base_desc` (DFHack `library/modules/Items.cpp:751-758`) tries three
