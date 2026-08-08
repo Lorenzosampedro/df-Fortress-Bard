@@ -39,6 +39,12 @@ invisible to 278 passing unit tests.
 ## Ongoing / not phase-bound
 
 - Suggest `/session-report` after each major change lands (CLAUDE.md rule).
+- **Next playtest: run `python -m analysis.verify_playtest`.** Three phases
+  of Lua (7, 8, 9) shipped without executing. `VERIFY.md` says what to do
+  in-game to exercise each; the script grades the resulting log. The one
+  genuinely uncertain claim is whether `marked_for_slaughter` survives to
+  the moment a butchered animal dies — if it doesn't, butchery detection
+  moves to `was_killed`.
 - Keep README in sync as event types/payloads change.
 
 ## Phase 6 — Naming the fighters (in progress)

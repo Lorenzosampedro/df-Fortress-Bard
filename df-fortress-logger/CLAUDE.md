@@ -46,6 +46,12 @@ DFHack-based Dwarf Fortress session journal logger. Captures broad fort events
   output, not adding another unit test — that is how the NaN-truthiness bug
   (91 of 550 deaths misfiled, nothing raised) was found. Prefer one real
   render over three more assertions.
+- **Lua changes cannot be verified here** — there is no Lua interpreter on
+  this machine, so nothing parses `fortress-logger.lua` until DF loads it.
+  When a change touches the Lua, add its check to `VERIFY.md` and a matching
+  assertion to `analysis/verify_playtest.py` in the same pass. A phase that
+  ships without one becomes an unverifiable claim nobody remembers to test;
+  three of them had accumulated before that file existed.
 - `plan.md` is **live work only**. When a phase ships, move its section to
   `IMPLEMENTED.md` rather than letting `plan.md` grow — it reached 1,040
   lines before being split, at which point the history was drowning the
@@ -106,6 +112,17 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
 - `plan.md` — live work only. `IMPLEMENTED.md` — the archive of shipped
   phases, including the alternatives that were rejected and why. Read the
   archive when reworking an existing feature, not to start new work.
+- `VERIFY.md` — what to check in-game next playtest, and why each check
+  matters. Its machine half is `analysis/verify_playtest.py`, which reads
+  the newest log and reports PASS/FAIL/SKIP per claim (SKIP = the fort never
+  exercised it, which is *not* a pass). It detects log vintage from field
+  presence, so an old log reports "predates phase 9" rather than four fake
+  failures.
+- `.claude/settings.json` + `.claude/hooks/run_tests.py` — a `Stop` hook
+  that runs the suite before a turn can end, so "tests pass" is a fact
+  rather than a claim. It blocks twice and then steps aside: two attempts
+  is enough for an oversight, and a third failure usually means a decision
+  the agent shouldn't make alone.
 - `analysis/` — Python ingestion (`ingest.py`), schema/validation
   (`schema.py`), and notebooks. Presentation-agnostic.
 - `tests/` — pytest suite (`pytest` from the repo root). Covers the bugs

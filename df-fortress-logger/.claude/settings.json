@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/run_tests.py"],
+            "timeout": 200,
+            "statusMessage": "Running the test suite before finishing…"
+          }
+        ]
+      }
+    ]
+  }
+}

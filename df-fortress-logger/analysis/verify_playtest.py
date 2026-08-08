@@ -1,0 +1,310 @@
+"""Check a freshly-played session log against what each phase claimed.
+
+    python -m analysis.verify_playtest            # newest log in logs/raw
+    python -m analysis.verify_playtest <path>     # a specific log
+
+Three phases of Lua changes have shipped without ever executing: phase 7's
+announcement capture, phase 8's artifact improvements and CP437 conversion,
+phase 9's autopsy. Their checks were scattered through prose in
+IMPLEMENTED.md, which meant "verify this next time you play" was a note
+nobody could act on without re-reading three phase write-ups.
+
+This is that list, as code. It is deliberately a *reader* of the log rather
+than anything clever: the log is the artifact those phases were supposed to
+change, so reading one tells you whether they did.
+
+The three-state result matters more than it looks. A check that can't run
+because the fort never produced an artifact is NOT a pass, and pretending
+otherwise is how "verified" quietly comes to mean "didn't crash":
+
+    PASS   the claim held on real data
+    FAIL   the claim is contradicted -- this is a bug
+    SKIP   the fort never exercised it; play more, or play differently
+
+Exit code is non-zero only for FAIL. SKIP is honest, not broken.
+"""
+
+import glob
+import json
+import os
+import sys
+
+PASS, FAIL, SKIP = "PASS", "FAIL", "SKIP"
+
+# Mirrors ingest._decode_log_line. Duplicated on purpose: this script has to
+# work even if the ingestion pipeline is the thing that's broken.
+def _decode(raw):
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("cp437")
+
+
+def load(path):
+    """Rows, plus whether the file was strict UTF-8 (the phase 8 write fix)."""
+    rows, clean_utf8 = [], True
+    with open(path, "rb") as handle:
+        for raw in handle:
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                raw.decode("utf-8")
+            except UnicodeDecodeError:
+                clean_utf8 = False
+            try:
+                rows.append(json.loads(_decode(raw)))
+            except ValueError:
+                pass
+    return rows, clean_utf8
+
+
+def of_type(rows, event_type):
+    return [r.get("payload") or {} for r in rows if r.get("event_type") == event_type]
+
+
+def reports(rows):
+    out = []
+    for r in rows:
+        payload = r.get("payload") or {}
+        if r.get("event_type") == "report" or payload.get("report_type"):
+            out.append(payload)
+    return out
+
+
+# ------------------------------------------------------------------
+# Log vintage. Without this the whole script cries wolf.
+#
+# Run against a log written before phase 9, every autopsy check "fails" --
+# correctly observing the field is absent, and completely uselessly, because
+# the log predates the code. A tool that reports four FAILs on a log that was
+# never going to have those fields teaches you to ignore its output, which is
+# worse than not having it.
+#
+# Vintage is detected from KEY PRESENCE, not value. `marked_for_slaughter` is
+# a boolean off unit.flags2 and is emitted on every death regardless of value,
+# so the key exists in any post-phase-9 log and in none before it. Same for
+# `decorated_description`, which getDescription always returns a string for.
+# Fields that can be nil (`material`, `improvements`) are useless as markers,
+# since Lua drops nil keys from the JSON entirely.
+# ------------------------------------------------------------------
+
+def vintage(rows):
+    """Which phases wrote this log: True / False / None for 'can't tell'."""
+    deaths = of_type(rows, "unit_death")
+    artifacts = of_type(rows, "artifact_creation")
+
+    phase9 = None
+    if deaths:
+        phase9 = any("marked_for_slaughter" in p for p in deaths)
+
+    phase8 = None
+    if artifacts:
+        phase8 = any("decorated_description" in p for p in artifacts)
+    # Phases 8 and 9 shipped together, so a death-based verdict is evidence
+    # about both -- and deaths are far more common than artifacts.
+    if phase8 is None:
+        phase8 = phase9
+
+    return {"phase8": phase8, "phase9": phase9}
+
+
+def _stale(phase_ok, phase_name):
+    """SKIP text for a log written before the code being checked."""
+    if phase_ok is False:
+        return (SKIP, f"this log predates {phase_name} — play a session with "
+                      "the current script to test it")
+    return None
+
+
+# ------------------------------------------------------------------
+# Checks. Each returns (status, detail).
+# ------------------------------------------------------------------
+
+def check_script_ran(rows, ctx):
+    if of_type(rows, "session_started"):
+        return PASS, f"{len(rows)} events captured"
+    return FAIL, "no session_started — the Lua never started; check the DFHack console"
+
+
+def check_utf8(rows, ctx):
+    """Phase 8 write side: dfhack.df2utf in encode_event."""
+    if not ctx["clean_utf8"]:
+        stale = _stale(ctx["phase8"], "phase 8's CP437 fix")
+        if stale:
+            return stale
+        return FAIL, "log contains non-UTF-8 bytes — payload_to_utf8 is not running"
+    accented = [
+        p.get("name") for p in of_type(rows, "unit_death") + of_type(rows, "unit_arrival")
+        if isinstance(p.get("name"), str) and not p["name"].isascii()
+    ]
+    if not accented:
+        return SKIP, "file is valid UTF-8, but no accented names appeared to prove conversion"
+    return PASS, f"valid UTF-8; {len(accented)} accented names e.g. {accented[0]!r}"
+
+
+def check_reports(rows, ctx):
+    """Phase 7: the 33-of-357 whitelist removal."""
+    found = reports(rows)
+    if not found:
+        return SKIP, "no reports at all"
+    kinds = {p.get("report_type") for p in found}
+    non_combat = {k for k in kinds if k and not str(k).startswith("COMBAT_")}
+    if not non_combat:
+        return SKIP, f"{len(found)} reports but all combat — no mood/ghost/stress yet"
+    return PASS, f"{len(kinds)} report types, {len(non_combat)} non-combat"
+
+
+def check_artifact_fields(rows, ctx):
+    """Phase 8: improvements/material, which getReadableDescription hid."""
+    made = of_type(rows, "artifact_creation")
+    if not made:
+        return SKIP, "no artifact was created this session"
+    stale = _stale(ctx["phase8"], "phase 8's artifact fields")
+    if stale:
+        return stale
+    enriched = [p for p in made if p.get("improvements") or p.get("material")]
+    if not enriched:
+        return FAIL, f"{len(made)} artifacts, none carrying improvements/material"
+    sample = enriched[0]
+    return PASS, (f"{len(enriched)}/{len(made)} enriched; "
+                  f"material={sample.get('material')!r}, "
+                  f"{len(sample.get('improvements') or [])} improvements")
+
+
+def check_artifact_image(rows, ctx):
+    """Phase 8's headline fix: this event had NEVER fired (imp.id raised)."""
+    made = of_type(rows, "artifact_creation")
+    images = of_type(rows, "artifact_image")
+    if not made:
+        return SKIP, "no artifact was created this session"
+    if images:
+        return PASS, f"{len(images)} artifact_image events (was silently 0 for the whole project)"
+    decorated = [p for p in made if any(
+        (i or {}).get("type") == "ART_IMAGE" for i in (p.get("improvements") or []))]
+    if decorated:
+        return FAIL, f"{len(decorated)} artifacts have an ART_IMAGE improvement but no artifact_image event"
+    return SKIP, f"{len(made)} artifacts, none with an engraved scene — inconclusive"
+
+
+def check_autopsy_present(rows, ctx):
+    """Phase 9: the autopsy block itself."""
+    deaths = of_type(rows, "unit_death")
+    if not deaths:
+        return SKIP, "nothing died this session"
+    stale = _stale(ctx["phase9"], "phase 9's autopsy")
+    if stale:
+        return stale
+    with_autopsy = [p for p in deaths if isinstance(p.get("autopsy"), dict)]
+    if not with_autopsy:
+        return FAIL, f"{len(deaths)} deaths, none carrying an autopsy"
+    return PASS, f"{len(with_autopsy)}/{len(deaths)} deaths carry an autopsy"
+
+
+def check_wounds_and_body_part(rows, ctx):
+    """The riskiest unverified bit: body_part resolves through
+    body_plan.body_parts[].name_singular[0] -- a four-step chain."""
+    autopsies = [p["autopsy"] for p in of_type(rows, "unit_death")
+                 if isinstance(p.get("autopsy"), dict)]
+    wounded = [a for a in autopsies if a.get("wound_count")]
+    if not wounded:
+        return SKIP, "no death with recorded wounds — fight something"
+    parts = [(a.get("last_wound") or {}).get("body_part") for a in wounded]
+    named = [p for p in parts if isinstance(p, str) and p]
+    if not named:
+        return FAIL, f"{len(wounded)} wounded deaths, none with a readable body_part"
+    return PASS, f"{len(named)}/{len(wounded)} name a body part, e.g. {named[0]!r}"
+
+
+def check_slaughter_flag(rows, ctx):
+    """The one genuinely in doubt: flags2.slaughter is BUTCHERABLE, 'marked
+    FOR slaughter'. DF may clear it once the animal is actually killed, in
+    which case butchery detection has to move to was_killed."""
+    animals = [p for p in of_type(rows, "unit_death") if p.get("is_animal")]
+    if not animals:
+        return SKIP, "no animal died — butcher something to test this"
+    stale = _stale(ctx["phase9"], "phase 9's slaughter flag")
+    if stale:
+        return stale
+    marked = [p for p in animals if p.get("marked_for_slaughter")]
+    if marked:
+        return PASS, f"{len(marked)}/{len(animals)} animal deaths still marked at death"
+    return FAIL, (f"{len(animals)} animal deaths, none marked_for_slaughter — "
+                  "if any were butchered, the flag is cleared before death and "
+                  "classify_death must use was_killed instead")
+
+
+def check_cause_source(rows, ctx):
+    """Does the incident.death_cause fallback ever actually fire? Unknown
+    when it was added; this is the measurement."""
+    deaths = of_type(rows, "unit_death")
+    if not deaths:
+        return SKIP, "nothing died this session"
+    sources = [p.get("cause_source") for p in deaths if p.get("cause_source")]
+    if not sources:
+        return SKIP, f"{len(deaths)} deaths, none with any recorded cause (normal — DF rarely names one)"
+    from collections import Counter
+    counts = Counter(sources)
+    if "incident" in counts:
+        return PASS, f"fallback fires: {dict(counts)}"
+    return SKIP, f"only unit_counter so far: {dict(counts)} — fallback unproven, not disproven"
+
+
+CHECKS = [
+    ("Lua script ran at all",            check_script_ran),
+    ("Phase 8 — UTF-8 on write",         check_utf8),
+    ("Phase 7 — announcements captured", check_reports),
+    ("Phase 8 — artifact improvements",  check_artifact_fields),
+    ("Phase 8 — artifact_image fires",   check_artifact_image),
+    ("Phase 9 — autopsy present",        check_autopsy_present),
+    ("Phase 9 — wounds + body part",     check_wounds_and_body_part),
+    ("Phase 9 — slaughter mark at death", check_slaughter_flag),
+    ("Phase 9 — incident cause fallback", check_cause_source),
+]
+
+
+def newest_log(directory="logs/raw"):
+    found = glob.glob(os.path.join(directory, "*.jsonl"))
+    return max(found, key=os.path.getmtime) if found else None
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    path = argv[0] if argv else newest_log()
+    if not path or not os.path.exists(path):
+        print("No session log found. Play a fort with the DFHack script "
+              "running, or pass a path.", file=sys.stderr)
+        return 2
+
+    rows, clean_utf8 = load(path)
+    ctx = dict(vintage(rows), clean_utf8=clean_utf8)
+    if ctx["phase9"] is True:
+        era = "written by the current script"
+    elif ctx["phase9"] is False:
+        era = "PRE-phase-9 — an old log, most checks can't apply"
+    else:
+        era = "vintage unknown (no deaths to date it by)"
+    print(f"Reading {path} — {len(rows)} events — {era}\n")
+
+    width = max(len(name) for name, _ in CHECKS)
+    tally = {PASS: 0, FAIL: 0, SKIP: 0}
+    for name, check in CHECKS:
+        try:
+            status, detail = check(rows, ctx)
+        except Exception as exc:  # a broken check must not hide the others
+            status, detail = FAIL, f"check itself raised: {exc!r}"
+        tally[status] += 1
+        print(f"  [{status}] {name.ljust(width)}  {detail}")
+
+    print(f"\n{tally[PASS]} passed, {tally[FAIL]} failed, {tally[SKIP]} not exercised.")
+    if tally[FAIL]:
+        print("\nFAIL means a phase's claim is contradicted by real data. "
+              "See VERIFY.md for what each check is protecting.")
+    elif tally[SKIP]:
+        print("\nNothing is broken, but the SKIPped checks are still unproven. "
+              "VERIFY.md says what to do in-game to exercise them.")
+    return 1 if tally[FAIL] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
