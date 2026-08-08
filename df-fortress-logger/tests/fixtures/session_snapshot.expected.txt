@@ -1,0 +1,31 @@
+The Bard sings of Session 1: spring 250 → winter 250
+====================================================
+
+── Spring, Year 250 ──
+  ➤ A migrant wave arrived: 5 new dwarves joined the fortress.
+  ◆ The fortress numbers 32 dwarves.
+
+── Summer, Year 250 ──
+  Urist Ducimlolor, Miner has been possessed!
+  Urist Ducimlolor, Miner has claimed a Craftsdwarf's Workshop.
+  ⚒ Dolil Tokthat, The Locks of Scorning (Crown) was completed (quality 5). Made of steel, encircled with bands of rope reed cloth and menacing with spikes of steel.
+     It bears a dwarf and a forgotten beast — slaying. It commemorates a death in the year 248.
+  Urist Ducimlolor, Miner has created Dolil Tokthat, a steel crown!
+
+── Autumn, Year 250 ──
+  ⚔ An invading force arrived (14 strong) and laid siege to the fortress.
+  ⚔ Fighting broke out — 4 blows struck.
+     Blows traded — Goblin Lasher vs Mason (2), Goblin Lasher vs Miner (2).
+  Urist Ducimlolor, Miner died, slain by a goblin — the head severed.
+  ◆ The fortress numbers 31 dwarves.
+  3 troglodytes died, slain by a dwarf.
+
+── Winter, Year 250 ──
+  3 llamas were slaughtered.
+  Kadol Rimtar, Fisherdwarf drowned.
+  Litast Ishendîshmab, Peasant starved to death.
+  A section of the cavern has collapsed!
+  Tosid Somkivish, Ghostly Dwarven Child batters Sodel Niläs, Mason!
+  ⚠ Unhappiness spread through the fortress — 2 stress warnings.
+  A dwarven caravan from Ustuthlukas has arrived.
+  ✎ the crown came out of a possession, not a fey mood

@@ -471,29 +471,66 @@ def _fmt_artifact_creation(payload):
     return line
 
 
+# history_event_type names an art image can commemorate, as prose. Only the
+# ones that plausibly show up on an engraving -- an unmapped type prints
+# nothing rather than a lowercased enum name (see _fmt_artifact_image).
+_HISTORY_EVENT_PHRASES = {
+    "HIST_FIGURE_DIED": "a death",
+    "HIST_FIGURE_WOUNDED": "a wounding",
+    "HIST_FIGURE_ABDUCTED": "an abduction",
+    "HIST_FIGURE_NEW_PET": "the taming of a beast",
+    "HIST_FIGURE_REACH_SUMMIT": "an ascent",
+    "CREATURE_DEVOURED": "a devouring",
+    "CREATED_SITE": "the founding of a settlement",
+    "ENTITY_CREATED": "the founding of a civilization",
+    "WAR_ATTACKED_SITE": "an attack on a settlement",
+    "WAR_DESTROYED_SITE": "the destruction of a settlement",
+    "ITEM_STOLEN": "a theft",
+    "PERFORMANCE": "a performance",
+}
+
+
 def _fmt_artifact_image(payload):
     """The engraved scene an artifact carries -- often the richest lore in
     the whole log, which is why it's logged as its own event rather than
     folded into artifact_creation."""
-    parts = []
-    elements = payload.get("elements") or []
-    if elements:
-        parts.append(f"It bears {_join([str(e) for e in elements])}")
-    properties = payload.get("properties") or []
-    if properties:
-        parts.append(_join([str(p) for p in properties]))
-    if not parts:
+    elements = [str(e) for e in (payload.get("elements") or []) if e]
+    properties = [str(p) for p in (payload.get("properties") or []) if p]
+    if not elements and not properties:
         return None
 
-    line = "   " + ". ".join(parts).rstrip(".") + "."
-    event_type = payload.get("event_type")
+    # Properties are DF's verbs, and they relate elements BY INDEX -- which
+    # subject acts on which object is information we deliberately don't
+    # resolve (see fortress-logger.lua). So they're attached to the scene
+    # with a dash rather than asserted as a clause: "a dwarf and a forgotten
+    # beast — slaying" claims only what we actually know.
+    #
+    # The previous version joined them with ". ", which produced the
+    # sentence fragment "It bears a dwarf and a forgotten beast. slaying."
+    # Caught by the account snapshot on its first run -- every part was
+    # individually right and the composition wasn't.
+    if elements:
+        line = f"   It bears {_join(elements)}"
+        if properties:
+            line += f" — {_join(properties)}"
+    else:
+        line = f"   It depicts {_join(properties)}"
+    line = line.rstrip(".") + "."
+
     event_year = payload.get("event_year")
-    if event_type:
-        commemorates = str(event_type).replace("_", " ").lower()
+    commemorates = _HISTORY_EVENT_PHRASES.get(
+        str(payload.get("event_type") or "").upper())
+    if commemorates:
         line += f" It commemorates {commemorates}"
         if event_year not in (None, -1):
             line += f" in the year {event_year}"
         line += "."
+    elif event_year not in (None, -1):
+        # The type is in the JSONL for anyone who wants it; a raw enum name
+        # lowercased reads as "it commemorates hist figure died", which is
+        # worse than saying less. Wording is a presentation choice, and the
+        # facts aren't lost by choosing not to print this one.
+        line += f" It commemorates an event of the year {event_year}."
     return line
 
 

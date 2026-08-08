@@ -20,6 +20,18 @@ DFHack-based Dwarf Fortress session journal logger. Captures broad fort events
   the script file.
 
 ## Working style
+- **Write the expected output before writing the code.** For anything that
+  changes what a human reads or a chart shows, the first artifact is a
+  sample of the finished thing — the actual log lines, the actual rendered
+  sentences, the actual bar labels — put in `plan.md` and agreed before
+  implementation starts. That sample is the acceptance criterion.
+  This is not ceremony. Phase 9 shipped with three defects that a green
+  278-test suite did not catch (a classifier and a formatter disagreeing, an
+  unhandled enum value, and prose that read as an enum name). All three were
+  found afterwards by writing sample output and reading it. Written first,
+  they would have been decisions rather than bugs. Unit tests check that a
+  function does what it was told; only the finished output shows whether
+  what it was told was right.
 - Check GOTCHAS.md before writing new DFHack calls or touching the
   ingestion pipeline — it holds non-obvious behavior already discovered
   (undocumented API gaps, silent footguns) so it doesn't get rediscovered.
@@ -29,6 +41,16 @@ DFHack-based Dwarf Fortress session journal logger. Captures broad fort events
   underlying API actually does and why it's needed, before writing the code.
 - Build in the phases we've agreed on; stop for review after each phase
   rather than continuing to the next unprompted.
+- **Run it on real data before claiming it works.** The highest-yield check
+  in this repo has repeatedly been loading `logs/raw` and reading the
+  output, not adding another unit test — that is how the NaN-truthiness bug
+  (91 of 550 deaths misfiled, nothing raised) was found. Prefer one real
+  render over three more assertions.
+- `plan.md` is **live work only**. When a phase ships, move its section to
+  `IMPLEMENTED.md` rather than letting `plan.md` grow — it reached 1,040
+  lines before being split, at which point the history was drowning the
+  plan. Read `IMPLEMENTED.md` when reworking an existing feature; don't
+  load it to start something new.
 - Update README.md (and the root README if relevant) whenever a major
   feature or change lands — new event types, changed log format/envelope,
   new setup steps, etc. Keep it in sync rather than letting it drift.
@@ -81,6 +103,9 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   The whole folder is installed into a DFHack install's script path
   (symlinked, copied, or registered in `script-paths.txt` — see README).
 - `logs/raw/` — one `.jsonl` per fort session; gitignored except `.gitkeep`.
+- `plan.md` — live work only. `IMPLEMENTED.md` — the archive of shipped
+  phases, including the alternatives that were rejected and why. Read the
+  archive when reworking an existing feature, not to start new work.
 - `analysis/` — Python ingestion (`ingest.py`), schema/validation
   (`schema.py`), and notebooks. Presentation-agnostic.
 - `tests/` — pytest suite (`pytest` from the repo root). Covers the bugs
@@ -88,6 +113,15 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   accounted-for invariant, and the named-vs-anonymous unit heuristic in
   `curate.py`. When fixing a bug of that kind, add the test that would
   have caught it, and confirm it fails against the unfixed code.
+  - `test_account_snapshot.py` renders a whole fixture session through the
+    same path as `python -m bard --text` and diffs it against a committed
+    golden file. It exists because the other tests check one function at a
+    time and therefore cannot see *composition* failures — a classifier and
+    a formatter that are each correct and disagree with each other. Re-bless
+    with `UPDATE_SNAPSHOT=1 pytest tests/test_account_snapshot.py`, then
+    **read the `git diff`**; blessing without reading makes it a rubber
+    stamp. Never bless output you know is wrong — fix it first, or the
+    golden file enshrines the bug.
 - `bard/` — The Bard, a standalone `textual` terminal app
   (`python -m bard`): `curate.py` (mode a, the curated event log),
   `charts.py` (mode b, chart data), `prompt.py` (the bundled LLM prompt
