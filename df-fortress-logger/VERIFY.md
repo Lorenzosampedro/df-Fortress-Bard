@@ -42,10 +42,28 @@ The thing to internalise: most SKIPs are not timing problems, they are
 which nothing was butchered. **The checklist is a list of things to make
 happen in the game**, not a list of times to run the script.
 
-Two need deliberate action rather than luck: **butcher an animal** (the
-`marked_for_slaughter` question — the only claim here that is genuinely
-uncertain) and **see a strange mood through to an artifact**. Combat and
-accented names tend to happen on their own.
+As of the third playtest (2026-08-08, 17,950 events) **every check has been
+exercised at least once** — artifacts, butchery, combat, deaths and accented
+names all turned up. What remains is not "make it happen in the game" but
+"fix what happened": the engraved scene on an artifact still doesn't resolve
+(see phase 10), and `damaged_parts` is present but not discriminative.
+
+### If you edited the Lua since the last world load
+
+The running script is whatever was on disk when it last executed — editing
+the file changes nothing until it runs again, and the verifier will keep
+reporting the old vintage while you assume you're testing the new build.
+**You do not need to restart DF.** Run `fortress-logger` again in the DFHack
+console: handlers are named-key assignments so they're replaced rather than
+stacked, the snapshot generation counter retires the old timer,
+`report_log_seen` is cleared and re-baselined so nothing double-reports, and
+`dfhack.isWorldLoaded()` catches the already-loaded case and appends a fresh
+`session_started` carrying the current `logger_version`. The verifier scopes
+to the last `session_started`, so it grades the new build from that line on.
+
+What a reload **cannot** do is backfill. `artifact_image` fires off
+`ITEM_CREATED`; an artifact created under the old build is gone for good.
+Reload first, then go make the thing happen.
 
 If you play more than one fort, it grades whichever log is newest by
 modification time. Pass a path explicitly to pick a different one.
@@ -70,15 +88,16 @@ If it fails here, nothing else in this file matters.
 Needs **an artifact to be created** during the session. A strange mood is
 the usual route; a legendary craftsdwarf helps.
 
-- [ ] `artifact_creation` carries `improvements` and `material`
-      *(before phase 8 it carried only the name — `getReadableDescription`
-      short-circuits on artifacts and never reaches the decorated form)*
-- [ ] **`artifact_image` appears at all** — this is the important one. That
-      event has fired **zero times in the project's history** because the
-      traversal read `imp.id` where the ids live at `imp.image.id`, and
-      reading an undeclared field raises. A single line proves the fix.
-      Only checkable if the artifact has an engraved scene; crowns, goblets
-      and weapons usually do.
+- [x] **CONFIRMED 2026-08-08** — 2/2 artifacts enriched. One cave spider
+      silk shoe carried `material` plus 10 improvements (CLOTH, THREAD,
+      BANDS, SPIKES in silver / peach wood / plum wood / almandine) where a
+      pre-phase-8 log would have held the name and nothing else.
+- [x] **CONFIRMED 2026-08-08 — it fires.** After zero events in the
+      project's history, one `artifact_image` line was written. The
+      traversal fix and the always-write change both work.
+      **The scene itself did not resolve** — see phase 10 below. That is a
+      separate defect, and the only reason it is visible at all is that the
+      event now writes even when it fails.
 - [ ] `art_description` on a statue, figurine or slab artifact *(rarer —
       don't wait for it)*
 
@@ -89,18 +108,20 @@ to plan for.
 
 - [x] **CONFIRMED 2026-08-08** — the session is valid UTF-8 end to end, and
       `Nish Tobulatár "Canyondye", Ghostly Dwarven Child` came through
-      intact. `dfhack.df2utf` in `encode_event` works.
+      intact. `dfhack.df2utf` in `encode_event` works. Re-confirmed on the
+      second playtest: 8 accented names in one sitting, e.g.
+      `Reg Dastotrìthar "Swordtrammels", Fishery Worker`.
 
 ## Phase 9 — the autopsy
 
 Needs **something to die**, ideally violently.
 
-- [x] **CONFIRMED 2026-08-08** — 3/3 deaths carried an `autopsy` block.
-- [ ] `autopsy.wound_count` is non-zero for a combat death
-- [ ] **`last_wound.body_part` resolves to a readable word** ("head", "left
-      lung") rather than null. This is the riskiest chain in the change —
-      four hops through `body_plan.body_parts[].name_singular[0].value` —
-      and it is the most likely thing to be silently nil.
+- [x] **CONFIRMED 2026-08-08** — 62/62 deaths carried an `autopsy` block.
+- [x] **ANSWERED — permanently no.** `autopsy.wound_count` is 0 even for
+      violent combat deaths, because `unit.body.wounds` is freed during
+      death cleanup before the hook fires. This is not a bug to chase; the
+      field is kept only as a canary, and phase 10's `damaged_parts` is the
+      replacement. `last_wound` was removed with it — don't look for it.
 
 ### The one genuinely in doubt
 
@@ -123,10 +144,10 @@ Needs **something to die**, ideally violently.
 
 ## Phase 9 — the incident fallback
 
-- [x] **ANSWERED 2026-08-08 — yes, it fires.** One death in the first
-      playtest resolved its cause through `incident.death_cause` when
-      `unit.counters.death_cause` was unset. The fallback earns its place;
-      do not drop it. Original reasoning:
+- [x] **ANSWERED 2026-08-08 — yes, and it is the primary source, not a
+      fallback.** Across 62 deaths the split was `incident: 44` against
+      `unit_counter: 2`. Dropping it would have cost 44 of 46 known causes.
+      Original reasoning:
 
   `incident.death_cause` is a second copy of the cause on a record we were
   already fetching. Whether it's ever populated when `unit.counters.death_cause`
@@ -139,19 +160,40 @@ Needs **something to die**, ideally violently.
 2026-08-08: two troglodytes with shattered skulls, `wound_count` 0 on both).
 Route A reads `body.components.body_part_status` instead — body *state*
 rather than an event list, so it should survive for the same reason blood
-does. **That is an argument, not evidence.**
+does. That was an argument, not evidence. **It is now evidence.**
 
-Needs **a violent death**.
-
-- [ ] `autopsy.damaged_parts` is present on a death that clearly took damage
-- [ ] each entry's `part` is a readable word ("head", "left arm"), not a
-      number — that is the four-hop `body_plan.body_parts[].name_singular[0]`
-      chain, still the most likely thing to come back nil
+- [x] **CONFIRMED 2026-08-08 — the field survives.** 25/25 deaths carried
+      `damaged_parts`. `body_part_status` is readable at `onUnitDeath`.
+- [x] **CONFIRMED 2026-08-08** — each entry's `part` resolves to a readable
+      word (`upper body`), not an index. The four-hop
+      `body_plan.body_parts[].name_singular[0]` chain was the single most
+      likely thing to come back nil in the whole change, and it holds.
+- [x] **FAILED 2026-08-08 — the data is not an injury signal.** This is the
+      check that mattered and the verifier never asked it:
+      - `missing` is set on **89 of 89 parts on every dwarf and troglodyte
+        death**, no exceptions. It does not mean "severed" at this point.
+      - the part count is a **species constant** — dwarf 89, olm man 50,
+        llama 43, troll 93 — so four cage-trap deaths look identical to a
+        dwarf run through with a spear.
+      - `bone_loss`/`organ_loss`/`bone_damage` **do** vary (0–76 parts), so
+        signal exists; whether it separates causes is unmeasured.
 - [ ] the account reads e.g. *"died, slain by a goblin — the head shattered"*
+      **It does not, and that turned out to be lucky.** `_fmt_unit_death`
+      gates the injury clause on there being no recorded cause, and phase
+      9's `incident` fallback now supplies a cause for nearly every death,
+      so the clause never renders. Had it rendered, every casualty in the
+      fort would read *"the upper body missing"*.
 
-**If `damaged_parts` is absent on a violent death, route A is dead** and
-`onUnitAttack` (route B in `plan.md`) is the only remaining option. The
-verifier says so in those words rather than shrugging.
+**Route A is not the settled answer it looked like.** `onUnitAttack` (route
+B in `plan.md`) goes back on the table — it is the noisiest hook in the API
+(~22,130 landed strikes on one measured fort), but it is the only source
+for an actual killing blow. Reading the body still costs nothing and still
+covers non-combat deaths, so this is a "both, for different questions"
+situation rather than a straight swap.
+
+**The verifier needs a discrimination check**, not just a presence check.
+A green tick that fires on data this uniform is the same failure shape as
+the NaN bug: the signal was there, it just wasn't measuring anything.
 
 ## Phase 10 — artifact_image always writes
 
@@ -159,15 +201,110 @@ The event now fires whenever an `ART_IMAGE` improvement exists, carrying
 `resolved` and `unresolved_reason` when the scene can't be read. Silence
 used to mean both "no engraving" and "couldn't read the engraving".
 
-- [ ] an `artifact_image` line appears for any artifact with an ART_IMAGE
-      improvement — **even an unresolved one**
-- [ ] if unresolved, `unresolved_reason` names the failing step
-      (`chunk_not_loaded`, `lookup_raised`, `render_raised`)
+- [x] **CONFIRMED 2026-08-08** — a line appeared for an artifact whose scene
+      could not be read. Under the old code that was silence, and silence
+      was indistinguishable from "this artifact has no engraving".
+- [x] **CONFIRMED 2026-08-08 — and it paid for itself immediately.** The
+      line read `resolved: false`, `unresolved_reason: "lookup_raised"`,
+      `image_id: -1`, `image_subid: -1`. That is a diagnosis, not an error
+      code: `df.art_image.find(-1, -1)` raised because `-1` is DF's "none"
+      sentinel, so the lookup is fine and the *ids* are the problem.
+
+### ANSWERED 2026-08-08 — and it was two bugs, not one
+
+`probe-artifact-image` over 133 artifacts killed both candidate theories and
+found a pair of independent defects:
+
+1. **The ids are assigned *after* creation.** Bracelet 141193 logged
+   `image_id: -1` from the hook; the probe read `image.id=3 image.subid=173`
+   off the *same* `improvement[0]` later. The engraved scene is therefore
+   **not capturable at `onItemCreated` at all** — a lifecycle problem, not a
+   traversal one. It needs a deferred re-read (the once-per-in-game-day
+   snapshot loop is the natural home) or the artifact census.
+2. **`df.art_image.find(id, subid)` is the wrong accessor.** It raised on
+   **every one of ~40 valid id pairs** — not one success. `image.id` only
+   ever took values 0–3 across all 133 artifacts while `subid` ran to 499:
+   that is a chunk id plus a member index, matching the `original-name`
+   attributes (`art_image_chunk_id` / `art_image_chunk_member`). Phase 10
+   swapped out the hand-rolled `df.art_image_chunk.find(id).images[subid]
+   .art_image` traversal for this; the swap was the regression.
+
+Neither was visible before, because bug 1 fed `-1` into bug 2 and the
+`lookup_raised` reason covered both.
+
+- [x] **SETTLED 2026-08-08 by head-to-head measurement.** Running both
+      accessors over the same 54 ART_IMAGE improvements:
+      **`df.art_image.find(id, subid)` resolved 0. The chunk traversal
+      resolved 39.** Restore
+      `df.art_image_chunk.find(id).images[subid].art_image`.
+- [x] **ANSWERED 2026-08-09 — chunk residency is transient.** The evidence,
+      including two wrong readings worth remembering:
+      1. probe resolves **39 of 54**, failing only on chunks 0 and 1 — read
+         at the time as "old chunks live on disk". One sample, one moment.
+      2. minutes later, byte-identical code: **0 of 54**, chunks 2 and 3
+         now failing too.
+      3. **control — a save predating all probing: also 0 of 54.** So the
+         probe did not cause it, and the earlier suspicion of its malformed
+         `getName` call was wrong.
+
+      The distinguishing feature of run 1 is *what the game had just done*:
+      it followed `strangemood --force` completing and DF announcing new
+      artifacts. Residency tracks **when DF last needed the chunk**.
+
+      Residency is now measured by calling `df.art_image_chunk.find()` over
+      ids 0–15, not by reading a container. Two container guesses failed —
+      `world.art_image_chunks` exists but `#` raises on it, and
+      `world.world_data.art_image_chunks` doesn't resolve — and an
+      always-empty census briefly got written up as proof of absence.
+
+#### The design this points at
+
+Both constraints are windows, and they may be the *same* window:
+
+| what | at `onItemCreated` | shortly after | a day later |
+|---|---|---|---|
+| improvement image ids | `-1` | populated | populated |
+| chunk resident | ? | likely (DF just used it) | no |
+
+So the once-per-in-game-day snapshot loop is the **wrong** home — it is late
+on the only axis that decays. A short `dfhack.timeout(n, 'ticks', …)`
+scheduled from the `artifact_creation` handler is the shape that could catch
+both: late enough for the ids, early enough for the chunk.
+
+- [ ] **Measure the window before building it.** After the next artifact
+      appears, run `probe-artifact-image` immediately, then again a few
+      in-game days later. If the first resolves and the second doesn't, the
+      timeout approach is viable and the delay can be tuned from that gap.
+      If neither resolves, the scene is only readable inside DF's own
+      generation moment and automatic capture should be abandoned — record
+      `chunk_not_loaded` honestly rather than escalating to faking UI input.
+
+### Remaining work on this, in order
+
+1. **Restore the chunk traversal** in `fortress-logger.lua`. This is settled
+   regardless of the timing question — 39 successes against 0 is not close.
+2. **Settle the chunk-lifetime question before choosing where the read
+   goes.** The ids don't exist at `onItemCreated`, so the read must move —
+   but if chunks are only loaded briefly, the snapshot loop may find nothing
+   and the whole approach may be unworkable. Do not build the deferred read
+   until the probe has shown a loaded chunk set at two different moments.
+3. **Record a `-1` id as `no_image_id`, not `lookup_raised`.** Two of the 56
+   improvements still read `-1` long after creation, so "DF has no image
+   here" is a real state — the same distinction phase 9 drew for
+   `death_cause`, and the reason the current message is misleading.
+4. **Re-run the probe to confirm a scene renders end to end.** Round 2
+   reported `getName raised`, which was the *probe's* error, not the
+   logger's: it passed the image as `getName`'s second argument for
+   elements, where only properties take it. The probe now copies the
+   logger's `render` helper verbatim so it tests what will actually ship.
 
 ## Phase 7 — announcements
 
-**Verified**, kept for regression. Re-confirmed on the 2026-08-08 playtest:
-11 report types, 9 of them non-combat, in a single 62-event sitting.
+**Verified**, kept for regression. Re-confirmed at real scale on the third
+2026-08-08 playtest: **94 report types, 63 of them non-combat**, in a single
+17,950-event sitting. The removed allow-list was 33 categories — so roughly
+two thirds of that session's variety would have been dropped at the source,
+and DF's 10,000-entry report cap means dropped is gone, not deferred.
 
 ---
 

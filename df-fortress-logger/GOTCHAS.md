@@ -652,3 +652,101 @@ pipeline; add an entry here immediately whenever a new one turns up.
   curation choice — which is why `NOISE_EVENTS`/`COMBAT_DETAIL_EVENTS` list
   the rejected categories explicitly rather than letting them fall through
   unlisted.
+- **An artifact's `ART_IMAGE` improvement holds `-1` for its image ids at
+  `onItemCreated`, and real ids a little later.** The item exists, the
+  improvement exists, and `imp.image.id`/`imp.image.subid` are both DF's
+  `-1` sentinel at the moment the creation event fires. Measured directly:
+  bracelet 141193 logged `image_id: -1` from the hook, and
+  `probe-artifact-image` reading the *same* `improvement[0]` afterwards got
+  `image.id=3, image.subid=173`. So the engraved scene is not capturable at
+  creation time at all — not a traversal bug, a lifecycle one. Anything that
+  wants the scene has to re-read the item later (the once-per-in-game-day
+  snapshot loop is the obvious place) or sweep `world.artifacts.all` as a
+  census. A handful of artifacts still read `-1` long afterwards, so a
+  sentinel is a legitimate answer and not only a timing artifact.
+- **`df.art_image.find(id, subid)` does not work; the ids are a chunk id
+  and a member index, not two arguments.** Phase 10 replaced the
+  hand-rolled `df.art_image_chunk.find(id).images[subid].art_image`
+  traversal with a single two-argument `find`, on the reasoning that one
+  call whose correctness is df-structures' problem beats three assumptions
+  of ours. It raised on **every one of ~40 valid id pairs** across a
+  133-artifact fort — not one success. The giveaway is in the data: across
+  all those artifacts `image.id` only ever took the values 0, 1, 2, 3 while
+  `subid` ran up to 499. That is one chunk per few hundred images, which is
+  exactly what the fields' own `original-name` attributes say
+  (`art_image_chunk_id`, `art_image_chunk_member`). **A field named `id`
+  next to a field named `subid` is not necessarily a composite key into one
+  finder** — check `original-name` before assuming a generated accessor
+  exists to take both. Delegating to df-structures is usually right; it was
+  wrong here, and the pre-existing hand-rolled traversal was correct.
+  **Measured head-to-head on one fort:** `df.art_image.find(id, subid)`
+  resolved **0 of 54**; `df.art_image_chunk.find(id).images[subid]
+  .art_image` resolved **39 of 54**.
+- **`art_image_chunk` residency is transient, and a single sample will tell
+  you a tidy lie.** `df.art_image_chunk.find(id)` returning nil is the
+  normal state, not an error. The evidence took three tries to read right,
+  and the wrong readings are worth keeping because each was plausible:
+  - **Sample 1 (39 of 54 resolved).** Failures fell *entirely* on chunks 0
+    and 1 while every chunk 2 and 3 lookup succeeded — a clean story about
+    old chunks living on disk and recent ones being resident. Written up as
+    a finding. It was one moment mistaken for a rule.
+  - **Sample 2 (0 of 54), minutes later, byte-identical lookup code.** Now
+    chunks 2 and 3 failed too.
+  - **The control: a save predating all probing also gives 0 of 54.** So
+    nothing the probe did caused this.
+
+  What separates sample 1 is *what had just happened in the game*: it
+  followed `strangemood --force` completing and DF announcing new artifacts
+  — i.e. DF had just had to touch those images. So residency tracks **when
+  DF last needed the chunk**, not how old it is. Consequences: record
+  `chunk_not_loaded` as a legitimate outcome; never design a "read it later"
+  path without proving the chunk is there at that later moment; and measure
+  residency by calling `df.art_image_chunk.find()` across a range of ids
+  rather than by reading a container.
+- **Suspect your own instrument, but confirm before you convict it.** Two
+  wrong turns in one investigation, in opposite directions. First,
+  `df.global.world.art_image_chunks` was read as a residency census and came
+  back empty every time — which *looked* like confirmation that chunks were
+  freed. It could not have been: `find()` had already resolved 39 images on
+  that same fort. The field is not the container `find()` uses; `#` even
+  raises on it. **A measurement that can only ever return "nothing" agrees
+  with any hypothesis of absence, so it confirms none of them** — check an
+  instrument can produce a *positive* reading before trusting a negative.
+  Second, and opposite: a malformed `element:getName(buf, image, true,
+  false)` call in the probe (passing an `art_image*` where a boolean
+  belongs — only *properties* take the image) was blamed for the 39 → 0
+  drop, on the reasoning that undefined behaviour in a vmethod beats
+  spontaneous change in DF. Reasonable, and wrong: the pre-probe save
+  settled it. Self-suspicion is the right reflex and still needs a control
+  before it becomes a conclusion. The argument-order bug was real; it just
+  wasn't guilty of this.
+- **A probe that doesn't mirror the real call can invent its own failure.**
+  Round 2 of `probe-artifact-image` reported `getName raised` on every
+  scene, which looked like a third bug behind the other two. It wasn't: the
+  probe passed the art image as `getName`'s second argument for *elements*,
+  where only *properties* take it — elements take
+  `(str, definite, full_desc, do_markup)`. The logger had it right the whole
+  time. A diagnostic that re-spells the call it is diagnosing tests the
+  spelling, not the code; copy the real helper in verbatim.
+- **Editing the Lua does nothing until the script runs again, and the
+  symptom is a verifier that looks broken rather than a build that looks
+  stale.** DFHack keeps the executed chunk's closures registered; the file
+  on disk is irrelevant until something re-executes it. Registering the
+  folder via `script-paths.txt` makes changes available *without copying*,
+  which is easy to misread as making them *live*. The observed failure was
+  a real one: an artifact was created after the phase-10 edits, and
+  `verify_playtest` still reported `this log predates phase 10` — correctly,
+  because the running build was pre-phase-10 and the artifact was captured
+  by it. A full DF restart is not needed; re-running `fortress-logger` from
+  the console is enough, and the script is written to survive it — named-key
+  handler assignments replace rather than stack, the snapshot generation
+  counter retires the previous timer loop, and `report_log_seen` is cleared
+  then re-baselined (first sight of a unit records log lengths and emits
+  nothing) so a reload doesn't replay fights that already happened. The
+  `dfhack.isWorldLoaded()` block at the bottom is what makes a mid-session
+  reload write a fresh `session_started`, which is also what re-stamps
+  `logger_version` — without it the verifier would keep grading the old
+  vintage forever. **What no reload can do is backfill:** `artifact_image`
+  and `artifact_creation` fire off `ITEM_CREATED`, so an artifact created
+  under the old build is unrecoverable. Reload *before* going to make the
+  thing happen, not after.

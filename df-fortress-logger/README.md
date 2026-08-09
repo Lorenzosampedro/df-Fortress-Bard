@@ -128,11 +128,33 @@ active and therefore before the hook. Confirmed on a real fort: two
 troglodytes with shattered skulls, `wound_count` 0 on both, while blood read
 4774 of 5880 on the same record. `wound_count` is kept as a canary.
 
-The trade-off is stated rather than hidden: `body_part_status` is
-**cumulative**, so a veteran's old missing finger is indistinguishable from
-a fresh wound. The account says what the body showed, never "the killing
-blow was". Recovering attribution needs `eventful.onUnitAttack` (route B in
-`plan.md`), deliberately deferred.
+`body.components.body_part_status` was the bet that replaced it — body
+*state* rather than an event list, so it should survive death cleanup for
+the same reason `blood_count` does. **It does survive** (2026-08-08: 25/25
+deaths carried entries, and every `part` resolved to a readable word like
+`upper body` rather than an index, which was the riskiest link in the
+chain). **But surviving is not the same as being informative**, and on the
+first log that actually contained this data it is only half usable:
+
+- **`missing` is worthless at this point in the lifecycle.** It is set on
+  *every part of every creature* — 89 of 89 parts on all 12 dwarf and
+  troglodyte deaths, without exception. Whatever DF means by it once a unit
+  is inactive, it is not "this part was severed".
+- **The part *count* is a species constant, not an injury measure.** Every
+  dwarf reads 89 damaged parts, every olm man 50, both llamas 43. Four
+  troglodytes killed by a **cage trap** show the same 89 as a dwarf run
+  through with a spear.
+- **`bone_loss`, `organ_loss` and `bone_damage` do vary** — 0 to 76 parts
+  across those same deaths — so there is real signal, just not in the flag
+  that sounds most dramatic. Whether that variation actually separates
+  causes is unmeasured.
+
+The standing trade-off is unchanged and now compounded: `body_part_status`
+is **cumulative**, so a veteran's old missing finger is indistinguishable
+from a fresh wound. The account says what the body showed, never "the
+killing blow was". `eventful.onUnitAttack` (route B in `plan.md`) remains
+the only route to a real killing blow, and this finding moves it from
+"unnecessary" back to "open".
 
 This was chosen over the richer `history_event_hist_figure_diedst` route —
 which carries the slayer *and* the weapon item — for one reason:
@@ -776,7 +798,10 @@ Built in phases:
    the trade arc), stress warnings collapsed into runs, the death
    double-count closed, and job-cancel spam plus blow-by-blow mechanics
    rejected explicitly rather than by omission, (c) ✅ docs.
-   **Verified in-game 2026-08-08** — 11 report types, 9 non-combat, in one sitting.
+   **Verified in-game 2026-08-08** — 94 report types, 63 of them non-combat,
+   in a single 17,950-event sitting. The pre-phase-7 allow-list was 33
+   categories, so nearly two thirds of that session's variety would have
+   been dropped at the source, unrecoverably.
 8. 🟡 Artifact descriptions — artifacts were logged with a name and nothing
    else. Three separate silent failures: `getReadableDescription()`
    short-circuits on artifacts and never reaches the decorated description;
@@ -787,29 +812,101 @@ Built in phases:
    ✅ `improvements`/`material`/`decorated_description`/`art_description` on
    the payload, the image traversal fixed, and `bard/curate.py` composing
    the decoration prose DF only ever writes into its own UI.
-   **Unverified in-game.** Deferred: an artifact census over
+   **Verified in-game 2026-08-08** — 2/2 artifacts enriched, with `material`
+   (`cave spider silk`) and 10 improvements on one shoe where the pre-phase-8
+   log would have carried a name and nothing else. Encoding is separately
+   confirmed (14 accented names, e.g. `Reg Dastotrìthar "Swordtrammels"`).
+   **The engraved scene is still not readable** — see phase 10.
+   Deferred: an artifact census over
    `df.global.world.artifacts.all` — `onItemCreated` explicitly skips
    traders, migrants and invaders, so imported artifacts never fire it at
    all, and nothing predating the logger is covered either. That census is
    the natural first piece of the planned "state of the fort" overview
    rather than a standalone errand.
-9. 🟡 Death causes — 586 of 614 deaths were logged as cause `"unknown"`,
+9. ✅ Death causes — 586 of 614 deaths were logged as cause `"unknown"`,
    which read as a broken pipeline but was really DF's normal `-1` for
    "died of wounds", and buried the 489 of those that knew their killer.
    ✅ `cause` is `nil` rather than a fake `"unknown"`, `incident.death_cause`
    read as a fallback, `marked_for_slaughter`/`was_killed` captured so
    butchered livestock stops looking like a mystery, and an `autopsy` block
-   (wounds, blood, starvation state, and the killing blow's body part) that
+   (blood, starvation state, infection, and what the body showed) that
    works on animals — unlike the histfig death event, which only covers
    historical figures. `schema.classify_death()` is the one classifier both
    the chart and the account use. **The chart improvement is retroactive:**
    on existing logs it goes from one "unknown" bar of 586 to
    445 wounds / 84 no cause recorded / 11 struck down / 6 collision /
-   4 bleed. **Verified in-game 2026-08-08:** 3/3 deaths carried an
-   `autopsy`; `marked_for_slaughter` survives to death (2/2), so butchery
-   detection works as written; and the `incident.death_cause` fallback
-   does fire. Still unproven: `last_wound.body_part` resolving, which
-   needs a death with recorded wounds.
-   Deferred: `eventful.onUnitAttack` (exact killing blow, but the noisiest
-   hook available — needs its own volume measurement), `onSyndrome`
-   (forgotten-beast extract deaths), and the histfig death event's weapon.
+   4 bleed. **Fully verified in-game 2026-08-08:** 62/62 deaths carried an
+   `autopsy`; `marked_for_slaughter` survives to death (16 of 40 animal
+   deaths still marked), so butchery detection works as written; and the
+   `incident.death_cause` fallback fires — 44 deaths resolved through it
+   against 2 from `unit.counters` — which retires the open question of
+   whether that second copy is ever populated when the first isn't. The
+   ratio is the finding: the fallback isn't an edge case, it is the
+   *primary* source, and dropping it would have cost 44 of 46 known causes.
+   Deferred: `onSyndrome` (forgotten-beast extract deaths) and the histfig
+   death event's weapon.
+10. 🟡 What the body shows — phase 9's `autopsy` shipped with a `last_wound`
+   field read from `unit.body.wounds`, which is **already freed** by the time
+   `onUnitDeath` fires: DF clears the wound records during death cleanup,
+   which runs before a unit stops being active and therefore before the hook.
+   Two unit tests asserted prose built from that field and passed for the
+   entire life of a field never once populated in a real game — a unit test
+   can show a function does what it was told, never that it *runs*.
+   ✅ replaced with `autopsy.damaged_parts`, read from
+   `body.components.body_part_status` (body *state*, which survives cleanup
+   for the same reason `blood_count` does), plus `artifact_image` now writing
+   unconditionally with an `unresolved_reason` so silence stops meaning both
+   "no engraving" and "couldn't read the engraving".
+   **Partly verified in-game 2026-08-08, and the interesting half failed.**
+   The mechanism works: 62/62 deaths carried entries and every `part`
+   resolved to a readable word (`upper body`) — the four-hop
+   `body_plan.body_parts[].name_singular[0]` chain was the likeliest thing
+   to come back nil and didn't. The *data* is another matter: `missing` is
+   set on all 89 parts of every dwarf and troglodyte that died, the part
+   count is a per-species constant (dwarf 89, olm man 50, llama 43), and
+   four cage-trap deaths are indistinguishable from spear deaths by it.
+   `bone_loss`/`organ_loss`/`bone_damage` do vary (0–76) and are where any
+   real signal lives. **The verifier passed this** — it asked "is the field
+   present and does the name resolve", never "does it discriminate", which
+   is the same shape of blind spot as the NaN bug. None of it reached the
+   account: the injury clause in `_fmt_unit_death` is gated on there being
+   no recorded cause, and phase 9's `incident` fallback now supplies one for
+   nearly every death, so the gate silently suppressed the lot. That gate is
+   the only reason the fort's liner notes don't currently read "the upper
+   body missing" under every single casualty.
+   Open: drop `missing`, decide whether the varying flags separate causes,
+   and re-open `onUnitAttack` (route B).
+   **The `artifact_image` half worked exactly as designed, and that is how
+   we know it's broken.** The event fired for the first time in the
+   project's history — one line, `resolved: false`,
+   `unresolved_reason: "lookup_raised"`, `image_id: -1`, `image_subid: -1`.
+   Under the old code this would have been silence, indistinguishable from
+   an artifact with no engraving; instead it names the failing step and
+   hands over the ids that caused it. `dfhack_script/probe-artifact-image.lua`
+   then took that over 133 artifacts and found **two independent bugs**,
+   each of which had been hiding the other:
+   **(1) the image ids are assigned after creation** — the same improvement
+   that logged `-1` from the hook reads `id=3, subid=173` afterwards, so the
+   scene is not capturable at `onItemCreated` at all and the read has to
+   move to the snapshot loop or an artifact census; and **(2)
+   `df.art_image.find(id, subid)` is the wrong accessor**, raising on every
+   one of ~40 valid id pairs. `image.id` spans only 0–3 across the whole
+   fort while `subid` runs to 499 — a chunk id and a member index, exactly
+   what the fields' `original-name` attributes say. Phase 10 had replaced
+   the hand-rolled `art_image_chunk` traversal with that `find` to make
+   correctness df-structures' problem; that swap was the regression.
+   Settled head-to-head over the same 54 improvements: **`find(id, subid)`
+   resolved 0, the chunk traversal resolved 39**.
+   **That 39 has not been reproduced since** — every later run resolves 0,
+   including on a save predating all probing, which rules out the probe
+   itself as the cause. What distinguished the one successful run is what
+   the game had just done: it directly followed a strange mood completing
+   and DF announcing the new artifacts. `art_image_*.dat` chunks are
+   resident around the time DF needs them and not otherwise, so
+   `chunk_not_loaded` is the normal state rather than a fault.
+   That makes both halves of this a **timing** problem: the ids don't exist
+   yet at `onItemCreated`, and the chunk will be gone by the next daily
+   snapshot. The shape that could satisfy both is a short
+   `dfhack.timeout(n, 'ticks', …)` scheduled from the creation handler —
+   late enough for the ids, early enough for the chunk. The window needs
+   measuring before anything is built against it. See VERIFY.md.
