@@ -123,22 +123,60 @@ def test_a_butchered_animal_reads_as_slaughtered_not_died():
     assert curate._fmt_unit_death(row) == "Llama (tame) was slaughtered."
 
 
-def test_a_severed_part_is_reported_when_df_named_no_cause():
+def test_damage_is_reported_when_df_named_no_cause():
+    """Phase 10. These two assertions used to read `last_wound`, and they
+    PASSED for the whole life of that field while it was never once
+    populated in a real game -- `unit.body.wounds` is already empty when
+    onUnitDeath fires. A test can only ever confirm the code does what it
+    was told; it cannot notice that the code never runs."""
     row = _death(name="Urist", killer_race_name="goblin", killer_unit_id=5,
-                 autopsy={"wound_count": 1,
-                          "last_wound": {"body_part": "head",
-                                         "severed_part": True}})
+                 autopsy={"damaged_parts": [
+                     {"part": "head", "flags": ["bone_loss", "muscle_loss"]}]})
     line = curate._fmt_unit_death(row)
     assert "slain by a goblin" in line
-    assert "the head severed" in line
+    assert "the head shattered" in line
 
 
-def test_a_stuck_weapon_is_reported():
-    row = _death(name="Urist",
-                 autopsy={"wound_count": 1,
-                          "last_wound": {"body_part": "left leg",
-                                         "stuck_weapon": True}})
-    assert "a weapon still lodged in the left leg" in curate._fmt_unit_death(row)
+def test_the_worst_flag_on_a_part_wins():
+    """A part carrying both bone_loss and muscle_loss is shattered, not
+    mangled. Taking whichever flag came first would under-report it."""
+    row = _death(name="Urist", autopsy={"damaged_parts": [
+        {"part": "left arm", "flags": ["muscle_loss", "missing", "bone_damage"]}]})
+    assert "the left arm missing" in curate._fmt_unit_death(row)
+
+
+def test_injuries_are_ranked_and_capped():
+    """A cave-in damages nearly every body part; listing all of them is an
+    inventory, not a sentence. The worst two survive, in order."""
+    row = _death(name="Urist", autopsy={"damaged_parts": [
+        {"part": "left foot", "flags": ["muscle_loss"]},
+        {"part": "head", "flags": ["missing"]},
+        {"part": "right lung", "flags": ["organ_loss"]},
+        {"part": "nose", "flags": ["organ_damage"]},
+    ]})
+    line = curate._fmt_unit_death(row)
+    assert "the head missing and the right lung destroyed" in line
+    assert "foot" not in line and "nose" not in line
+
+
+def test_bruising_is_not_an_injury():
+    """skin_damage and bare muscle_damage happen in every sparring session.
+    Reported, they would have each soldier reading as mortally wounded."""
+    row = _death(name="Urist", autopsy={"damaged_parts": [
+        {"part": "left arm", "flags": ["skin_damage", "muscle_damage"]}]})
+    assert curate._fmt_unit_death(row) == "Urist died."
+
+
+def test_damage_classifies_as_wounds_without_a_killer():
+    row = _death(autopsy={"damaged_parts": [
+        {"part": "head", "flags": ["bone_loss"]}]})
+    assert schema.classify_death(row) == "wounds"
+
+
+def test_a_wound_count_from_a_future_df_still_counts():
+    """wound_count is kept as a canary: always 0 today, but if a DF update
+    ever populates it we want that to register rather than be ignored."""
+    assert schema.classify_death(_death(autopsy={"wound_count": 3})) == "wounds"
 
 
 def test_the_autopsy_stays_quiet_when_df_named_a_cause():

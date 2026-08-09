@@ -193,3 +193,155 @@ census-style hooks that sweep world state on load rather than reacting to
 events — the artifact census above is the natural first piece. The logger
 is event-driven by design, so it captures *change* well and *current
 state* not at all.
+
+## Phase 10 — What the body shows (built, unverified in-game)
+
+**Question it answers:** what actually happened to this creature, now that
+`unit.body.wounds` has turned out to be unreadable at death.
+
+### Why the current autopsy is half dead code
+
+Verified on the 2026-08-08 playtest: `wound_count` is **0 on every death**,
+including two troglodytes whose skulls a speardwarf shattered. Blood is
+populated on the same records (4774 of 5880 — real loss), so `unit.body` is
+readable; specifically the `wounds` vector is empty.
+
+`manageUnitDeathEvent` fires when a unit stops being *active*, not at the
+instant of death, so DF has already run its cleanup by the time we get the
+callback. Blood is a plain int on the body and survives; `wounds` is a list
+of allocated wound objects and gets freed.
+
+So `last_wound`, `severed_parts` and `infection` are **unreachable**, not
+untested. They ship today as fields that can never be populated.
+
+### Two routes
+
+**A — `unit.body.components.body_part_status`** (df.unit.xml:2792), a vector
+of `body_part_status` bitfields indexed by the same body-part ids the
+autopsy already resolves to names: `missing`, `bone_loss`, `bone_damage`,
+`organ_loss`, `organ_damage`, `muscle_loss`, `spilled_guts`,
+`motor_nerve_severed`. Read at death like the rest of the autopsy.
+
+Why it should survive when `wounds` did not: it is a fixed-size vector of
+flags describing the body's *state*, not a list of allocated event records.
+DF has no reason to zero it — a corpse still shows its missing parts. That
+is an argument, not evidence, and it carries exactly the same risk the
+wounds field did.
+
+**B — `eventful.onUnitAttack(attacker, defender, wound)`**, capturing the
+wound while the defender is still alive, kept in an in-memory ring buffer
+per unit and flushed into `unit_death` — the same shape as
+`flush_unit_reports`. Log volume unchanged; only callback cost.
+
+Measured volume on a real fort: **22,130 landed strikes against 301
+blocked/dodged/parried**, so 98.7% of attacks land and this fires ~22k times
+over a fort's life.
+
+### Recommendation: A first, B only if A fails
+
+A covers **every** death — drowning, fire, a cave-in — where B only covers
+combat. A needs no new hook and no state. And A's one risk is now cheap to
+settle: `verify_playtest.py` answers it in a single session, the same way it
+just caught the wounds problem. B is the bigger commitment and mostly buys
+*which blow*, where the narrative wants *what state the body was in*.
+
+### What the log will hold
+
+```json
+{"tick": 118344, "year": 116, "season": "autumn", "event_type": "unit_death",
+ "payload": {
+   "unit_id": 4412, "name": "Urist Ducimlolor, Miner",
+   "cause_id": -1, "cause": null, "killer_race_name": "goblin",
+   "autopsy": {
+     "blood_count": 112, "blood_max": 1400, "infection_level": 0,
+     "stored_fat": 4200, "wound_count": 0,
+     "damaged_parts": [
+       {"part": "head",     "flags": ["bone_loss", "organ_damage", "muscle_loss"]},
+       {"part": "left arm", "flags": ["missing"]}
+     ]}}}
+```
+
+Flags only, no severity verdict — ranking them is Python's job and stays
+revisable. `wound_count` is **kept deliberately** even though it is always
+0: if a DF update ever populates it, that is something we want to find out
+rather than have silently work.
+
+### What the reader will see
+
+```
+  Urist Ducimlolor, Miner died, slain by a goblin — the head shattered and the left arm missing.
+  Kadol Rimtar, Fisherdwarf drowned.
+  Avuz Kìraredëm, Gem Cutter died — the right lung destroyed.
+```
+
+Severity mapping (most severe flag per part wins):
+`missing` → "missing", `bone_loss` → "shattered", `spilled_guts` → "torn
+open", `organ_loss` → "destroyed", `bone_damage` → "fractured",
+`organ_damage` → "damaged", `muscle_loss` → "mangled". At most two parts
+named per death.
+
+### What the charts will show
+
+Unchanged. `classify_death` keeps its current ladder; `damaged_parts` is
+narrative detail, not a new cause. The one internal change: the `wounds`
+branch stops reading `wound_count` (always 0) and reads `damaged_parts`
+instead, so autopsy-only deaths with no killer can still classify as
+`wounds` rather than falling through to `unrecorded`.
+
+### Refuses to say
+
+- **Which blow caused which injury.** `body_part_status` is cumulative, so a
+  veteran's old missing finger is indistinguishable from a fresh wound. The
+  account says what the body showed, never "the killing blow was".
+- **A cause of death inferred from damage.** DF's verdict still wins
+  outright; a dwarf can drown with an old scar.
+- **Minor damage.** `skin_damage` and bare `muscle_damage` are bruising —
+  every sparring session would produce them and drown the real signal.
+- **Which of several damaged parts was fatal.**
+
+### Unverifiable until playtest
+
+- Whether `body_part_status` survives death **at all** — the identical
+  question `wounds` just failed. If it does not, route A is dead and B is
+  the only option left.
+- Whether the body-part index still aligns with `body_plan.body_parts`
+  after death.
+
+Both go into `VERIFY.md` and `verify_playtest.py` in the same pass, per the
+CLAUDE.md rule — this is precisely the phase that rule was written for.
+
+### Phase 10 — implemented 2026-08-08
+
+Built as specced above, plus two things the spec did not anticipate.
+
+**`artifact_image` now always writes.** The playtest FAIL (`1 artifacts have
+an ART_IMAGE improvement but no artifact_image event`) turned out to be
+unanswerable from the log: the old handler wrote nothing unless the whole
+chunk-lookup-then-render chain succeeded, so "no engraving" and "couldn't
+read the engraving" produced identical silence. It now writes whenever the
+improvement exists, carrying `resolved` plus an `unresolved_reason` of
+`chunk_not_loaded` / `lookup_raised` / `render_raised`. The traversal also
+moved to `df.art_image.find(id, subid)` — the accessor df-structures
+generates from art_image's own `find-instance` helper — instead of
+hand-rolling chunk lookup, and the render is behind `pcall` so a vmethod
+raise costs the scene's text rather than the whole handler.
+
+Root cause is still unknown, which is the point: the next playtest will
+name the failing step instead of leaving another silence to reason about.
+`art_image_chunk.id` carries the comment `art_image_*.dat`, so chunks
+probably live in separate files and may not be loaded when an item is
+created — a hypothesis the `chunk_not_loaded` reason exists to confirm.
+
+**`logger_version` in `session_started`.** Third time getting log vintage
+wrong: whole-file, then across sittings inside one file, then key-sniffing.
+Key-sniffing broke on `damaged_parts`, which is legitimately absent when
+nothing was damaged, so "field missing" started meaning two things at once.
+The stamp settles the class structurally. Bump it whenever a payload
+changes.
+
+**Two dead tests removed.** `test_a_severed_part_is_reported...` and
+`test_a_stuck_weapon_is_reported` asserted `last_wound` prose and **passed
+for the entire life of a field that was never once populated in a real
+game**. Worth remembering as the sharpest example yet of what a unit test
+cannot see: it confirms the code does what it was told, never that the code
+runs at all.

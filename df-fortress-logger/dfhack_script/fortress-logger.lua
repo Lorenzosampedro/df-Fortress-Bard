@@ -17,6 +17,12 @@
 local eventful = require('plugins.eventful')
 local common = reqscript('fortress_logger_common')
 
+-- Stamped into every session_started. Bump on any change to what a payload
+-- contains, so a reader can tell which build wrote a given sitting rather
+-- than guessing from which fields happen to be present. Numbered by the
+-- phase that last changed the payloads (see IMPLEMENTED.md).
+LOGGER_VERSION = 10
+
 -- ============================================================
 -- Envelope
 -- ============================================================
@@ -139,6 +145,21 @@ function start_new_session_log()
         -- to know which fort a session belongs to is for the session to say
         -- so itself. This is what lets sessions be grouped by fort rather
         -- than by whatever the file happens to be called.
+        -- Which build of this script wrote the sitting that follows.
+        --
+        -- Added after getting the same question wrong three times: a log
+        -- file appends every sitting a fort has ever had, so it mixes
+        -- script versions, and "does this log contain field X" cannot
+        -- distinguish "the code is broken" from "the code did not exist
+        -- yet". Both previous answers were heuristics -- sniffing for a
+        -- key that a given phase started emitting -- and each worked until
+        -- the next phase added a field that could legitimately be absent.
+        -- `damaged_parts` is exactly that: nil when nothing was damaged.
+        --
+        -- A version stamp settles the whole class structurally instead of
+        -- one field at a time. Bump it whenever a change to this script
+        -- alters what a payload contains.
+        identity.logger_version = LOGGER_VERSION
         write_event('session_started', identity)
         -- Reset so a stale count from a previous fort (if DFHack has
         -- been running across multiple loads) can't suppress or
@@ -612,6 +633,62 @@ local function autopsy_of(unit)
     autopsy.hunger_timer = unit.counters2.hunger_timer
     autopsy.thirst_timer = unit.counters2.thirst_timer
 
+    -- What the body SHOWS, as opposed to what wounded it.
+    --
+    -- Phase 10. `unit.body.wounds` is empty by the time this runs -- proved
+    -- on a real playtest, where two troglodytes with shattered skulls both
+    -- reported wound_count 0 while blood read 4774 of 5880 on the same
+    -- record. `manageUnitDeathEvent` fires when a unit stops being ACTIVE,
+    -- not at the instant of death, so DF's cleanup has already freed the
+    -- wound objects. Blood survives because it is a plain int on the body;
+    -- `wounds` is a list of allocated records and is not.
+    --
+    -- `components.body_part_status` (df.unit.xml:2792) survives for the
+    -- same reason blood does: a fixed-size vector of flags describing the
+    -- body's state rather than a list of event records, indexed by the same
+    -- body-part ids body_part_name() already resolves. A corpse still shows
+    -- its missing parts, so DF has no reason to zero it.
+    --
+    -- Flags only, no severity verdict -- ranking them is Python's job and
+    -- stays revisable without replaying a fort. Cumulative by nature: a
+    -- veteran's old missing finger is indistinguishable from a fresh wound,
+    -- which is why nothing here claims to describe the killing blow.
+    -- Sources: body_part_status bitfield df.unit.xml:1854 (missing,
+    -- organ_loss, organ_damage, muscle_loss, muscle_damage, bone_loss,
+    -- bone_damage, skin_damage, motor_nerve_severed, sensory_nerve_severed,
+    -- spilled_guts, has_splint/has_bandage/has_plaster_cast).
+    local damaged = {}
+    local status = unit.body.components.body_part_status
+    for index = 0, #status - 1 do
+        local flags = status[index]
+        local set = {}
+        -- Bruising happens in every sparring session. Listing it would bury
+        -- the real damage, so the minor flags are read and dropped here
+        -- rather than logged and filtered later -- the one place in this
+        -- script that filters, and only because the alternative is a
+        -- payload where every soldier looks mortally wounded.
+        for _, name in ipairs({'missing', 'bone_loss', 'organ_loss',
+                               'spilled_guts', 'bone_damage', 'organ_damage',
+                               'muscle_loss', 'motor_nerve_severed',
+                               'sensory_nerve_severed'}) do
+            if flags[name] then
+                table.insert(set, name)
+            end
+        end
+        if #set > 0 then
+            table.insert(damaged, {
+                part = body_part_name(unit, index) or index,
+                flags = set,
+            })
+        end
+    end
+    if #damaged > 0 then
+        autopsy.damaged_parts = damaged
+    end
+
+    -- Kept deliberately even though it is always 0 at death: if a DF update
+    -- ever populates it, that is something to find out rather than have
+    -- silently start working. Everything below only runs in that case.
     local wounds = unit.body.wounds
     autopsy.wound_count = #wounds
     if #wounds == 0 then
@@ -1051,61 +1128,117 @@ eventful.onItemCreated.fortress_logger = function(item_id)
     --
     -- Also no longer `break`s on the first ART_IMAGE improvement, since
     -- improvements_of() above now needs to walk the whole vector anyway.
-    local art_image = nil
+    -- The improvement that says an image EXISTS, separately from resolving
+    -- what it depicts. Those are two different facts and the old code
+    -- conflated them: it wrote nothing at all unless the whole chain
+    -- succeeded, so "this item has no engraving" and "we could not read the
+    -- engraving" produced identical logs -- silence.
+    --
+    -- That is how phase 8's fix looked verified when it was not. A real
+    -- playtest logged a masterful llama leather shield carrying an
+    -- ART_IMAGE improvement (alongside eight other decorations, all
+    -- captured fine) and still emitted no artifact_image line, with no way
+    -- to tell which step had failed. Now the event is always written when
+    -- the improvement is present, and carries WHY it could not be resolved.
+    local image_imp = nil
     if df.item_constructed:is_instance(item) then
         for _, imp in ipairs(item.improvements) do
             if df.itemimprovement_art_imagest:is_instance(imp) then
-                local chunk = df.art_image_chunk.find(imp.image.id)
-                if chunk then
-                    local member = chunk.images[imp.image.subid]
-                    if member then
-                        art_image = member.art_image
-                    end
-                end
+                image_imp = imp
                 break
             end
         end
     end
 
-    if art_image then
-        local function render(obj, ...)
-            local args = {...}
-            return dfhack.with_temp_object(df.new('string'), function(str)
-                obj:getName(str, table.unpack(args))
-                return str.value
-            end)
-        end
+    if image_imp then
+        local image_id = image_imp.image.id
+        local image_subid = image_imp.image.subid
 
-        local elements = {}
-        for _, element in ipairs(art_image.elements) do
-            table.insert(elements, render(element, true, true, false))
-        end
-
-        local properties = {}
-        for _, property in ipairs(art_image.properties) do
-            table.insert(properties, render(property, art_image, true, false))
-        end
-
-        local event_type_name = nil
-        local event_year = nil
-        if art_image.event and art_image.event ~= -1 then
-            local event = df.history_event.find(art_image.event)
-            if event then
-                event_type_name = df.history_event_type[event:getType()]
-                event_year = event.year
+        -- df.art_image.find(id, subid) is the accessor df-structures
+        -- generates from art_image's own find-instance code-helper
+        -- (df.art_image.xml:115 -- `$(find-instance $art_image_chunk $$)
+        -- .images[$]`), i.e. exactly the chunk-then-index traversal the old
+        -- code hand-rolled. Preferred now because it is one call whose
+        -- correctness is df-structures' problem rather than three
+        -- assumptions of ours. Kept behind pcall: art_image_chunk's id
+        -- carries the comment 'art_image_*.dat', which suggests chunks live
+        -- in separate files and may simply not be loaded when an item is
+        -- created -- a miss we want recorded, not raised.
+        local art_image = nil
+        local reason = nil
+        local ok, found = pcall(function()
+            return df.art_image.find(image_id, image_subid)
+        end)
+        if ok then
+            art_image = found
+            if not art_image then
+                reason = 'chunk_not_loaded'
             end
+        else
+            reason = 'lookup_raised'
         end
 
-        write_event('artifact_image', {
+        local payload = {
             item_id = item_id,
-            elements = elements,
-            properties = properties,
-            artist_hf_id = art_image.artist,
-            image_year = art_image.year,
-            quality = df.item_quality[art_image.quality],
-            event_type = event_type_name,
-            event_year = event_year,
-        })
+            image_id = image_id,
+            image_subid = image_subid,
+        }
+
+        if art_image then
+            -- Rendering goes through element:getName(), a vmethod taking a
+            -- pre-allocated native string. A raise here used to abort the
+            -- whole handler AFTER artifact_creation had been written --
+            -- the exact silent-partial-capture shape recorded in GOTCHAS.
+            -- Contained so a rendering failure costs the scene's text, not
+            -- the event.
+            local function render(obj, ...)
+                local args = {...}
+                return dfhack.with_temp_object(df.new('string'), function(str)
+                    obj:getName(str, table.unpack(args))
+                    return str.value
+                end)
+            end
+
+            local rendered, err = pcall(function()
+                local elements = {}
+                for _, element in ipairs(art_image.elements) do
+                    table.insert(elements, render(element, true, true, false))
+                end
+
+                local properties = {}
+                for _, property in ipairs(art_image.properties) do
+                    table.insert(properties, render(property, art_image, true, false))
+                end
+
+                payload.elements = elements
+                payload.properties = properties
+                payload.artist_hf_id = art_image.artist
+                payload.image_year = art_image.year
+                payload.quality = df.item_quality[art_image.quality]
+
+                if art_image.event and art_image.event ~= -1 then
+                    local event = df.history_event.find(art_image.event)
+                    if event then
+                        payload.event_type = df.history_event_type[event:getType()]
+                        payload.event_year = event.year
+                    end
+                end
+                return true
+            end)
+
+            if rendered then
+                payload.resolved = true
+            else
+                payload.resolved = false
+                payload.unresolved_reason = 'render_raised'
+                payload.error = tostring(err)
+            end
+        else
+            payload.resolved = false
+            payload.unresolved_reason = reason or 'not_found'
+        end
+
+        write_event('artifact_image', payload)
     end
 end
 

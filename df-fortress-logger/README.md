@@ -116,9 +116,23 @@ for the fallback read off `incident.death_cause`.
 declines to name — read off the body rather than asked of the game. It
 carries `blood_count`/`blood_max`, `infection_level`, `stored_fat`,
 `hunger_timer`, `thirst_timer`, `wound_count`, `severed_parts`,
-`infection`, and `last_wound` (the newest wound by `age`, i.e. the killing
-blow for anything that died fighting: `attacker_unit_id`/`attacker_hf_id`,
-`body_part`, `severed_part`, `stuck_weapon`, `infection`, `syndrome_id`).
+`infection`, and **`damaged_parts`** — one entry per injured body part,
+each with a readable `part` name and the `body_part_status` flags set on it
+(`missing`, `bone_loss`, `organ_loss`, `spilled_guts`, `bone_damage`,
+`organ_damage`, `muscle_loss`, nerve severance).
+
+`damaged_parts` replaced a `last_wound` field in **phase 10**, because
+`unit.body.wounds` is already empty when `onUnitDeath` fires — DF frees the
+wound records during death cleanup, which runs before a unit stops being
+active and therefore before the hook. Confirmed on a real fort: two
+troglodytes with shattered skulls, `wound_count` 0 on both, while blood read
+4774 of 5880 on the same record. `wound_count` is kept as a canary.
+
+The trade-off is stated rather than hidden: `body_part_status` is
+**cumulative**, so a veteran's old missing finger is indistinguishable from
+a fresh wound. The account says what the body showed, never "the killing
+blow was". Recovering attribution needs `eventful.onUnitAttack` (route B in
+`plan.md`), deliberately deferred.
 
 This was chosen over the richer `history_event_hist_figure_diedst` route —
 which carries the slayer *and* the weapon item — for one reason:
@@ -752,7 +766,7 @@ Built in phases:
    attribution payload have landed in code but are still unconfirmed on
    real data (every existing event predates the field), and partial-pair
    labelling is deferred. See `plan.md`.
-7. 🟡 Log every announcement — the Lua's 33-of-357 category allow-list was
+7. ✅ Log every announcement — the Lua's 33-of-357 category allow-list was
    dropping ghosts, stress warnings, masterworks and the workshop-claim
    step of the mood arc, permanently. (a) ✅ capture: whitelist removed,
    `report_type` → `event_type` resolved in `schema.py`, and
@@ -762,7 +776,7 @@ Built in phases:
    the trade arc), stress warnings collapsed into runs, the death
    double-count closed, and job-cancel spam plus blow-by-blow mechanics
    rejected explicitly rather than by omission, (c) ✅ docs.
-   **Unverified in-game** — the Lua has not been run since the change.
+   **Verified in-game 2026-08-08** — 11 report types, 9 non-combat, in one sitting.
 8. 🟡 Artifact descriptions — artifacts were logged with a name and nothing
    else. Three separate silent failures: `getReadableDescription()`
    short-circuits on artifacts and never reaches the decorated description;
@@ -791,7 +805,11 @@ Built in phases:
    the chart and the account use. **The chart improvement is retroactive:**
    on existing logs it goes from one "unknown" bar of 586 to
    445 wounds / 84 no cause recorded / 11 struck down / 6 collision /
-   4 bleed. The `autopsy` half is **unverified in-game.**
+   4 bleed. **Verified in-game 2026-08-08:** 3/3 deaths carried an
+   `autopsy`; `marked_for_slaughter` survives to death (2/2), so butchery
+   detection works as written; and the `incident.death_cause` fallback
+   does fire. Still unproven: `last_wound.body_part` resolving, which
+   needs a death with recorded wounds.
    Deferred: `eventful.onUnitAttack` (exact killing blow, but the noisiest
    hook available — needs its own volume measurement), `onSyndrome`
    (forgotten-beast extract deaths), and the histfig death event's weapon.

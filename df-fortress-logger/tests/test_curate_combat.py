@@ -56,8 +56,15 @@ def quoted(entries):
     The prefixes are the summary markers: ⚔ a fight, ⚑ training, and the
     indented roster line. Anything else in a combat entry is DF's own text
     reproduced verbatim, which is what "quoted" means here.
+
+    The "   ↳ " marker is stripped rather than matched on, so these tests
+    keep asserting DF's sentence rather than the presentation around it.
+    A quoted blow is indented and marked so it reads as the decisive moment
+    of the deaths above it instead of as a stray line repeating them --
+    that is a display decision, and it should be free to change without
+    every combat test needing an edit.
     """
-    return [e.text for e in entries
+    return [e.text.replace("   ↳ ", "", 1) for e in entries
             if e.kind == "combat" and not e.text.startswith(("⚔", "⚑", "   Blows"))]
 
 
@@ -479,3 +486,67 @@ def test_a_grapple_does_not_glue_the_body_part_onto_the_target():
         "The dwarven child grabs the olm woman spearman by the second finger, "
         "right hand with his left lower arm!"
     ) == ("dwarven child", "olm woman spearman")
+
+
+# ------------------------------------------------------------------
+# The duplication complaint: one skirmish narrated four times over.
+# ------------------------------------------------------------------
+
+def test_near_identical_killing_blows_are_quoted_once():
+    """DF builds combat prose from a template, so two spear thrusts through
+    two skulls differ only in the verb it picked -- "shattering the skull"
+    against "fracturing the skull". Quoting both reads as a stutter.
+
+    Real case, from a played fort:
+      The speardwarf stabs the troglodyte in the head ..., shattering the skull ...!
+      The speardwarf stabs the troglodyte in the head ..., fracturing the skull ...!
+    """
+    shattering = ("The speardwarf stabs the troglodyte in the head with her "
+                  "(steel spear), tearing the muscle, shattering the skull "
+                  "and tearing the brain!")
+    fracturing = shattering.replace("shattering", "fracturing")
+    blows = combat([shattering, fracturing], spacing=10)
+    entries = curate._aggregate_combat(blows, [1001, 1011])
+    assert len(quoted(entries)) == 1
+
+
+def test_genuinely_different_blows_are_still_both_quoted():
+    """Dedupe must not swallow a second, actually-different moment."""
+    spear = ("The speardwarf stabs the troglodyte in the head with her "
+             "(steel spear), shattering the skull!")
+    axe = ("The axedwarf chops the troglodyte in the left leg with her "
+           "(steel axe), and the severed part sails off in an arc!")
+    blows = combat([spear, axe], spacing=10)
+    entries = curate._aggregate_combat(blows, [1001, 1011])
+    assert len(quoted(entries)) == 2
+
+
+def test_a_quoted_blow_is_marked_as_elaboration():
+    """It sits under the death line it explains, rather than reading as a
+    stray sentence repeating it."""
+    blows = combat([strike(target="victim")], spacing=10)
+    entries = curate._aggregate_combat(blows, [1001])
+    texts = [e.text for e in entries if e.kind == "combat"
+             and not e.text.startswith(("⚔", "⚑", "   Blows"))]
+    assert texts and all(t.startswith("   ↳ ") for t in texts)
+
+
+def test_one_fighter_against_several_of_a_species_merges_with_a_count():
+    """One dwarf fighting two troglodytes was printed as two identical
+    pairings with raw unit ids appended. The count is the readable form of
+    the same fact."""
+    rows = (attributed([strike("Fish Cleaner", "Troglodyte")] * 10,
+                       units=(10264, 10849), report_start=500)
+            + attributed([strike("Fish Cleaner", "Troglodyte")] * 1,
+                         units=(10264, 10848), report_start=800))
+    entries = curate.curate(frame(rows))
+    roster = next(e.text for e in entries if e.text.startswith("   Blows"))
+    assert "2 Troglodytes (11)" in roster
+    assert "#" not in roster  # no raw ids: one side is literally the same dwarf
+
+
+def test_creature_man_plurals_are_not_mangled():
+    """DF names a lot of creatures '<x> man'; 'olm man spearmans' reads as
+    a bug even though it is only a plural."""
+    assert curate._plural("olm man spearman") == "olm man spearmen"
+    assert curate._plural("Troglodyte") == "Troglodytes"

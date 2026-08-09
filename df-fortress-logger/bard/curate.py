@@ -321,6 +321,51 @@ _CAUSE_PHRASES = {
 }
 
 
+# Damage flags in descending severity, with the word for each. Ordered, not
+# a plain dict: a part carrying both `bone_loss` and `muscle_loss` is
+# "shattered", and picking whichever flag happened to be listed first would
+# report a mangled arm as a bruised one. Ranking lives here rather than in
+# the Lua so it can be re-argued against logs already on disk.
+#
+# `skin_damage` and bare `muscle_damage` are deliberately absent: they are
+# bruising, every sparring session produces them, and including them would
+# have every soldier reading as mortally wounded.
+_INJURY_SEVERITY = (
+    ("missing", "missing"),
+    ("bone_loss", "shattered"),
+    ("spilled_guts", "torn open"),
+    ("organ_loss", "destroyed"),
+    ("bone_damage", "fractured"),
+    ("motor_nerve_severed", "crippled"),
+    ("sensory_nerve_severed", "deadened"),
+    ("organ_damage", "damaged"),
+    ("muscle_loss", "mangled"),
+)
+
+# Two is enough to carry the image. A creature crushed by a cave-in has
+# damage on nearly every part, and listing eighteen of them is an inventory
+# rather than a sentence.
+MAX_INJURIES_NAMED = 2
+
+
+def _injury_phrases(damaged_parts):
+    """"the head shattered", worst first, at most MAX_INJURIES_NAMED."""
+    ranked = []
+    for entry in damaged_parts or []:
+        if not isinstance(entry, dict):
+            continue
+        part = entry.get("part")
+        flags = entry.get("flags") or []
+        if not part or not isinstance(flags, (list, tuple)):
+            continue
+        for rank, (flag, word) in enumerate(_INJURY_SEVERITY):
+            if flag in flags:
+                ranked.append((rank, f"the {part} {word}"))
+                break
+    ranked.sort(key=lambda item: item[0])
+    return [phrase for _rank, phrase in ranked[:MAX_INJURIES_NAMED]]
+
+
 def _fmt_unit_death(payload):
     token = schema.classify_death(payload)
 
@@ -355,21 +400,14 @@ def _fmt_unit_death(payload):
     if killer:
         line += f", slain by a {killer}"
 
-    # Where the wound record adds something the cause and killer don't. Kept
-    # to the two facts that are unambiguous rather than the whole autopsy:
-    # a severed part and a stuck weapon are stated by DF's own flags, not
-    # inferred from a threshold.
+    # What the body showed. DF's own verdict, where it gave one, is already
+    # the sentence -- adding "the head shattered" after "drowned" would be
+    # describing an unrelated old injury as though it were the cause.
     autopsy = payload.get("autopsy")
     if isinstance(autopsy, dict) and not cause:
-        wound = autopsy.get("last_wound")
-        if isinstance(wound, dict):
-            part = wound.get("body_part")
-            if wound.get("severed_part") and part:
-                line += f" — the {part} severed"
-            elif wound.get("stuck_weapon") and part:
-                line += f" — a weapon still lodged in the {part}"
-            elif part:
-                line += f" — last wounded in the {part}"
+        injuries = _injury_phrases(autopsy.get("damaged_parts"))
+        if injuries:
+            line += f" — {_join(injuries)}"
     return line + "."
 
 
@@ -900,10 +938,45 @@ def _killing_blows(blows, death_ticks):
     return chosen
 
 
+# The words DF varies between two otherwise-identical blows. Stripping them
+# leaves the sentence's shape, which is what "the same moment twice" means
+# here -- same attacker, same weapon, same body part, different adjective.
+_BLOW_VARIABLE_WORDS = re.compile(
+    r"\b(shatter|fractur|tear|bruis|batter|mangl|rip|sever|puncture|"
+    r"gash|slash|smash|crush|split|dent)\w*\b", re.IGNORECASE)
+
+
+def _blow_shape(text):
+    """A blow's sentence with its interchangeable verbs removed."""
+    stripped = _BLOW_VARIABLE_WORDS.sub("", str(text or "").lower())
+    return " ".join(stripped.split())
+
+
 def _decisiveness(text):
     """How final a blow sounds, by DF's own wording. Ranking only."""
     lowered = str(text or "").lower()
     return sum(1 for marker in _DECISIVE_WOUNDS if marker in lowered)
+
+
+def _plural(label):
+    """Crude English plural for a combatant label ("Troglodyte" -> ...s).
+
+    Only ever applied to the short species/profession labels DF puts in
+    combat text, never to a dwarf's full name -- those don't get counted,
+    since two distinct ids with an identical *personal* name would be a
+    different problem entirely.
+    """
+    label = str(label)
+    # DF names a lot of creatures "<something> man" -- olm man, rodent man,
+    # lizard man -- and "olm man spearmans" reads as a bug even though it
+    # is only a plural. Cheap special case, high hit rate in this game.
+    if label.endswith("man"):
+        return label[:-3] + "men"
+    if label.endswith(("s", "x", "z", "ch", "sh")):
+        return label + "es"
+    if label.endswith("y") and label[-2:-1] not in "aeiou":
+        return label[:-1] + "ies"
+    return label + "s"
 
 
 def _fmt_combatant_roster(blows, attribution=None, unit_names=None):
@@ -954,12 +1027,54 @@ def _fmt_combatant_roster(blows, attribution=None, unit_names=None):
     for _, (labels, _count) in ranked:
         label_counts[labels] = label_counts.get(labels, 0) + 1
 
-    parts = []
+    # Where several distinct unit pairs share one label, say how many
+    # rather than printing the pair twice with raw ids after it. The ids
+    # were doing real work -- they are the phase 6 point, that two fighters
+    # can share a job title -- but `[#10264/#10849]` in player-facing prose
+    # is a debugging aid wearing a sentence's clothes. Counting the side
+    # that actually varies keeps the fact and loses the hex-dump feel:
+    # "Fish Cleaner vs 2 Troglodytes (11)" says one dwarf fought two.
+    merged = []
+    seen_labels = set()
     for key, (labels, count) in shown:
+        if label_counts.get(labels, 0) <= 1 or key[0] != "units":
+            merged.append((labels, count, None, None))
+            continue
+        same = [(k, c) for k, (l, c) in ranked if l == labels and k[0] == "units"]
+        attackers = {k[1][0] for k, _ in same}
+        defenders = {k[1][1] for k, _ in same}
+
+        # ONLY safe to merge when one side is literally the same creature.
+        # If both sides vary these are disjoint pairs -- two different
+        # Spearmasters fighting two different olm men -- and merging them
+        # re-creates the exact bug phase 6 exists to fix: a real siege
+        # credited 1,031 strikes to a "Spearmaster" after the only dwarf
+        # with that title had died. Then the ids are the only thing that can
+        # tell them apart, so they stay.
+        if len(attackers) > 1 and len(defenders) > 1:
+            merged.append((labels, count, None, key[1]))
+            continue
+
+        if labels in seen_labels:
+            continue
+        seen_labels.add(labels)
+        total = sum(c for _, c in same)
+        side = "defender" if len(defenders) > 1 else "attacker"
+        varied = max(len(defenders), len(attackers))
+        merged.append((labels, total, (side, varied), None))
+
+    parts = []
+    for labels, count, variation, ids in merged:
         a, b = labels
+        if variation:
+            side, varied = variation
+            if side == "defender":
+                b = f"{varied} {_plural(b)}"
+            else:
+                a = f"{varied} {_plural(a)}"
         text = f"{a} vs {b} ({count})"
-        if label_counts.get(labels, 0) > 1 and key[0] == "units":
-            text += f" [#{key[1][0]}/#{key[1][1]}]"
+        if ids:
+            text += f" [#{ids[0]}/#{ids[1]}]"
         parts.append(text)
 
     line = "   Blows traded — " + ", ".join(parts)
@@ -1045,13 +1160,35 @@ def _aggregate_combat(rows, death_ticks, attribution=None, unit_names=None):
             _killing_blows(fighting, death_ticks),
             key=lambda i: (-_decisiveness(fighting[i]["text"]), i),
         )
-        for index in sorted(candidates[:MAX_QUOTED_BLOWS_PER_BATTLE]):
+
+        # Near-identical blows are one moment, not two. DF generates its
+        # combat prose from a template, so two spear thrusts through two
+        # skulls differ only in the verb it happened to pick -- "shattering
+        # the skull" against "fracturing the skull". Quoting both reads as
+        # a stutter and was the duplication complaint that started this.
+        # Compared on the shape of the sentence with the variable words
+        # stripped, rather than on the sentence itself.
+        quoted, shapes = [], set()
+        for index in sorted(candidates):
             blow = fighting[index]
-            if blow["text"]:
-                entries.append(Entry(
-                    blow["absolute_tick"], blow["row"]["year"],
-                    blow["row"]["season"], blow["text"], "combat",
-                ))
+            if not blow["text"]:
+                continue
+            shape = _blow_shape(blow["text"])
+            if shape in shapes:
+                continue
+            shapes.add(shape)
+            quoted.append(index)
+            if len(quoted) >= MAX_QUOTED_BLOWS_PER_BATTLE:
+                break
+
+        for index in quoted:
+            blow = fighting[index]
+            # Indented and marked, so it reads as the decisive moment of the
+            # deaths above rather than as a stray line repeating them.
+            entries.append(Entry(
+                blow["absolute_tick"], blow["row"]["year"],
+                blow["row"]["season"], f"   ↳ {blow['text']}", "combat",
+            ))
 
     return entries
 
@@ -1078,8 +1215,21 @@ def _shared_cause(group):
     return _shared_value(group, lambda p: _readable_cause(p.get("cause")))
 
 
-def _shared_killer(group):
+# Causes that mean "somebody killed this", so naming the killer already
+# says it. Everything else (drowning, a cave-in, old age) still earns its
+# clause even when a killer is somehow also recorded.
+_CAUSES_IMPLIED_BY_A_KILLER = {"struck down", "shot", "bleed", "murder"}
+
+
+def _shared_killer(group, unit_names=None):
     """How to describe the killer a whole group shares, or None.
+
+    Names the killer when the log can: `_race_label` gives the species, but
+    if every death in the group credits the same `killer_unit_id` and that
+    id is in the whole-fort name index, the account can say *which* dwarf.
+    "slain by a dwarf" one line under a roster reading "Mistêm Belmûthkat,
+    Fish Cleaner vs 2 Troglodytes" was the account being vaguer than the
+    data it had already printed.
 
     Distinguishes one killer from several of the same species, which the
     log can actually answer: fortress-logger.lua only sets killer_race
@@ -1092,12 +1242,14 @@ def _shared_killer(group):
     race = _shared_value(group, lambda p: _race_label(p, prefix="killer_race_"))
     if not race:
         return None
-    if _shared_value(group, lambda p: p.get("killer_unit_id")) is not None:
-        return f"a {race}"
+    killer_id = _shared_value(group, lambda p: p.get("killer_unit_id"))
+    if killer_id is not None:
+        name = (unit_names or {}).get(killer_id)
+        return name if name else f"a {race}"
     return _race_plural(group[0]["payload"], prefix="killer_race_")
 
 
-def _aggregate_deaths(rows):
+def _aggregate_deaths(rows, unit_names=None):
     """Anonymous casualties collapse into per-species counts; named units
     keep their own line.
 
@@ -1142,10 +1294,13 @@ def _aggregate_deaths(rows):
                 # Mirrors _fmt_unit_death's shape ("X died of Y, slain by
                 # a Z"), but only claims the parts the whole group agrees on.
                 text = f"{count} {_race_plural(first['payload'])} died"
+                killer = _shared_killer(group, unit_names)
                 cause = _shared_cause(group)
-                if cause:
+                # "died of struck down, slain by a dwarf" says the same
+                # thing twice: being struck down IS being slain by someone.
+                # With a killer named, the combat causes add nothing.
+                if cause and not (killer and cause in _CAUSES_IMPLIED_BY_A_KILLER):
                     text += f" of {cause}"
-                killer = _shared_killer(group)
                 if killer:
                     text += f", slain by {killer}"
                 text += "."
@@ -1305,7 +1460,7 @@ def _curate_events(events, attribution=None, unit_names=None):
     entries += _aggregate_arrivals(by_type.get("unit_arrival", []), has_birth_events)
 
     death_rows = by_type.get("unit_death", [])
-    entries += _aggregate_deaths(death_rows)
+    entries += _aggregate_deaths(death_rows, unit_names)
 
     combat_rows = [r for t in COMBAT_EVENTS for r in by_type.get(t, [])]
     death_ticks = [r["absolute_tick"] for r in death_rows]

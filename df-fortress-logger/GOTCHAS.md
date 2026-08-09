@@ -5,6 +5,32 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **Sniffing for a field cannot tell "the code is broken" from "the code
+  did not exist yet" — stamp a version instead.** Got this wrong three
+  times in a row on the same tool: first grading whole files that predated a
+  change, then grading across sittings inside one appended file, then
+  gating on key presence. Key-sniffing works right up until a phase adds a
+  field that can *legitimately* be absent — `damaged_parts` is nil when
+  nothing was damaged — at which point "field missing" silently starts
+  meaning two different things. `session_started` now carries
+  `logger_version`, bumped whenever a change alters what a payload
+  contains, and readers gate on that. One structural answer instead of one
+  heuristic per field.
+- **One log file is not one session, so "does this log contain X" is the
+  wrong question to ask of it.** `start_new_session_log` opens the file in
+  APPEND mode keyed to the fort, so a single `.jsonl` accumulates every
+  sitting that fort has ever had — and therefore **every version of the
+  script that ever wrote to it**. Anything checking whether a change works
+  has to scope to the last `session_started` marker; scanning the file
+  answers "has this fort ever seen a bug", which is a different question.
+  Cost of getting it wrong: the first real playtest of the phase-8 encoding
+  fix reported `payload_to_utf8 is not running` — a flat FAIL on code that
+  was working perfectly. All 251 offending lines were from sittings before
+  the fix; the 54 lines of the current session were clean. Note this is the
+  *second* form of the same mistake: `verify_playtest.py` already detected
+  whole-file vintage and still got it wrong one level down. When a store is
+  append-only and long-lived, ask "which writer produced these bytes",
+  never just "what is in the file".
 - **`bool(float("nan"))` is `True`, so a missing pandas field reads as
   present.** Any function called both on a raw payload dict (missing key →
   absent/`None`) and on a dataframe row (missing key → `NaN`) needs a

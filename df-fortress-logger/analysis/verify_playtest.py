@@ -40,23 +40,59 @@ def _decode(raw):
         return raw.decode("cp437")
 
 
-def load(path):
-    """Rows, plus whether the file was strict UTF-8 (the phase 8 write fix)."""
-    rows, clean_utf8 = [], True
+def load(path, whole_file=False):
+    """Rows for the LAST session in the file, plus whether it was clean UTF-8.
+
+    Scoped to the last session on purpose. `start_new_session_log` opens the
+    log in APPEND mode keyed to the fort, so one file accumulates every
+    sitting that fort has ever had -- and therefore every version of the
+    script that ever wrote to it. Grading the whole file answers "has this
+    fort ever seen a bug", which is not the question; the question is
+    whether the code that just ran works.
+
+    This was not hypothetical. The first real playtest reported
+    "log contains non-UTF-8 bytes -- payload_to_utf8 is not running", a
+    flat FAIL on a fix that was working perfectly: all 251 offending lines
+    were in sittings from before the fix, and the 54 lines of the current
+    session were clean. Same mistake as grading an old log, one level down.
+
+    Returns (rows, clean_utf8, scope) where scope describes what was read.
+    """
+    raw_lines, rows_all = [], []
     with open(path, "rb") as handle:
         for raw in handle:
             raw = raw.strip()
             if not raw:
                 continue
+            raw_lines.append(raw)
             try:
-                raw.decode("utf-8")
-            except UnicodeDecodeError:
-                clean_utf8 = False
-            try:
-                rows.append(json.loads(_decode(raw)))
+                rows_all.append(json.loads(_decode(raw)))
             except ValueError:
-                pass
-    return rows, clean_utf8
+                rows_all.append({})  # keep indexes aligned with raw_lines
+
+    start = 0
+    if not whole_file:
+        for index, row in enumerate(rows_all):
+            if row.get("event_type") == "session_started":
+                start = index
+
+    rows = [r for r in rows_all[start:] if r]
+    clean_utf8 = True
+    for raw in raw_lines[start:]:
+        try:
+            raw.decode("utf-8")
+        except UnicodeDecodeError:
+            clean_utf8 = False
+            break
+
+    if whole_file:
+        scope = f"whole file, {len(rows)} events"
+    elif start:
+        scope = (f"last session only: {len(rows)} of {len(rows_all)} events "
+                 f"(the file appends every sitting this fort has had)")
+    else:
+        scope = f"{len(rows)} events (single session in this file)"
+    return rows, clean_utf8, scope
 
 
 def of_type(rows, event_type):
@@ -91,6 +127,20 @@ def reports(rows):
 
 def vintage(rows):
     """Which phases wrote this log: True / False / None for 'can't tell'."""
+    # Since phase 10 the script stamps `logger_version` into session_started,
+    # which settles this outright. The key-sniffing below is the fallback for
+    # older sittings -- and the reason the stamp exists: it worked until a
+    # phase added a field that can legitimately be absent (`damaged_parts` is
+    # nil when nothing was damaged), at which point "field missing" stopped
+    # meaning "old log" and started also meaning "nothing to report".
+    version = None
+    for payload in of_type(rows, "session_started"):
+        if isinstance(payload, dict) and payload.get("logger_version"):
+            version = payload["logger_version"]
+    if version:
+        return {"phase8": version >= 8, "phase9": version >= 9,
+                "phase10": version >= 10, "version": version}
+
     deaths = of_type(rows, "unit_death")
     artifacts = of_type(rows, "artifact_creation")
 
@@ -106,7 +156,9 @@ def vintage(rows):
     if phase8 is None:
         phase8 = phase9
 
-    return {"phase8": phase8, "phase9": phase9}
+    # Pre-stamp logs are by definition older than phase 10.
+    return {"phase8": phase8, "phase9": phase9, "phase10": False,
+            "version": None}
 
 
 def _stale(phase_ok, phase_name):
@@ -178,13 +230,37 @@ def check_artifact_image(rows, ctx):
     images = of_type(rows, "artifact_image")
     if not made:
         return SKIP, "no artifact was created this session"
-    if images:
-        return PASS, f"{len(images)} artifact_image events (was silently 0 for the whole project)"
+
     decorated = [p for p in made if any(
         (i or {}).get("type") == "ART_IMAGE" for i in (p.get("improvements") or []))]
-    if decorated:
-        return FAIL, f"{len(decorated)} artifacts have an ART_IMAGE improvement but no artifact_image event"
-    return SKIP, f"{len(made)} artifacts, none with an engraved scene — inconclusive"
+
+    if not images:
+        if decorated:
+            # Before phase 10 the handler wrote nothing unless the whole
+            # resolution chain succeeded, so silence here is the known old
+            # bug rather than a new finding.
+            stale = _stale(ctx.get("phase10"), "phase 10's always-write fix")
+            if stale:
+                return stale
+            return FAIL, (f"{len(decorated)} artifacts have an ART_IMAGE improvement "
+                          "but no artifact_image event at all — the handler is not "
+                          "reaching write_event")
+        return SKIP, f"{len(made)} artifacts, none with an engraved scene — inconclusive"
+
+    # The event now fires whenever the improvement exists, carrying why it
+    # could not be read. An unresolved event is a worse outcome than a
+    # resolved one but a far better one than silence: it names the failing
+    # step instead of leaving "no engraving" and "couldn't read the
+    # engraving" indistinguishable.
+    resolved = [p for p in images if p.get("resolved")]
+    if resolved:
+        sample = resolved[0].get("elements") or []
+        return PASS, (f"{len(resolved)}/{len(images)} resolved "
+                      f"(was silently 0 for the whole project); e.g. {sample}")
+
+    reasons = sorted({str(p.get("unresolved_reason")) for p in images})
+    return FAIL, (f"{len(images)} artifact_image events, none resolved — "
+                  f"reason(s): {', '.join(reasons)}")
 
 
 def check_autopsy_present(rows, ctx):
@@ -204,11 +280,45 @@ def check_autopsy_present(rows, ctx):
 def check_wounds_and_body_part(rows, ctx):
     """The riskiest unverified bit: body_part resolves through
     body_plan.body_parts[].name_singular[0] -- a four-step chain."""
-    autopsies = [p["autopsy"] for p in of_type(rows, "unit_death")
-                 if isinstance(p.get("autopsy"), dict)]
+    deaths = [p for p in of_type(rows, "unit_death")
+              if isinstance(p.get("autopsy"), dict)]
+    autopsies = [p["autopsy"] for p in deaths]
     wounded = [a for a in autopsies if a.get("wound_count")]
+
+    stale = _stale(ctx.get("phase10"), "phase 10's body-damage capture")
+    if stale and deaths:
+        return stale
+
+    # Phase 10: damaged_parts replaces wounds, which are freed before this
+    # hook runs. wound_count stays as a canary and is expected to be 0.
+    damaged = [a for a in autopsies if a.get("damaged_parts")]
+    violent = [p for p in deaths
+               if p.get("killer_unit_id")
+               or p.get("cause") in ("STRUCK_DOWN", "SHOT", "BLEED", "MURDER")]
+
+    if damaged:
+        parts = [d["part"] for a in damaged for d in a["damaged_parts"]
+                 if isinstance(d, dict) and isinstance(d.get("part"), str)]
+        if not parts:
+            return FAIL, (f"{len(damaged)} deaths carry damaged_parts but none "
+                          "name a readable body part — the body_plan lookup is "
+                          "returning ids or nil")
+        return PASS, (f"{len(damaged)}/{len(deaths)} deaths show body damage, "
+                      f"parts resolve by name e.g. {parts[0]!r}")
+
     if not wounded:
-        return SKIP, "no death with recorded wounds — fight something"
+        # A death that was obviously violent but shows no damage at all is
+        # not "not exercised" -- it is the claim failing. An earlier version
+        # returned SKIP either way, which meant it could never fail and
+        # would have said "fight something" forever while a real bug sat
+        # underneath. A check that cannot fail is not a check.
+        if violent:
+            return FAIL, (
+                f"{len(violent)} violent deaths and no damaged_parts on any of "
+                "them — body_part_status does not survive death either, so "
+                "route A is dead and onUnitAttack (route B) is the only option"
+            )
+        return SKIP, f"{len(deaths)} deaths, none violent — fight something"
     parts = [(a.get("last_wound") or {}).get("body_part") for a in wounded]
     named = [p for p in parts if isinstance(p, str) and p]
     if not named:
@@ -270,21 +380,26 @@ def newest_log(directory="logs/raw"):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    path = argv[0] if argv else newest_log()
+    positional = [a for a in argv if not a.startswith("-")]
+    path = positional[0] if positional else newest_log()
     if not path or not os.path.exists(path):
         print("No session log found. Play a fort with the DFHack script "
               "running, or pass a path.", file=sys.stderr)
         return 2
 
-    rows, clean_utf8 = load(path)
+    rows, clean_utf8, scope = load(path, whole_file="--whole-file" in argv)
     ctx = dict(vintage(rows), clean_utf8=clean_utf8)
-    if ctx["phase9"] is True:
-        era = "written by the current script"
+    if ctx.get("version"):
+        era = f"logger_version {ctx['version']}"
+    elif ctx["phase9"] is True:
+        era = "written by the current script (pre-version-stamp)"
     elif ctx["phase9"] is False:
         era = "PRE-phase-9 — an old log, most checks can't apply"
     else:
         era = "vintage unknown (no deaths to date it by)"
-    print(f"Reading {path} — {len(rows)} events — {era}\n")
+    print(f"Reading {path}\n"
+          f"  scope:   {scope}\n"
+          f"  vintage: {era}\n")
 
     width = max(len(name) for name, _ in CHECKS)
     tally = {PASS: 0, FAIL: 0, SKIP: 0}

@@ -170,6 +170,28 @@ def _present(value):
     return bool(value)
 
 
+def _injured(autopsy):
+    """Did the body show damage?
+
+    Reads `damaged_parts` and NOT `wound_count`. `unit.body.wounds` is
+    already empty when `onUnitDeath` fires -- DF frees the wound records
+    during its death cleanup, which runs before the unit stops being active
+    and therefore before the hook -- so `wound_count` is 0 on every death
+    ever logged, including two troglodytes with shattered skulls. Anything
+    branching on it silently never fires.
+
+    `damaged_parts` comes from `body.components.body_part_status`, which is
+    body *state* rather than an event list and survives for the same reason
+    blood does. Both are still accepted so the two log eras classify alike.
+    """
+    if not isinstance(autopsy, dict):
+        return False
+    parts = autopsy.get("damaged_parts")
+    if isinstance(parts, (list, tuple)) and len(parts):
+        return True
+    return _present(autopsy.get("wound_count"))
+
+
 def classify_death(row):
     """Best available account of what killed a unit, as a token.
 
@@ -211,7 +233,7 @@ def classify_death(row):
     #    so a known killer or a recorded wound outranks it.
     if (_present(row.get("marked_for_slaughter"))
             and not _present(row.get("killer_unit_id"))
-            and not _present(autopsy.get("wound_count"))):
+            and not _injured(autopsy)):
         return "butchered"
 
     # 3. Starvation. The one inference with a documented threshold:
@@ -224,7 +246,7 @@ def classify_death(row):
     # 4. Wounds. Not a cause DF names, but a fact: something injured this
     #    unit and then it died. Far more honest than "unknown", and the
     #    killer/body part are in the payload for the prose to use.
-    if _present(autopsy.get("wound_count")):
+    if _injured(autopsy):
         return "wounds"
 
     # 5. A killer but no wound record -- still not a mystery.
