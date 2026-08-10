@@ -722,12 +722,45 @@ _HISTORY_EVENT_PHRASES = {
 }
 
 
+# A period followed by whitespace and a lowercase word, inside one of DF's
+# rendered art strings. Not a sentence boundary -- it is the seam where DF
+# glued two clauses together, and it only shows up in real game text.
+_DF_CLAUSE_SEAM = re.compile(r"\.\s+(?=[a-z])")
+
+
+def _tidy_df_text(text):
+    """One rendered element or property, with DF's own formatting cleaned up.
+
+    DF hands these over already punctuated and padded, which nothing in the
+    hand-written test fixtures could have shown. Two real examples from the
+    first session that ever resolved a scene:
+
+        "The dwarves are laboring.  "
+        "Geshud Relicecru is making a plaintive gesture.   and Tulon
+         Lancedorgans is striking a menacing pose.  "
+
+    Composed straight into a sentence, the first produced "...laboring.  .
+    It commemorates..." and the second kept a full stop in front of a
+    lowercase "and". So: collapse whitespace runs, drop the clause seam, and
+    leave the outer punctuation to the caller that knows the sentence shape.
+
+    Applied ONLY to art element/property text. DF's announcement prose
+    (`payload["text"]`) is a finished sentence and is used verbatim -- there
+    is no improving on the game's own voice, and this would damage it.
+    """
+    tidied = " ".join(str(text).split())
+    tidied = _DF_CLAUSE_SEAM.sub(" ", tidied)
+    return tidied.strip(" .")
+
+
 def _fmt_artifact_image(payload):
     """The engraved scene an artifact carries -- often the richest lore in
     the whole log, which is why it's logged as its own event rather than
     folded into artifact_creation."""
-    elements = [str(e) for e in (payload.get("elements") or []) if e]
-    properties = [str(p) for p in (payload.get("properties") or []) if p]
+    elements = [t for t in (_tidy_df_text(e) for e in
+                            (payload.get("elements") or []) if e) if t]
+    properties = [t for t in (_tidy_df_text(p) for p in
+                              (payload.get("properties") or []) if p) if t]
     if not elements and not properties:
         return None
 
@@ -764,6 +797,149 @@ def _fmt_artifact_image(payload):
         # facts aren't lost by choosing not to print this one.
         line += f" It commemorates an event of the year {event_year}."
     return line
+
+
+def _artifact_label(payload):
+    """What to call an artifact whose creation line isn't in this session.
+
+    `name` is on the image payload precisely for this: the scene may be read
+    a season after the artifact was made, and the `artifact_creation` event
+    holding the description can be in a different session's slice. Logs
+    written before phase 11 have no name, and there is nothing to recover it
+    from -- the item is in the game, not in the log.
+    """
+    name = payload.get("name")
+    if name and str(name) != "nan":
+        return str(name)
+    item_id = payload.get("item_id")
+    return f"artifact #{item_id}" if item_id is not None else "an artifact"
+
+
+def _scene_lines(rows):
+    """Rendered scene lines for one artifact, without repeats.
+
+    Two ART_IMAGE improvements on one item can be genuinely different images
+    -- different `image_subid` -- that happen to depict the same subject. A
+    real braies carried "Medtob Thinaxes" twice and a real crossbow carried
+    "Entrancedblown" twice, and printed as-is they read as a rendering bug
+    rather than as two engravings. Same call `_improvement_clauses` makes for
+    "encircled with bands of pig tail cloth" three times over: the log keeps
+    both, the sentence says it once.
+    """
+    lines = []
+    for row in rows:
+        text = _fmt_artifact_image(row["payload"])
+        if text and text not in lines:
+            lines.append(text)
+    return lines
+
+
+def _index_artifact_scenes(rows, first_read=None):
+    """{item_id: [rows]}, one per improvement, best version of each.
+
+    Two dedup rules meet here. **Resolved beats unresolved** for the same
+    `(item_id, improvement)`: the creation handler writes a record for every
+    ART_IMAGE improvement whatever the outcome -- almost always
+    `no_image_id`, since DF assigns the ids after creation -- and the daily
+    sweep writes the real one later. And **first resolved wins** among
+    several, because the fort's sittings each re-sweep from scratch, so one
+    scene can be read again in every session it survives into.
+
+    Note this is a THIRD rule alongside the loaders' two (first-wins for
+    DFHack's re-reported deaths, last-wins for reloaded branches), which is
+    why it lives next to the rendering that needs it rather than in schema.
+    """
+    best = {}
+    for row in rows:
+        payload = row["payload"]
+        if not isinstance(payload, dict):
+            continue
+        key = (payload.get("item_id"), payload.get("improvement"))
+        # Whole-fort filter: this session only tells the scenes it was the
+        # first to read. Applied to resolved rows only, so an unresolved
+        # placeholder can never shadow the reading that eventually lands.
+        if (first_read is not None and payload.get("resolved")
+                and first_read.get(key) != row["absolute_tick"]):
+            continue
+        current = best.get(key)
+        if current is None or (payload.get("resolved")
+                               and not current["payload"].get("resolved")):
+            best[key] = row
+
+    by_item = {}
+    for (item_id, improvement), row in best.items():
+        by_item.setdefault(item_id, []).append((improvement, row))
+    return {item_id: [row for _improvement, row in sorted(
+                pairs, key=lambda pair: (pair[0] is None, pair[0]))]
+            for item_id, pairs in by_item.items()}
+
+
+def _aggregate_artifacts(creation_rows, image_rows, first_read=None):
+    """Artifacts, with their engraved scenes attached to their own line.
+
+    The scene does NOT go where it was read. A deferred capture is
+    timestamped whenever DF happened to have the art_image chunk loaded,
+    which can be a season after the artifact was made -- so narrating it
+    chronologically would date the artifact wrongly, quietly, in the way
+    branch detection exists to prevent. Scene entries are emitted at the
+    artifact's own tick and immediately after it; `entries.sort` is stable,
+    so they stay under the line they describe (the same mechanism that keeps
+    a battle's roster under its summary).
+
+    An artifact created in an earlier session has no line here to attach to,
+    and its scene still deserves telling -- roughly a hundred of one fort's
+    artifacts predate the logger or arrived by trade, so `onItemCreated`
+    never saw them and only the sweep will ever read them. Those get their
+    own entry, stated as the reading it is rather than as a discovery.
+
+    `first_read` should be built from the WHOLE fort (see
+    ingest.build_artifact_scene_reads) and is what keeps that from becoming
+    a treadmill: the Lua clears its captured-scene set on every world load,
+    so each sitting re-sweeps from scratch and re-emits every scene it can
+    still read. Session-local, this printed the fort's entire back catalogue
+    of engravings -- 21 blocks on the first real run -- and would have
+    printed the same 21 at the top of every session ever after. With the
+    index, a scene appears in the session that first read it and nowhere
+    else. Omitting it falls back to session-local, which is right for a
+    notebook holding one session and wrong for an account of a fort.
+    """
+    scenes = _index_artifact_scenes(image_rows, first_read)
+    entries = []
+    attached = set()
+
+    for row in creation_rows:
+        payload = row["payload"]
+        entries.append(Entry(row["absolute_tick"], row["year"], row["season"],
+                             _fmt_artifact_creation(payload),
+                             "artifact_creation"))
+        item_id = payload.get("item_id")
+        attached.add(item_id)
+        for text in _scene_lines(scenes.get(item_id, [])):
+            entries.append(Entry(row["absolute_tick"], row["year"],
+                                 row["season"], text, "artifact_image"))
+
+    for item_id, rows in scenes.items():
+        if item_id in attached:
+            continue
+        readable = _scene_lines(rows)
+        if not readable:
+            continue  # nothing resolved yet -- say nothing, not "no engraving"
+        # The heading is dated and named from the first row that actually
+        # rendered, not from rows[0] -- an unresolved placeholder sorts
+        # first by improvement and carries no name in an old log.
+        first = next(row for row in rows if _fmt_artifact_image(row["payload"]))
+        entries.append(Entry(
+            first["absolute_tick"], first["year"], first["season"],
+            f"✦ The engraving on {_artifact_label(first['payload'])} was read.",
+            "artifact_image"))
+        for text in readable:
+            # All at the heading's tick, not their own: two scenes off one
+            # artifact can be read days apart, and the block has to stay
+            # under its heading rather than scattering through the season.
+            entries.append(Entry(first["absolute_tick"], first["year"],
+                                 first["season"], text, "artifact_image"))
+
+    return entries
 
 
 def _fmt_invasion(payload):
@@ -808,8 +984,11 @@ FORMATTERS = {
     # Composed from struct fields. unit_death is absent on purpose: like
     # unit_arrival it goes through an aggregator (_aggregate_deaths), which
     # calls _fmt_unit_death itself for the deaths that stay individual.
-    "artifact_creation": _fmt_artifact_creation,
-    "artifact_image": _fmt_artifact_image,
+    #
+    # artifact_creation and artifact_image are absent for the same reason,
+    # since phase 11: a scene has to be printed under the artifact it is on
+    # rather than at the moment it was read, and only an aggregator can see
+    # both event types at once. _aggregate_artifacts calls both formatters.
     "invasion": _fmt_invasion,
 
     # Written by the player, not the game. Goes through the per-event path
@@ -1590,7 +1769,7 @@ def _chain_group(rows, window):
 # Public API
 # ------------------------------------------------------------------
 
-def curate(events, attribution=None, unit_names=None):
+def curate(events, attribution=None, unit_names=None, first_read=None):
     """Turn a session's timeline dataframe into ordered Entry objects.
 
     `attribution` and `unit_names` should be built from the WHOLE fort, not
@@ -1625,17 +1804,17 @@ def curate(events, attribution=None, unit_names=None):
         if not lost.empty:
             entries = _curate_events(
                 events[events["branch"] != BRANCH_ABANDONED],
-                attribution, unit_names)
-            for entry in _curate_events(lost, attribution, unit_names):
+                attribution, unit_names, first_read)
+            for entry in _curate_events(lost, attribution, unit_names, first_read):
                 entry.text = f"{UNREMEMBERED_MARKER} {entry.text}"
                 entries.append(entry)
             entries.sort(key=lambda e: e.absolute_tick)
             return entries
 
-    return _curate_events(events, attribution, unit_names)
+    return _curate_events(events, attribution, unit_names, first_read)
 
 
-def _curate_events(events, attribution=None, unit_names=None):
+def _curate_events(events, attribution=None, unit_names=None, first_read=None):
     """curate() for one history -- see there. Split out so that a timeline
     holding both a kept and an abandoned branch can run this once per
     branch without recursing forever."""
@@ -1668,11 +1847,14 @@ def _curate_events(events, attribution=None, unit_names=None):
 
     entries += _aggregate_population(by_type.get("population_change", []))
     entries += _aggregate_stress(by_type.get("stressed_citizen", []))
+    entries += _aggregate_artifacts(by_type.get("artifact_creation", []),
+                                    by_type.get("artifact_image", []),
+                                    first_read)
 
     # Everything else, one entry per event, via the formatter registry.
     handled = (set(COMBAT_EVENTS)
                | {"unit_arrival", "unit_death", "population_change",
-                  "stressed_citizen"}
+                  "stressed_citizen", "artifact_creation", "artifact_image"}
                | set(SCOPING_EVENTS)
                | set(DATA_EVENTS)
                | set(DUPLICATE_EVENTS)

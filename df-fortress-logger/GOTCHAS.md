@@ -5,6 +5,49 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **DF's rendered art text arrives already punctuated, padded, and glued —
+  and no hand-written fixture will ever show you that.** `getName` on an
+  art_image element or property returns display-ready text with a trailing
+  full stop and trailing spaces, and where DF joined two clauses it left the
+  first clause's full stop in front of a lowercase word. Real strings from
+  the first session that ever resolved a scene:
+  ```
+  "The dwarves are laboring.  "
+  "Geshud Relicecru is making a plaintive gesture.   and Tulon Lancedorgans
+   is striking a menacing pose.  "
+  ```
+  Composed into a sentence, those produced `"...are laboring.  . It
+  commemorates..."` and a full stop mid-clause. Note `rstrip(".")` does
+  **not** fix the first one — the last character is a space, so there is no
+  period to strip. `curate._tidy_df_text` collapses whitespace runs, drops a
+  period that precedes a lowercase word, and strips the ends.
+  - Applies to **art element/property text only**. DF's announcement prose
+    (`payload["text"]`) is a finished sentence used verbatim, and the same
+    treatment would damage it.
+  - The wider lesson is the one CLAUDE.md already states and this proved
+    again: 330 tests passed on fixtures written by hand, which were clean.
+    The game's are not. One render of the real log showed it immediately.
+- **Two ART_IMAGE improvements on one item can be different images of the
+  same subject.** A real braies carried "Medtob Thinaxes" on improvements 2
+  and 4 with *different* `image_subid`s (283 and 284), and a crossbow
+  carried "Entrancedblown" twice the same way. So they are genuinely two
+  engravings, not a double-read — but rendered they are the same words, and
+  printing both reads as a bug. Collapse on the rendered text, the way
+  `_improvement_clauses` already does for repeated decorations.
+- **The artifact-scene sweep re-emits everything on every sitting, and that
+  is correct for the log and wrong for the account.** `artifact_image_seen`
+  is cleared on world load — it has to be, since item ids are per-world and
+  carrying it across would mark another fort's artifacts as already read —
+  so each sitting re-sweeps and re-writes every scene whose chunk it can
+  still reach. On the first real run that was 44 scenes across 22 artifacts,
+  and the Bard printed the fort's entire back catalogue of engravings: 21
+  `✦ The engraving on … was read.` blocks, which would then have reappeared
+  at the top of every session forever. Fixed with a whole-fort index
+  (`ingest.build_artifact_scene_reads`), the same shape as
+  `build_report_attribution` and `build_unit_names` and for the same reason:
+  the question spans sessions and cannot be answered inside one. Key it on
+  ticks rather than row identity — `to_dict("records")` builds fresh dicts
+  each call, so the same row is not the same object twice.
 - **`body_part_status.missing` is set on EVERY part of EVERY corpse — it is
   not "this part was severed".** Measured on the Dangledmines log: 4,692
   `missing` flags across 78 deaths carrying `damaged_parts`, exactly one per

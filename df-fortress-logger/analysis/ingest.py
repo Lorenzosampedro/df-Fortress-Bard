@@ -804,6 +804,43 @@ def build_report_attribution(events):
     return attribution
 
 
+def build_artifact_scene_reads(events):
+    """`(item_id, improvement)` -> the tick that scene was FIRST read.
+
+    Built from the whole fort, like `build_report_attribution` and
+    `build_unit_names`, and for a related reason: the fact this answers spans
+    sessions and cannot be seen inside one.
+
+    The logger clears its captured-scene set on every world load -- item ids
+    are per-world, so carrying it across a load would mark another fort's
+    artifacts as already read. The cost is that every sitting re-sweeps from
+    scratch and re-emits every scene whose art_image chunk it can still
+    reach. That is correct for a log (an append-only record of what was
+    observed, when) and wrong for an account: without this index the Bard
+    printed the fort's whole back catalogue of engravings, and would have
+    reprinted the same block at the top of every session from then on.
+
+    Ticks, not row identity, because `events.to_dict("records")` builds fresh
+    dicts on every call and the same row is not the same object twice.
+    Unresolved rows are ignored outright -- a placeholder written at creation
+    time must not be mistaken for the reading.
+    """
+    first = {}
+    if events is None or getattr(events, "empty", True):
+        return first
+    for row in events.to_dict("records"):
+        if row.get("event_type") != "artifact_image":
+            continue
+        payload = row.get("payload")
+        if not isinstance(payload, dict) or not payload.get("resolved"):
+            continue
+        key = (payload.get("item_id"), payload.get("improvement"))
+        tick = row.get("absolute_tick")
+        if key not in first or tick < first[key]:
+            first[key] = tick
+    return first
+
+
 def build_unit_names(events):
     """`unit_id` -> readable name, from whatever events carry both.
 

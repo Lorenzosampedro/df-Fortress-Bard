@@ -378,7 +378,55 @@ every time a mood completes.
       improvements to `id=3, subid=178/179/180`, all three resolving —
       sentinels 5 → 2, resolved 16 → 19. **The ids fill in while the chunk
       is still resident**, which is exactly the overlap the fix needs.
-- [ ] **Build the retry.** Design agreed: re-attempt on the existing daily
+## Phase 11 — reading the engraving (VERIFIED 2026-08-10)
+
+**It works.** First playtest after the change, `logger_version 11`:
+
+```
+[PASS] Phase 8  — artifact_image fires    44/46 resolved (was silently 0 for
+                                          the whole project)
+[PASS] Phase 11 — -1 id is no_image_id    2/46 -1 ids recorded as no_image_id
+[PASS] Phase 11 — deferred scene retry    44/44 scenes came from the retry,
+                                          across 22 artifacts (best: 5
+                                          improvements on one)
+```
+
+- [x] `Phase 11 — deferred scene retry` **PASS.** The headline claim, and the
+      strongest possible form of it: **44 of 44 resolved scenes came from the
+      sweep, none from the creation handler.** The retry is not a fallback
+      here, it is the only thing that works — exactly as the two-decaying-
+      conditions table predicted.
+- [x] `Phase 11 — -1 id is no_image_id` **PASS.** 2 of 46 improvements are
+      genuinely imageless and now say so instead of blaming the accessor.
+- [x] `Phase 8 — artifact_image fires` **PASS.** The restored chunk traversal
+      does its job: `df.art_image.find(id, subid)` measured 0 of 54,
+      `df.art_image_chunk.find(id).images[subid].art_image` now 44 of 46 live.
+- [x] **More than one scene per artifact.** Best was **5 improvements on one
+      artifact** — the cave spider silk coat the spec was written around. The
+      old handler `break`ed on the first and would have dropped four.
+- [x] **`properties` render.** Listed as *unverifiable until playtest* since
+      the property path had never once produced a string. It does:
+      *"Geshud Relicecru is making a plaintive gesture and Tulon Lancedorgans
+      is striking a menacing pose."*
+- [x] **The account reads right** — after three fixes that only reading it
+      revealed. All three are in GOTCHAS with the real strings:
+      DF's rendered text arrives pre-punctuated and padded (`"...laboring.  "`
+      became `"...laboring.  . It commemorates"`); two clauses glued with a
+      full stop before a lowercase `and`; and two different images of the
+      same subject printing the same sentence twice.
+- [x] **The scene sits under its artifact.** Confirmed on the crown made
+      during the session — its two scenes render beneath its own line, while
+      the 21 artifacts read off the back catalogue get `✦ The engraving on …
+      was read.` headings of their own.
+- [x] **The sweep does not become a treadmill.** It re-emits every reachable
+      scene every sitting, which is right for a log and would have reprinted
+      21 engraving blocks at the top of every session forever. Fixed with a
+      whole-fort index; see GOTCHAS.
+- [ ] **The sweep's cost is still unmeasured.** 22 artifacts resolved without
+      a reported hitch, but this fort has ~134 artifacts and a long-lived one
+      will have many more. Watch for a once-per-in-game-day stutter.
+
+- [x] **Retry built.** Design agreed: re-attempt on the existing daily
       snapshot for any artifact whose scene isn't captured yet, rather than
       a timed re-read from the creation handler. The retry needs one thing
       the creation-time event did not: the envelope timestamps when the

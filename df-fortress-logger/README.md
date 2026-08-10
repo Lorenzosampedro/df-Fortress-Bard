@@ -218,15 +218,35 @@ item classes that keep it as a plain string field rather than generating
 it: statues, figurines (an `art_string`) and slabs (the engraved
 `memorial`). Absent on everything else.
 
-**`artifact_image`** (from the same `onItemCreated` handler, fired
-alongside `artifact_creation` when present) — the engraved/decorated
-scene on the item (e.g. "a lion killing a dwarf, commemorating..."),
-which lives in a genuinely different place than the item's own
-description: `item.improvements` → the entry where
-`imp:getType() == ART_IMAGE` → `art_image_chunk`/`art_image`
+**`artifact_image`** — the engraved/decorated scene on the item (e.g. "a
+lion killing a dwarf, commemorating..."), which lives in a genuinely
+different place than the item's own description: `item.improvements` → the
+entries where `imp:getType() == ART_IMAGE` → `art_image_chunk`/`art_image`
 (`elements`/`properties`/`event`). Only covers items whose image comes
 via `.improvements` (weapons, armor, crowns, etc.) — statues/figurines
 carry an `.image` field directly instead, not yet handled.
+
+**One event per ART_IMAGE improvement, not one per artifact** (phase 11).
+One real coat carries five distinct engravings, and they do not become
+readable at the same time, so a single event holding a list of scenes would
+have to either drop the late ones or be merged from several partial copies.
+
+**Written from two places, because neither alone can see a scene.** The ids
+on an improvement are DF's `-1` sentinel at `onItemCreated` and fill in
+shortly afterwards, while the `art_image_chunk` holding the picture is
+resident when DF has just used it and is unloaded again within a day. So:
+
+- `onItemCreated` writes one record per improvement whatever the outcome —
+  almost always `unresolved_reason: "no_image_id"`. Silence would be
+  indistinguishable from "this artifact has no engraving".
+- a sweep over `world.artifacts.all` on the once-per-in-game-day timer
+  re-attempts anything not yet read, and writes **only on success**. This is
+  also the only path that reaches artifacts predating the logger or arriving
+  by trade, which `onItemCreated` never sees.
+
+`captured` says which one got it (`"immediate"` / `"deferred"`). An
+improvement therefore appears at most twice, and the reader prefers the
+resolved copy for a given `(item_id, improvement)`.
 
 **Never actually fired before phase 8.** The traversal read `imp.id`, but
 `itemimprovement_art_imagest` nests those ids one level deeper
@@ -234,10 +254,15 @@ carry an `.image` field directly instead, not yet handled.
 rather than returning nil. Because `artifact_creation` is written *first*,
 the raise aborted the handler after the creation event had already landed
 — so the logs show 6 `artifact_creation` and 0 `artifact_image`, with
-nothing to suggest anything had gone wrong. Any artifact created before
-phase 8 has permanently lost its engraved scene; there's no backfill,
-since the event fires only at creation. Payload:
-`item_id`, `elements` (rendered text per depicted subject, e.g. `["a
+nothing to suggest anything had gone wrong. Payload:
+`item_id`, `improvement` (which ART_IMAGE improvement on the item — an
+opaque key, stable across days, so a later retry can say *which* scene it
+just read), `captured`, `name` (the artifact's own name, so a scene read
+long after its artifact's line was written can still introduce itself),
+`resolved`, `unresolved_reason` when it could not be read
+(`no_image_id` / `chunk_not_loaded` / `no_chunk_member` / `lookup_raised` /
+`render_raised` — the first two are ordinary states, not faults),
+`elements` (rendered text per depicted subject, e.g. `["a
 lion", "a dwarf"]`), `properties` (rendered verb text, e.g. `["killing"]`
 — matches up with `elements` by position/index, not resolved further
 here), `artist_hf_id`, `image_year`, `quality`, `event_type`/`event_year`

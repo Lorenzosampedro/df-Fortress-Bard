@@ -21,7 +21,7 @@ local common = reqscript('fortress_logger_common')
 -- contains, so a reader can tell which build wrote a given sitting rather
 -- than guessing from which fields happen to be present. Numbered by the
 -- phase that last changed the payloads (see IMPLEMENTED.md).
-LOGGER_VERSION = 10
+LOGGER_VERSION = 11
 
 -- ============================================================
 -- Envelope
@@ -70,6 +70,18 @@ local last_population = nil
 -- change. Same forward-reference hazard the session-log functions document.
 local report_log_seen = {}
 
+-- [item_id] = { [improvement index] = true } for scenes already READ.
+--
+-- Declared up here for the same reason as report_log_seen: the daily sweep
+-- that owns it lives far below, and start_new_session_log() has to clear it
+-- on a world change. Item ids are per-world, so carrying this across a world
+-- change would mark another fort's artifacts as already captured.
+--
+-- Only successful reads go in. An improvement that failed stays absent so
+-- the next sweep tries it again -- which is the whole design: chunk
+-- residency is transient, so "not now" is never "not ever".
+local artifact_image_seen = {}
+
 local function check_population_change()
     local population = #dfhack.units.getCitizens()
     if population ~= last_population then
@@ -106,6 +118,10 @@ local stop_session_log
 -- Forward-declared for the same reason: stop_session_log calls it, but it
 -- is defined further down (it needs write_event and the save-watch state).
 local check_world_saved
+-- And again: the daily timer below calls this, but it is defined down with
+-- the rest of the artifact-image code, which needs df.art_image_chunk and
+-- the improvement traversal.
+local sweep_artifact_images
 
 -- What the save folder looked like the last time we looked at it.
 -- `path` is cached because dfhack.getSavePath() returns nil once the world
@@ -172,6 +188,9 @@ function start_new_session_log()
         -- is what we want -- reports from before this session were never
         -- logged as events, so there is nothing to join them to.
         report_log_seen = {}
+        -- Item ids are per-world too, so a previous fort's captured scenes
+        -- would mark this fort's artifacts as already read.
+        artifact_image_seen = {}
         -- Baseline the save watch against the world we just loaded, so the
         -- next change to the save folder reads as a NEW save rather than as
         -- the one this session was loaded from.
@@ -547,6 +566,20 @@ local function schedule_report_snapshot(generation)
         -- one: a save is not a thing that needs sub-day resolution, and the
         -- unload path catches the final save exactly.
         check_world_saved('periodic')
+        -- Same timer again, for the artifact-scene retry (phase 11).
+        --
+        -- pcall, unlike its two neighbours, because this one walks DF
+        -- structures that have already surprised us twice -- and a raise
+        -- here would kill the timer loop itself, taking combat attribution
+        -- and save-watching down with it. A scene is worth less than the
+        -- capture it would silence: this is the `fortress_entity` lesson,
+        -- where one bad field lookup in metadata stopped the logger writing
+        -- anything for a day of play.
+        local ok, err = pcall(sweep_artifact_images)
+        if not ok then
+            dfhack.printerr('fortress-logger: artifact image sweep failed: '
+                            .. tostring(err))
+        end
         schedule_report_snapshot(generation)
     end)
 end
@@ -998,6 +1031,229 @@ local function art_description_of(item)
     return nil
 end
 
+-- ------------------------------------------------------------
+-- The engraved scene (phase 11)
+-- ------------------------------------------------------------
+--
+-- Resolve one ART_IMAGE improvement's ids to the art_image DF holds them in.
+--
+-- RESTORED TRAVERSAL. Phase 10 replaced this with `df.art_image.find(id,
+-- subid)`, reasoning that one call whose correctness is df-structures'
+-- problem beats three assumptions of ours. Measured head to head over the
+-- same 54 improvements on one fort: **`find` resolved 0, this resolved 39**.
+-- The giveaway was in the data -- `image.id` only ever took the values 0-3
+-- across 133 artifacts while `subid` ran to 499, which is a chunk id plus a
+-- member index, exactly as the fields' own original-name attributes say
+-- (`art_image_chunk_id` / `art_image_chunk_member`). A field named `id` next
+-- to one named `subid` is not necessarily a composite key. See GOTCHAS.
+--
+-- Written to mirror probe-artifact-image.lua's `lookup_new` step for step,
+-- deliberately: a diagnostic that re-spells the call it is diagnosing tests
+-- the spelling rather than the code, which already cost this project one
+-- invented bug (`getName raised`, which was the probe's own argument order).
+--
+-- Each hop returns its own reason, because the failures mean different
+-- things and only one of them is a fault:
+--   no_image_id      DF has no image here. -1 is a sentinel, not an error --
+--                    five improvements on one fort read -1 long after
+--                    creation. Phase 10 logged this as `lookup_raised`,
+--                    which blamed the accessor for the absence of an input.
+--   chunk_not_loaded the normal state. Chunks live in art_image_*.dat and
+--                    DF loads them when it needs them; residency decays
+--                    within a day. Not a fault -- the reason the retry
+--                    below exists.
+--   no_chunk_member  the chunk is loaded and does not hold that index.
+--   lookup_raised    something genuinely unexpected.
+local function find_art_image(image_id, image_subid)
+    if image_id < 0 or image_subid < 0 then
+        return nil, 'no_image_id'
+    end
+    local ok, image, reason = pcall(function()
+        local chunk = df.art_image_chunk.find(image_id)
+        if not chunk then return nil, 'chunk_not_loaded' end
+        local member = chunk.images[image_subid]
+        if not member then return nil, 'no_chunk_member' end
+        -- art_image_chunk.images[i] is an art_image_chunk_memberst wrapper
+        -- with exactly one field, NOT the art_image itself.
+        return member.art_image, nil
+    end)
+    if not ok then
+        return nil, 'lookup_raised'
+    end
+    if not image then
+        return nil, reason or 'not_found'
+    end
+    return image, nil
+end
+
+-- getName is a vmethod taking a pre-allocated native string by reference,
+-- not a Lua string -- the calling convention comes from DFHack/scripts/
+-- feature.lua. Elements take (str, definite, full_desc, do_markup);
+-- PROPERTIES take the art_image as their second argument and elements do
+-- not. Getting that backwards is what made the probe report `getName
+-- raised` on every scene while the logger was fine.
+local function render_art_name(obj, ...)
+    local args = {...}
+    return dfhack.with_temp_object(df.new('string'), function(str)
+        obj:getName(str, table.unpack(args))
+        return str.value
+    end)
+end
+
+-- One payload per ART_IMAGE improvement on the item -- never one payload
+-- with a list of scenes.
+--
+-- The artifact's five improvements can resolve on five different days,
+-- because chunk residency is per chunk and transient. A single event
+-- carrying a `scenes` list would then have to either stop at the first
+-- success (losing the rest), re-emit itself as more arrive (making the
+-- reader merge partial records), or withhold everything until the last
+-- sibling resolves (one stuck scene hiding four readable ones). Per-scene
+-- events make the retry per-improvement instead: see plan.md phase 11.
+--
+-- `name` rides along because the account may have to introduce the artifact
+-- itself. A scene read months later belongs on the artifact's line, and if
+-- that line was written in an earlier session the reader has nothing but an
+-- item_id to go on. getReadableDescription returns exactly the artifact's
+-- name (and, for an artifact, nothing else -- see the note further down).
+-- `skip(index)` lets the daily sweep decline an improvement it has already
+-- read WITHOUT paying to resolve it. That is not a micro-optimisation: the
+-- expensive part is rendering, which allocates a native string and calls a
+-- vmethod per element, and without this the sweep would re-render every
+-- scene of every artifact in the fort once per in-game day forever.
+local function artifact_image_payloads(item, captured, skip)
+    local payloads = {}
+    if not df.item_constructed:is_instance(item) then
+        return payloads
+    end
+
+    local name = nil
+    local ok, described = pcall(dfhack.items.getReadableDescription, item)
+    if ok then
+        name = described
+    end
+
+    for index, imp in ipairs(item.improvements) do
+        if df.itemimprovement_art_imagest:is_instance(imp)
+                and not (skip and skip(index)) then
+            -- df.item.xml:258-265 nests the ids one level deeper than they
+            -- look: itemimprovement_art_imagest declares <compound
+            -- name='image'> holding id/subid, and the base itemimprovement
+            -- class declares no `id` at all. So imp.image.id, never imp.id
+            -- -- and reading a field a DF class doesn't declare RAISES.
+            local image_id = imp.image.id
+            local image_subid = imp.image.subid
+            local payload = {
+                item_id = item.id,
+                -- The improvement's position as ipairs yields it. Whether
+                -- DFHack numbers a df vector from 0 or 1 here is not
+                -- checkable without the game and does not matter: what the
+                -- retry needs is that the SAME improvement gets the same
+                -- number on a later day, which holds because improvements
+                -- are appended and never reordered. Treat it as an opaque
+                -- key, not as an offset into anything.
+                improvement = index,
+                captured = captured,
+                name = name,
+                image_id = image_id,
+                image_subid = image_subid,
+            }
+
+            local art_image, reason = find_art_image(image_id, image_subid)
+            if not art_image then
+                payload.resolved = false
+                payload.unresolved_reason = reason
+            else
+                -- Behind pcall so a raise costs this scene's text rather
+                -- than the rest of the handler. An error partway through
+                -- aborts what follows while leaving what came before
+                -- written, which is how phase 8 produced 6 artifact_creation
+                -- events and 0 artifact_image with nothing looking wrong.
+                local rendered, err = pcall(function()
+                    local elements = {}
+                    for _, element in ipairs(art_image.elements) do
+                        table.insert(elements,
+                                     render_art_name(element, true, true, false))
+                    end
+
+                    local properties = {}
+                    for _, property in ipairs(art_image.properties) do
+                        table.insert(properties,
+                                     render_art_name(property, art_image, true, false))
+                    end
+
+                    payload.elements = elements
+                    payload.properties = properties
+                    payload.artist_hf_id = art_image.artist
+                    payload.image_year = art_image.year
+                    payload.quality = df.item_quality[art_image.quality]
+
+                    if art_image.event and art_image.event ~= -1 then
+                        local event = df.history_event.find(art_image.event)
+                        if event then
+                            payload.event_type =
+                                df.history_event_type[event:getType()]
+                            payload.event_year = event.year
+                        end
+                    end
+                    return true
+                end)
+
+                if rendered then
+                    payload.resolved = true
+                else
+                    payload.resolved = false
+                    payload.unresolved_reason = 'render_raised'
+                    payload.error = tostring(err)
+                end
+            end
+
+            table.insert(payloads, payload)
+        end
+    end
+    return payloads
+end
+
+-- The retry. Walks every artifact in the world once per in-game day and
+-- re-attempts any scene this session has not yet read.
+--
+-- Two conditions decay in OPPOSITE directions, and a read has to land where
+-- both hold:
+--                        at onItemCreated   shortly after   days later
+--   improvement ids            -1             populated      populated
+--   chunk resident            yes            probably       only if DF
+--                                                           touches it again
+--
+-- The width of that overlap is unknown, so a retry beats any guessed delay:
+-- it needs no tuning and converts a narrow window into "eventually, whenever
+-- DF next opens that chunk" -- which was observed happening naturally every
+-- time a mood completed. It also reaches the ~100 artifacts that predate the
+-- logger or arrived by trade, which onItemCreated never sees at all.
+--
+-- Writes ONLY on success. The creation handler already wrote one record per
+-- improvement whatever the outcome, so "this artifact has an engraving we
+-- could not read" is on record; repeating that daily for every artifact in
+-- the fort would be a few hundred events per sitting saying nothing new.
+function sweep_artifact_images()
+    for _, record in ipairs(df.global.world.artifacts.all) do
+        local item = record.item
+        if item then
+            local seen = artifact_image_seen[item.id]
+            local payloads = artifact_image_payloads(
+                item, 'deferred',
+                function(index) return seen ~= nil and seen[index] end)
+            for _, payload in ipairs(payloads) do
+                if payload.resolved then
+                    write_event('artifact_image', payload)
+                    seen = seen or {}
+                    seen[payload.improvement] = true
+                    artifact_image_seen[item.id] = seen
+                end
+            end
+        end
+    end
+end
+
 eventful.onItemCreated.fortress_logger = function(item_id)
     local item = df.item.find(item_id)
     if not item then
@@ -1140,105 +1396,13 @@ eventful.onItemCreated.fortress_logger = function(item_id)
     -- captured fine) and still emitted no artifact_image line, with no way
     -- to tell which step had failed. Now the event is always written when
     -- the improvement is present, and carries WHY it could not be resolved.
-    local image_imp = nil
-    if df.item_constructed:is_instance(item) then
-        for _, imp in ipairs(item.improvements) do
-            if df.itemimprovement_art_imagest:is_instance(imp) then
-                image_imp = imp
-                break
-            end
-        end
-    end
-
-    if image_imp then
-        local image_id = image_imp.image.id
-        local image_subid = image_imp.image.subid
-
-        -- df.art_image.find(id, subid) is the accessor df-structures
-        -- generates from art_image's own find-instance code-helper
-        -- (df.art_image.xml:115 -- `$(find-instance $art_image_chunk $$)
-        -- .images[$]`), i.e. exactly the chunk-then-index traversal the old
-        -- code hand-rolled. Preferred now because it is one call whose
-        -- correctness is df-structures' problem rather than three
-        -- assumptions of ours. Kept behind pcall: art_image_chunk's id
-        -- carries the comment 'art_image_*.dat', which suggests chunks live
-        -- in separate files and may simply not be loaded when an item is
-        -- created -- a miss we want recorded, not raised.
-        local art_image = nil
-        local reason = nil
-        local ok, found = pcall(function()
-            return df.art_image.find(image_id, image_subid)
-        end)
-        if ok then
-            art_image = found
-            if not art_image then
-                reason = 'chunk_not_loaded'
-            end
-        else
-            reason = 'lookup_raised'
-        end
-
-        local payload = {
-            item_id = item_id,
-            image_id = image_id,
-            image_subid = image_subid,
-        }
-
-        if art_image then
-            -- Rendering goes through element:getName(), a vmethod taking a
-            -- pre-allocated native string. A raise here used to abort the
-            -- whole handler AFTER artifact_creation had been written --
-            -- the exact silent-partial-capture shape recorded in GOTCHAS.
-            -- Contained so a rendering failure costs the scene's text, not
-            -- the event.
-            local function render(obj, ...)
-                local args = {...}
-                return dfhack.with_temp_object(df.new('string'), function(str)
-                    obj:getName(str, table.unpack(args))
-                    return str.value
-                end)
-            end
-
-            local rendered, err = pcall(function()
-                local elements = {}
-                for _, element in ipairs(art_image.elements) do
-                    table.insert(elements, render(element, true, true, false))
-                end
-
-                local properties = {}
-                for _, property in ipairs(art_image.properties) do
-                    table.insert(properties, render(property, art_image, true, false))
-                end
-
-                payload.elements = elements
-                payload.properties = properties
-                payload.artist_hf_id = art_image.artist
-                payload.image_year = art_image.year
-                payload.quality = df.item_quality[art_image.quality]
-
-                if art_image.event and art_image.event ~= -1 then
-                    local event = df.history_event.find(art_image.event)
-                    if event then
-                        payload.event_type = df.history_event_type[event:getType()]
-                        payload.event_year = event.year
-                    end
-                end
-                return true
-            end)
-
-            if rendered then
-                payload.resolved = true
-            else
-                payload.resolved = false
-                payload.unresolved_reason = 'render_raised'
-                payload.error = tostring(err)
-            end
-        else
-            payload.resolved = false
-            payload.unresolved_reason = reason or 'not_found'
-        end
-
+    for _, payload in ipairs(artifact_image_payloads(item, 'immediate')) do
         write_event('artifact_image', payload)
+        if payload.resolved then
+            local seen = artifact_image_seen[item_id] or {}
+            seen[payload.improvement] = true
+            artifact_image_seen[item_id] = seen
+        end
     end
 end
 

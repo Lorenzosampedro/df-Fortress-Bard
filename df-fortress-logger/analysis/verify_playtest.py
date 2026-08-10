@@ -139,7 +139,8 @@ def vintage(rows):
             version = payload["logger_version"]
     if version:
         return {"phase8": version >= 8, "phase9": version >= 9,
-                "phase10": version >= 10, "version": version}
+                "phase10": version >= 10, "phase11": version >= 11,
+                "version": version}
 
     deaths = of_type(rows, "unit_death")
     artifacts = of_type(rows, "artifact_creation")
@@ -158,7 +159,7 @@ def vintage(rows):
 
     # Pre-stamp logs are by definition older than phase 10.
     return {"phase8": phase8, "phase9": phase9, "phase10": False,
-            "version": None}
+            "phase11": False, "version": None}
 
 
 def _stale(phase_ok, phase_name):
@@ -228,8 +229,11 @@ def check_artifact_image(rows, ctx):
     """Phase 8's headline fix: this event had NEVER fired (imp.id raised)."""
     made = of_type(rows, "artifact_creation")
     images = of_type(rows, "artifact_image")
-    if not made:
-        return SKIP, "no artifact was created this session"
+    # Since phase 11 the daily sweep reads scenes off artifacts that already
+    # existed, so images can arrive in a session that created none. Skipping
+    # on "no artifact was created" would have gone quiet on real data.
+    if not made and not images:
+        return SKIP, "no artifact was created and no scene was read"
 
     decorated = [p for p in made if any(
         (i or {}).get("type") == "ART_IMAGE" for i in (p.get("improvements") or []))]
@@ -261,6 +265,87 @@ def check_artifact_image(rows, ctx):
     reasons = sorted({str(p.get("unresolved_reason")) for p in images})
     return FAIL, (f"{len(images)} artifact_image events, none resolved — "
                   f"reason(s): {', '.join(reasons)}")
+
+
+def check_sentinel_ids_are_named_as_such(rows, ctx):
+    """Phase 11: a `-1` id is DF saying "no image", not the lookup failing.
+
+    Phase 10 logged both as `lookup_raised`, which read as an accessor bug
+    and was really an absent input -- and that mislabel hid the real
+    accessor bug underneath it for a whole phase. Same distinction phase 9
+    drew for `death_cause == -1`: a sentinel is a fact.
+    """
+    images = of_type(rows, "artifact_image")
+    if not images:
+        return SKIP, "no artifact_image events this session"
+    stale = _stale(ctx.get("phase11"), "phase 11's sentinel reason")
+    if stale:
+        return stale
+
+    sentinels = [p for p in images if p.get("image_id") == -1
+                 or p.get("image_subid") == -1]
+    if not sentinels:
+        return SKIP, f"{len(images)} scenes, none with a -1 id yet"
+    mislabelled = [p for p in sentinels
+                   if p.get("unresolved_reason") != "no_image_id"]
+    if mislabelled:
+        return FAIL, (
+            f"{len(mislabelled)}/{len(sentinels)} improvements with a -1 id "
+            f"are labelled {mislabelled[0].get('unresolved_reason')!r} rather "
+            "than 'no_image_id' — that blames the lookup for a missing input"
+        )
+    return PASS, f"{len(sentinels)}/{len(images)} -1 ids recorded as no_image_id"
+
+
+def check_scene_retry(rows, ctx):
+    """Phase 11's whole reason for existing: does the deferred read work?
+
+    Two conditions decay in opposite directions and a read has to land where
+    both hold -- the improvement's ids are `-1` at creation and fill in
+    shortly after, while the art_image chunk is resident at creation and
+    decays within a day unless DF touches it again. Neither is observable
+    from the log on its own; a `captured: "deferred"` event that RESOLVED is
+    the proof that the overlap was hit in practice.
+
+    A SKIP here is the interesting outcome to watch: it means the sweep ran
+    and never once caught a chunk resident, which would mean residency is so
+    brief that only a mood in the same tick window hits it -- and the whole
+    approach needs rethinking rather than tuning.
+    """
+    images = of_type(rows, "artifact_image")
+    if not images:
+        return SKIP, "no artifact_image events — no artifact has a scene yet"
+    stale = _stale(ctx.get("phase11"), "phase 11's scene retry")
+    if stale:
+        return stale
+
+    resolved = [p for p in images if p.get("resolved")]
+    deferred = [p for p in resolved if p.get("captured") == "deferred"]
+    if not resolved:
+        reasons = sorted({str(p.get("unresolved_reason")) for p in images})
+        return FAIL, (
+            f"{len(images)} scenes, none resolved — reason(s): "
+            f"{', '.join(reasons)}. If they are all 'chunk_not_loaded', the "
+            "sweep is working and DF simply never had a chunk open; force a "
+            "strange mood, which was measured to load them"
+        )
+    if not deferred:
+        return SKIP, (
+            f"{len(resolved)} scenes resolved but all at creation time — the "
+            "retry has not been the thing that worked yet, so it is unproven"
+        )
+
+    # Several improvements on one artifact is the other half of the fix: the
+    # old handler broke on the first one and dropped the rest.
+    per_item = {}
+    for payload in resolved:
+        per_item.setdefault(payload.get("item_id"), set()).add(
+            payload.get("improvement"))
+    most = max(per_item.values(), key=len)
+    sample = (deferred[0].get("elements") or ["(no elements)"])[0]
+    return PASS, (f"{len(deferred)}/{len(resolved)} scenes came from the "
+                  f"retry, across {len(per_item)} artifacts (best: "
+                  f"{len(most)} improvements on one); e.g. {sample!r}")
 
 
 def check_autopsy_present(rows, ctx):
@@ -477,6 +562,8 @@ CHECKS = [
     ("Phase 7 — announcements captured", check_reports),
     ("Phase 8 — artifact improvements",  check_artifact_fields),
     ("Phase 8 — artifact_image fires",   check_artifact_image),
+    ("Phase 11 — -1 id is no_image_id",  check_sentinel_ids_are_named_as_such),
+    ("Phase 11 — deferred scene retry",  check_scene_retry),
     ("Phase 9 — autopsy present",        check_autopsy_present),
     ("Phase 9 — wounds + body part",     check_wounds_and_body_part),
     ("Phase 10 — damage discriminates",  check_damage_discriminates),

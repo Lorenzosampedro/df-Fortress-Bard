@@ -74,8 +74,8 @@ def main(argv=None):
 
 def _print_text(log_path, session_index, wrap_in_prompt, unremembered=False):
     from analysis.ingest import (
-        build_report_attribution, build_unit_names, load_timeline,
-        split_sessions,
+        build_artifact_scene_reads, build_report_attribution, build_unit_names,
+        load_timeline, split_sessions,
     )
     from bard import curate
     from bard.prompt import build_prompt
@@ -86,6 +86,10 @@ def _print_text(log_path, session_index, wrap_in_prompt, unremembered=False):
     # a session-scoped index drops most of the joins the log contains.
     attribution = build_report_attribution(timeline)
     unit_names = build_unit_names(timeline)
+    # Also whole-fort: every sitting re-reads the scenes it can still reach,
+    # so without this each session reprints the fort's entire back catalogue
+    # of engravings.
+    first_read = build_artifact_scene_reads(timeline)
     if not sessions:
         print(f"No events found in {log_path}.", file=sys.stderr)
         return 1
@@ -100,7 +104,7 @@ def _print_text(log_path, session_index, wrap_in_prompt, unremembered=False):
         return 1
 
     text = curate.render(
-        curate.curate(session["events"], attribution, unit_names),
+        curate.curate(session["events"], attribution, unit_names, first_read),
         f"The Bard sings of {session['label']}",
     )
     print(build_prompt(text) if wrap_in_prompt else text)

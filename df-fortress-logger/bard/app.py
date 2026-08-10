@@ -28,6 +28,7 @@ from textual_plotext import PlotextPlot
 from textual.screen import ModalScreen
 
 from analysis.ingest import (
+    build_artifact_scene_reads,
     build_report_attribution,
     build_survival_table,
     build_unit_names,
@@ -320,6 +321,10 @@ class BardApp(App):
             # the log already contains. See curate.curate().
             self.attribution = build_report_attribution(timeline)
             self.unit_names = build_unit_names(timeline)
+            # Whole-fort for a related reason: every sitting re-reads the
+            # scenes it can still reach, so per session the account would
+            # reprint the fort's whole back catalogue of engravings.
+            self.first_read = build_artifact_scene_reads(timeline)
             self.dataframes = load_sessions(
                 files, include_abandoned=self.unremembered)
             self.survival = build_survival_table(
@@ -397,7 +402,8 @@ class BardApp(App):
             return
         session = self.sessions[index]
         entries = curate_module.curate(
-            session["events"], self.attribution, self.unit_names)
+            session["events"], self.attribution, self.unit_names,
+            self.first_read)
         summary = curate_module.summarize(session["events"])
 
         header = (

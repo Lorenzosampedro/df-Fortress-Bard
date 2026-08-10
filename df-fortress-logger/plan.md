@@ -386,33 +386,82 @@ and does nothing for the ~100 artifacts that predate the logger or arrive by
 trade (`onItemCreated` skips traders/migrants/invaders entirely).
 
 Duplicates across sittings are allowed rather than prevented — the Lua would
-have to read back its own log to know what a previous session captured.
-`schema.py` dedupes by `item_id`, the same way it already handles DFHack's
-re-reported deaths.
+have to read back its own log to know what a previous session captured. The
+consumer resolves them; see the dedup rule below.
 
-**What the log will hold** (one event per artifact, `scenes` as a list —
-the coat below genuinely carries five distinct engravings, and the current
-one-scene-per-event shape drops four of them):
+### The two calls, settled 2026-08-10
+
+**One event per SCENE, not one event per artifact carrying a `scenes` list.**
+The list shape looks tidier and breaks on the retry. Chunk residency is per
+chunk and transient, so partial resolution is the *normal* case: the coat's
+five improvements can resolve on five different days. A `scenes` list then
+forces one of three bad options — stop after the first success and lose the
+rest (what the spec originally said), re-emit the whole event each time and
+make Python merge two partial records per artifact, or withhold everything
+until the last sibling resolves, so one stuck scene hides four readable ones
+*and the log looks like the artifact has no engraving at all*. Per-scene
+events make the retry per-improvement: stop retrying one once it resolves,
+keep trying its siblings, nothing to merge and nothing lost. Volume is
+~270 events over a fort's life.
+
+**The scene attaches to the artifact's line, not to its own place in time.**
+A deferred capture is timestamped when the chunk happened to load, which can
+be a season after the artifact was made — narrating it chronologically dates
+the artifact wrongly, quietly, in exactly the way branch detection exists to
+prevent. `curate` indexes `artifact_image` by `item_id` in a pre-pass (the
+same shape as the existing aggregators) and `_fmt_artifact_creation` prints
+the scenes under the artifact. An artifact made in an *earlier* session has
+no line here to attach to, so its scene gets one of its own, stated as the
+reading it is.
+
+That fallback needs the artifact's name on the image payload — the account
+cannot say "the engraving on Lithrushibruk" from an `item_id`, and the
+`artifact_creation` that holds the name may be in a different session's
+slice. One `getReadableDescription` call per emitted event, which GOTCHAS
+already records as returning exactly the artifact's name.
+
+**What the log will hold** (one event per ART_IMAGE improvement):
 
 ```json
 {"tick": 41200, "year": 117, "season": "spring", "event_type": "artifact_image",
- "payload": {"item_id": 133739, "captured": "deferred",
-   "scenes": [
-     {"improvement": 2, "image_id": 3, "image_subid": 116, "resolved": true,
-      "elements": ["the primeval fire"], "properties": [],
-      "artist_hf_id": 3520, "image_year": 116, "quality": "Masterful"},
-     {"improvement": 4, "image_id": 3, "image_subid": 117, "resolved": true,
-      "elements": ["a dwarf", "a forgotten beast"], "properties": ["slaying"],
-      "event_type": "HIST_FIGURE_DIED", "event_year": 114}],
-   "unresolved": [
-     {"improvement": 8, "image_id": 3, "image_subid": 118,
-      "unresolved_reason": "chunk_not_loaded"}]}}
+ "payload": {"item_id": 133739, "improvement": 2, "captured": "deferred",
+   "name": "Edodshar Shukarshan, Boredommiles the Tall Family (Coat)",
+   "image_id": 3, "image_subid": 116, "resolved": true,
+   "elements": ["the primeval fire"], "properties": [],
+   "artist_hf_id": 3520, "image_year": 116, "quality": "Masterful"}}
+
+{"tick": 3600, "year": 117, "season": "spring", "event_type": "artifact_image",
+ "payload": {"item_id": 133739, "improvement": 8, "captured": "immediate",
+   "image_id": -1, "image_subid": -1,
+   "resolved": false, "unresolved_reason": "no_image_id"}}
 ```
 
 `captured` is `"immediate"` when the creation handler got it and
 `"deferred"` when the retry did. `-1` ids record as `no_image_id`, never
 `lookup_raised` — five improvements on this fort are genuinely imageless,
 and phase 9 already learned that a sentinel is a fact, not an error.
+
+**Write volume is bounded at two events per improvement**, which is what
+keeps the retry from spamming the log. The creation handler writes once for
+every ART_IMAGE improvement whatever the outcome (phase 10's always-write
+rule: silence cannot distinguish "no engraving" from "couldn't read it"), and
+the daily sweep writes *only on success*. An improvement that never resolves
+therefore appears exactly once, as the `no_image_id` record from creation.
+
+Consequence accepted: an artifact that predates the logger and never resolves
+produces no line at all, since the sweep is its only observer and the sweep
+stays quiet on failure. Emitting a daily "still couldn't read it" for ~100
+such artifacts would be ~270 events per sitting to say nothing new. The
+account already refuses to claim a completion percentage, so nothing
+downstream reads that silence as absence.
+
+**The dedup rule: resolved beats unresolved, for the same
+`(item_id, improvement)`.** An improvement normally produces the creation
+record and then the resolved one, so the consumer has to prefer the second.
+This is a *third* rule alongside the two already in the loaders — first-wins
+for DFHack's re-reported deaths, last-wins for reloaded branches — so it
+lives in `curate`, next to the rendering that needs it, rather than being
+added to `schema` where it would look like a general policy.
 
 **What the reader will see.** The scene attaches to the artifact's own line
 rather than appearing where it was *read* — a deferred capture is dated
@@ -453,3 +502,35 @@ now, it gets its own line instead, stated as the reading it is:
 - whether the daily retry actually catches chunks in practice, or whether
   residency is so brief that only a mood in the same tick window hits it.
 - the cost of the sweep on a fort with hundreds of artifacts.
+
+### Phase 11 — implemented 2026-08-10 (Lua NEVER executed)
+
+Built as specced above, with the two calls settled as recorded. Five Lua
+changes: the chunk traversal restored, every ART_IMAGE improvement walked
+instead of the first, `-1` recorded as `no_image_id`, the daily sweep added,
+`LOGGER_VERSION` bumped to 11. Python side: `curate._aggregate_artifacts`
+attaches scenes to the artifact's line and gives an orphan its own heading;
+`_index_artifact_scenes` holds the resolved-beats-unresolved dedup.
+
+Two things the spec did not anticipate, both found while writing the code:
+
+**The sweep must not re-render what it has already read.** Resolving a scene
+allocates a native string and calls a vmethod per element, and the sweep
+walks every artifact in the fort every in-game day — so without a skip
+predicate consulted *before* resolving, the cost is every scene on every
+artifact re-rendered daily, forever. `artifact_image_payloads` takes a
+`skip(index)` for this.
+
+**The sweep is wrapped in `pcall` where its two timer-mates are not.** It
+walks DF structures that have already surprised this project twice, and a
+raise inside the timer callback would kill the loop that also drives combat
+attribution and save detection. That is the `fortress_entity` failure
+exactly — one bad field lookup in metadata stopped the logger writing
+anything for a day of play. A scene is worth less than the capture it would
+silence.
+
+**Not verifiable here.** There is no Lua interpreter on this machine, so
+nothing has parsed the file. `VERIFY.md` has the phase 11 checklist and
+`verify_playtest.py` has two new checks (`-1 id is no_image_id`, `deferred
+scene retry`), both currently SKIPping the version-10 log as predating the
+code — which is itself the signal that the script has not been reloaded yet.
