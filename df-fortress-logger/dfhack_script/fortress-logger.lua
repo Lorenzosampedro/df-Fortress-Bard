@@ -365,6 +365,13 @@ end
 -- curate.py TICKS_PER_DAY). One snapshot per day was measured at ~5 ms.
 local REPORT_SNAPSHOT_TICKS = 1200
 
+-- Complain about the artifact sweep above this many milliseconds. Twice the
+-- ~10 ms frame budget: one slow frame per in-game day is not a hitch anyone
+-- can feel, and the number worth hearing about is the one that grows with a
+-- fort's artifact count. Set deliberately above the 5.17 ms the report
+-- snapshot on this same timer already costs, so a healthy sweep stays quiet.
+local SWEEP_SLOW_MS = 20
+
 local REPORT_CATEGORIES = {
     {name = 'Combat', slot = df.unit_report_type.Combat},
     {name = 'Sparring', slot = df.unit_report_type.Sparring},
@@ -575,10 +582,30 @@ local function schedule_report_snapshot(generation)
         -- capture it would silence: this is the `fortress_entity` lesson,
         -- where one bad field lookup in metadata stopped the logger writing
         -- anything for a day of play.
+        --
+        -- Timed against the frame budget. dfhack.getTickCount() returns ms
+        -- (docs/dev/Lua API.rst:957) and is the same instrument
+        -- probe-report-units used to bench the snapshot at 5.17 ms/day.
+        --
+        -- Threshold-printed, not always-printed: this fires once per in-game
+        -- day forever, and a line every 12 seconds of real time would be
+        -- scrollback noise that trains you to ignore the console -- which is
+        -- where the sweep's `pcall` failure would appear.
+        --
+        -- Expect one slow sweep and then near-zero. The FIRST sweep of a
+        -- session resolves every scene it can reach (44 on the first real
+        -- run) and every sweep after it skips them, so first-sweep and
+        -- steady-state are different measurements and only the second is
+        -- what you live with.
+        local started = dfhack.getTickCount()
         local ok, err = pcall(sweep_artifact_images)
+        local elapsed = dfhack.getTickCount() - started
         if not ok then
             dfhack.printerr('fortress-logger: artifact image sweep failed: '
                             .. tostring(err))
+        elseif elapsed > SWEEP_SLOW_MS then
+            dfhack.printerr(('fortress-logger: artifact sweep took %d ms '
+                             .. '(frame budget is ~10)'):format(elapsed))
         end
         schedule_report_snapshot(generation)
     end)
@@ -1127,10 +1154,24 @@ local function artifact_image_payloads(item, captured, skip)
         return payloads
     end
 
-    local name = nil
-    local ok, described = pcall(dfhack.items.getReadableDescription, item)
-    if ok then
-        name = described
+    -- Lazy, and memoised, because the sweep calls this for EVERY artifact in
+    -- the fort every in-game day and most of them have nothing left to read.
+    -- getReadableDescription translates a language_name; read eagerly it
+    -- charged that to all ~134 artifacts daily and forever, to build a string
+    -- only ever used on a payload we actually emit. Hoisting it above the
+    -- loop looked like the cheap thing to do and was the opposite -- the
+    -- skip predicate exists precisely so a fully-read artifact costs nothing
+    -- but its `is_instance` checks, and this walked straight past it.
+    local name, name_read = nil, false
+    local function artifact_name()
+        if not name_read then
+            name_read = true
+            local ok, described = pcall(dfhack.items.getReadableDescription, item)
+            if ok then
+                name = described
+            end
+        end
+        return name
     end
 
     for index, imp in ipairs(item.improvements) do
@@ -1154,7 +1195,7 @@ local function artifact_image_payloads(item, captured, skip)
                 -- key, not as an offset into anything.
                 improvement = index,
                 captured = captured,
-                name = name,
+                name = artifact_name(),
                 image_id = image_id,
                 image_subid = image_subid,
             }

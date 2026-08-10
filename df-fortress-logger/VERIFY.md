@@ -422,9 +422,37 @@ every time a mood completes.
       scene every sitting, which is right for a log and would have reprinted
       21 engraving blocks at the top of every session forever. Fixed with a
       whole-fort index; see GOTCHAS.
-- [ ] **The sweep's cost is still unmeasured.** 22 artifacts resolved without
-      a reported hitch, but this fort has ~134 artifacts and a long-lived one
-      will have many more. Watch for a once-per-in-game-day stutter.
+- [ ] **The sweep's cost — now instrumented, still unmeasured.** It prints
+      to the DFHack console only when it exceeds `SWEEP_SLOW_MS` (20 ms,
+      twice the ~10 ms frame budget):
+
+      ```
+      fortress-logger: artifact sweep took 84 ms (frame budget is ~10)
+      ```
+
+      **Silence is the pass.** Threshold-printed rather than always-printed
+      because it fires once per in-game day forever, and a line every ~12
+      seconds of real time trains you to ignore the console — which is also
+      where the sweep's `pcall` failure would appear.
+
+      Two different numbers, and only one matters long-term: the **first**
+      sweep of a session resolves every scene it can reach (44 on the first
+      real run) and every sweep after skips them, so expect at most one slow
+      line near session start and nothing after. A slow line in the *steady
+      state* is the real finding — that is the cost that grows with the
+      fort's artifact count.
+
+      For a number rather than a threshold, drop the `elseif` and print
+      unconditionally for one session. If you ever put a timing in the
+      *log* rather than the console, **integers only** — `json.encode` uses
+      the machine's locale decimal separator, so `37.815` is written as
+      `37,815` on this box and the JSONL stops parsing (GOTCHAS).
+
+      One cost was removed before measuring rather than measured and then
+      removed: `getReadableDescription` was being called for every artifact
+      on every sweep, before the skip predicate, to build a name only used on
+      payloads actually emitted. It is lazy now, so a fully-read artifact
+      costs its `is_instance` checks and nothing else.
 
 - [x] **Retry built.** Design agreed: re-attempt on the existing daily
       snapshot for any artifact whose scene isn't captured yet, rather than
