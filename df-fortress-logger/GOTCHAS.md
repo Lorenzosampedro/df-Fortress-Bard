@@ -5,6 +5,22 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **A change that alters no payload cannot bump `LOGGER_VERSION`, so nothing
+  can tell you which build is running — and a threshold-gated console print
+  then makes silence unfalsifiable.** The artifact sweep was instrumented to
+  complain only when it exceeded 20 ms. A long session produced no console
+  lines, which looked like a pass and was not evidence: the timing had been
+  added *after* the last reload, `LOGGER_VERSION` legitimately stayed at 11
+  (no payload changed), and so "the sweep is fast" and "the instrumented
+  build never executed" were indistinguishable. Same shape as the art_image
+  residency census that returned empty every time and got written up as
+  proof of absence — **an instrument that can only ever return "nothing"
+  agrees with any hypothesis of absence.** The fix is a guaranteed positive
+  reading: the first sweep of every session now prints unconditionally, with
+  its timing and what it did, so seeing that line is what makes a later
+  silence mean something. Generalise it: when a change is invisible to the
+  version stamp, give it a liveness signal of its own, or you have built a
+  check that cannot fail.
 - **DF's rendered art text arrives already punctuated, padded, and glued —
   and no hand-written fixture will ever show you that.** `getName` on an
   art_image element or property returns display-ready text with a trailing

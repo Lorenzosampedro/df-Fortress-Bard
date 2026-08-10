@@ -82,6 +82,19 @@ local report_log_seen = {}
 -- residency is transient, so "not now" is never "not ever".
 local artifact_image_seen = {}
 
+-- Has this session already printed its one artifact-sweep timing line?
+--
+-- The line is unconditional rather than threshold-gated, once per session,
+-- and that is the point: silence from a threshold cannot tell "the sweep is
+-- fast" from "the build with the timing in it never ran". Editing the Lua
+-- changes nothing until the script re-executes, and this change does not
+-- alter any payload, so LOGGER_VERSION cannot move and the verifier has no
+-- way to date the build. A positive reading every session is the only thing
+-- that makes a later silence mean anything -- the same lesson the art_image
+-- residency census taught (GOTCHAS: an instrument that can only ever return
+-- "nothing" agrees with every hypothesis of absence).
+local sweep_reported = false
+
 local function check_population_change()
     local population = #dfhack.units.getCitizens()
     if population ~= last_population then
@@ -191,6 +204,9 @@ function start_new_session_log()
         -- Item ids are per-world too, so a previous fort's captured scenes
         -- would mark this fort's artifacts as already read.
         artifact_image_seen = {}
+        -- So each session announces its sweep cost once, which is also how
+        -- you know the running build has the timing in it at all.
+        sweep_reported = false
         -- Baseline the save watch against the world we just loaded, so the
         -- next change to the save folder reads as a NEW save rather than as
         -- the one this session was loaded from.
@@ -598,11 +614,20 @@ local function schedule_report_snapshot(generation)
         -- steady-state are different measurements and only the second is
         -- what you live with.
         local started = dfhack.getTickCount()
-        local ok, err = pcall(sweep_artifact_images)
+        local ok, walked, written = pcall(sweep_artifact_images)
         local elapsed = dfhack.getTickCount() - started
         if not ok then
+            -- `walked` holds the error message when pcall failed.
             dfhack.printerr('fortress-logger: artifact image sweep failed: '
-                            .. tostring(err))
+                            .. tostring(walked))
+        elseif not sweep_reported then
+            -- One line per session, whatever the number. This is the FIRST
+            -- sweep, i.e. the worst case -- it resolves every scene it can
+            -- reach and later sweeps skip them.
+            sweep_reported = true
+            dfhack.println(('fortress-logger: first artifact sweep %d ms '
+                            .. '(%d artifacts, %d scenes read)')
+                           :format(elapsed, walked or 0, written or 0))
         elseif elapsed > SWEEP_SLOW_MS then
             dfhack.printerr(('fortress-logger: artifact sweep took %d ms '
                              .. '(frame budget is ~10)'):format(elapsed))
@@ -1275,10 +1300,14 @@ end
 -- improvement whatever the outcome, so "this artifact has an engraving we
 -- could not read" is on record; repeating that daily for every artifact in
 -- the fort would be a few hundred events per sitting saying nothing new.
+-- Returns (artifacts walked, scenes written), so the timing line can say
+-- what the milliseconds bought rather than reporting a bare number.
 function sweep_artifact_images()
+    local walked, written = 0, 0
     for _, record in ipairs(df.global.world.artifacts.all) do
         local item = record.item
         if item then
+            walked = walked + 1
             local seen = artifact_image_seen[item.id]
             local payloads = artifact_image_payloads(
                 item, 'deferred',
@@ -1286,6 +1315,7 @@ function sweep_artifact_images()
             for _, payload in ipairs(payloads) do
                 if payload.resolved then
                     write_event('artifact_image', payload)
+                    written = written + 1
                     seen = seen or {}
                     seen[payload.improvement] = true
                     artifact_image_seen[item.id] = seen
@@ -1293,6 +1323,7 @@ function sweep_artifact_images()
             end
         end
     end
+    return walked, written
 end
 
 eventful.onItemCreated.fortress_logger = function(item_id)

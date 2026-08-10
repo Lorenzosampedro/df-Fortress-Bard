@@ -422,7 +422,36 @@ every time a mood completes.
       scene every sitting, which is right for a log and would have reprinted
       21 engraving blocks at the top of every session forever. Fixed with a
       whole-fort index; see GOTCHAS.
-- [ ] **The sweep's cost — now instrumented, still unmeasured.** It prints
+- [x] **MEASURED 2026-08-10 — the sweep is free.**
+
+      ```
+      fortress-logger: first artifact sweep 0 ms (135 artifacts, 17 scenes read)
+      ```
+
+      `getTickCount()` has millisecond resolution, so 0 means **under 1 ms**,
+      not literally nothing — the measurement's floor, not the sweep's speed.
+      That is the *first* sweep, the worst case, walking 135 artifacts and
+      writing 17 events, against a ~10 ms frame budget. There is nothing here
+      to optimise and no reason to revisit unless a fort gets an order of
+      magnitude more artifacts. Note this is the cost *after* making the
+      `getReadableDescription` name lookup lazy; before that it ran for every
+      artifact on every sweep regardless of whether anything was emitted.
+
+- [x] **The retry accumulates, which is the design's whole claim.** Resolved
+      scenes per sitting on this fort: **44, 44, 27, 55, 28** — never the
+      same set twice, because chunk residency is transient and depends on
+      what DF happened to need. The **union is 55 distinct scenes**, and one
+      sitting caught all 55 at once.
+
+      Better still, it was caught working *within* a single session: the
+      console reported **17 scenes on the first sweep** and that sitting
+      ended having resolved **28**. Eleven more were picked up by later
+      sweeps as DF loaded those chunks during play. A guessed delay from the
+      creation handler gets one attempt at a window of unknown width; this
+      gets one per in-game day, forever, and the coverage only grows.
+
+- [x] **The instrumentation itself (superseded note kept for the reasoning).**
+      It prints
       to the DFHack console only when it exceeds `SWEEP_SLOW_MS` (20 ms,
       twice the ~10 ms frame budget):
 
@@ -430,10 +459,27 @@ every time a mood completes.
       fortress-logger: artifact sweep took 84 ms (frame budget is ~10)
       ```
 
-      **Silence is the pass.** Threshold-printed rather than always-printed
-      because it fires once per in-game day forever, and a line every ~12
-      seconds of real time trains you to ignore the console — which is also
-      where the sweep's `pcall` failure would appear.
+      **Silence alone is not the pass.** A first attempt threshold-printed
+      only, and a session came back with no console lines at all — which
+      cannot distinguish "the sweep is fast" from "the build with the timing
+      in it never ran". Editing the Lua does nothing until the script
+      re-executes, and this change altered no payload, so `LOGGER_VERSION`
+      could not move and the verifier had no way to date the build. Exactly
+      the trap GOTCHAS records for the art_image residency census: an
+      instrument that can only ever return "nothing" agrees with every
+      hypothesis of absence.
+
+      So the first sweep of **every session** now prints unconditionally:
+
+      ```
+      fortress-logger: first artifact sweep 61 ms (134 artifacts, 44 scenes read)
+      ```
+
+      That line is the positive reading that makes a later silence mean
+      something. **Seeing it is how you know the running build is current** —
+      and the first sweep is the worst case, since it resolves everything
+      reachable and later sweeps skip it. After that, silence really is the
+      pass, and a `took N ms` line in the steady state is the finding.
 
       Two different numbers, and only one matters long-term: the **first**
       sweep of a session resolves every scene it can reach (44 on the first
