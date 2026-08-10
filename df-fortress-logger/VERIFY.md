@@ -257,27 +257,55 @@ Neither was visible before, because bug 1 fed `-1` into bug 2 and the
       `world.world_data.art_image_chunks` doesn't resolve — and an
       always-empty census briefly got written up as proof of absence.
 
+- [x] **DEMONSTRATED 2026-08-09 — residency is caused by DF doing artifact
+      work, and everything downstream works once it holds.** Directly
+      before: `chunks resident now: NONE`, 0 of 54 resolved. Then
+      `strangemood --force`. Directly after: `chunks resident now: 0, 3`,
+      and **exactly** the 16 images living in chunks 0 and 3 resolved, all
+      others still `chunk not found`. Cause and effect, in one step.
+- [x] **The render path works.** First engraved scene ever read by this
+      project: **`the primeval fire`**. `getName` with the logger's existing
+      signature needs no change — the earlier `getName raised` was the
+      probe's argument-order bug, now fixed.
+- [x] **Re-confirmed on a brand-new artifact.** The buckler that mood
+      produced (item 141771) carries three ART_IMAGE improvements, all
+      reading `-1`. Ids lag creation; this is not an artefact of old saves.
+
 #### The design this points at
 
-Both constraints are windows, and they may be the *same* window:
+Two independent conditions, decaying in opposite directions:
 
-| what | at `onItemCreated` | shortly after | a day later |
+| | at `onItemCreated` | shortly after | days later |
 |---|---|---|---|
 | improvement image ids | `-1` | populated | populated |
-| chunk resident | ? | likely (DF just used it) | no |
+| chunk resident | yes (DF just made it) | probably | **only if DF touches it again** |
 
-So the once-per-in-game-day snapshot loop is the **wrong** home — it is late
-on the only axis that decays. A short `dfhack.timeout(n, 'ticks', …)`
-scheduled from the `artifact_creation` handler is the shape that could catch
-both: late enough for the ids, early enough for the chunk.
+A single deferred read has to land where both hold, and the width of that
+overlap is unknown. **A retry is strictly better than a guessed delay**, and
+the machinery already exists: the once-per-in-game-day snapshot loop can
+re-attempt any artifact whose scene has not been captured yet, and emit
+`artifact_image` the first time it succeeds. Cost is trivial (a few dozen
+`find` calls per in-game day, on a loop that already walks the fort), it
+needs no tuning, and it converts a narrow window into "eventually, whenever
+DF next has that chunk open" — which the run above shows happens naturally
+every time a mood completes.
 
-- [ ] **Measure the window before building it.** After the next artifact
-      appears, run `probe-artifact-image` immediately, then again a few
-      in-game days later. If the first resolves and the second doesn't, the
-      timeout approach is viable and the delay can be tuned from that gap.
-      If neither resolves, the scene is only readable inside DF's own
-      generation moment and automatic capture should be abandoned — record
-      `chunk_not_loaded` honestly rather than escalating to faking UI input.
+- [x] **CONFIRMED 2026-08-10 — the overlap is real and was caught
+      happening.** A day after the previous test, residency had decayed back
+      to `NONE` (0 of 54), so transience is the steady state rather than a
+      one-off. Another forced mood brought chunks 0 and 3 back. Then, across
+      two probe runs *inside that same window*, the buckler created by the
+      previous mood went from `id=-1` on all three of its ART_IMAGE
+      improvements to `id=3, subid=178/179/180`, all three resolving —
+      sentinels 5 → 2, resolved 16 → 19. **The ids fill in while the chunk
+      is still resident**, which is exactly the overlap the fix needs.
+- [ ] **Build the retry.** Design agreed: re-attempt on the existing daily
+      snapshot for any artifact whose scene isn't captured yet, rather than
+      a timed re-read from the creation handler. The retry needs one thing
+      the creation-time event did not: the envelope timestamps when the
+      scene was *read*, not when the artifact was made, so the payload must
+      carry the creation reference or the account will date artifacts
+      wrongly. Spec (with sample output) in `plan.md`.
 
 ### Remaining work on this, in order
 

@@ -345,3 +345,111 @@ for the entire life of a field that was never once populated in a real
 game**. Worth remembering as the sharpest example yet of what a unit test
 cannot see: it confirms the code does what it was told, never that the code
 runs at all.
+
+## Phase 11 — Reading the engraving (spec, not built)
+
+**Question it answers:** what scene is carved on this artifact — the thing
+DF writes into its own item sheet and nowhere else.
+
+### Why it has never worked
+
+Three separate defects, each hiding the next, all found 2026-08-08/10:
+
+1. **Wrong accessor.** Phase 10 replaced the hand-rolled chunk traversal
+   with `df.art_image.find(id, subid)` to make correctness df-structures'
+   problem. Measured head to head: **`find` 0 ok / 57 failed; the traversal
+   `df.art_image_chunk.find(id).images[subid].art_image` 19 ok**. `image.id`
+   spans only 0–3 across 134 artifacts while `subid` runs to 499 — a chunk
+   id and a member index, as the `original-name` attributes say, not a
+   composite key.
+2. **Ids lag creation.** At `onItemCreated` every ART_IMAGE improvement
+   reads `-1`. Watched filling in live: a buckler went `-1,-1,-1` →
+   `id=3 subid=178/179/180` across two probe runs minutes apart.
+3. **Chunks are transient.** Residency was `NONE` on three separate days,
+   and a forced strange mood flipped chunks 0 and 3 resident in one step,
+   resolving exactly the 16 images living in them. It decays back overnight.
+
+So creation time is the one moment guaranteed to have the chunk and
+guaranteed *not* to have the ids. Hence a retry rather than a timed read.
+
+### Design
+
+**Retry on the existing daily snapshot.** Each in-game day, walk
+`world.artifacts.all`, and for any artifact whose scene this session hasn't
+captured, try to resolve every one of its ART_IMAGE improvements. Emit on
+first success and stop trying that artifact. ~60 `find` calls per in-game
+day on a loop that already walks the fort.
+
+Rejected — **timed `dfhack.timeout` from the creation handler**: needs a
+guessed delay landing inside an overlap of unknown width, gets one attempt,
+and does nothing for the ~100 artifacts that predate the logger or arrive by
+trade (`onItemCreated` skips traders/migrants/invaders entirely).
+
+Duplicates across sittings are allowed rather than prevented — the Lua would
+have to read back its own log to know what a previous session captured.
+`schema.py` dedupes by `item_id`, the same way it already handles DFHack's
+re-reported deaths.
+
+**What the log will hold** (one event per artifact, `scenes` as a list —
+the coat below genuinely carries five distinct engravings, and the current
+one-scene-per-event shape drops four of them):
+
+```json
+{"tick": 41200, "year": 117, "season": "spring", "event_type": "artifact_image",
+ "payload": {"item_id": 133739, "captured": "deferred",
+   "scenes": [
+     {"improvement": 2, "image_id": 3, "image_subid": 116, "resolved": true,
+      "elements": ["the primeval fire"], "properties": [],
+      "artist_hf_id": 3520, "image_year": 116, "quality": "Masterful"},
+     {"improvement": 4, "image_id": 3, "image_subid": 117, "resolved": true,
+      "elements": ["a dwarf", "a forgotten beast"], "properties": ["slaying"],
+      "event_type": "HIST_FIGURE_DIED", "event_year": 114}],
+   "unresolved": [
+     {"improvement": 8, "image_id": 3, "image_subid": 118,
+      "unresolved_reason": "chunk_not_loaded"}]}}
+```
+
+`captured` is `"immediate"` when the creation handler got it and
+`"deferred"` when the retry did. `-1` ids record as `no_image_id`, never
+`lookup_raised` — five improvements on this fort are genuinely imageless,
+and phase 9 already learned that a sentinel is a fact, not an error.
+
+**What the reader will see.** The scene attaches to the artifact's own line
+rather than appearing where it was *read* — a deferred capture is dated
+whenever the chunk happened to load, which could be a season after the
+artifact was made:
+
+```
+✦ Edodshar Shukarshan, Boredommiles the Tall Family — a masterful cave
+  spider silk coat, encircled with bands of olivine and menacing with
+  spikes of silver.
+   It bears the primeval fire.
+   It bears a dwarf and a forgotten beast — slaying, commemorating a death
+   in 114.
+```
+
+When the artifact was made in an earlier session and only its scene arrives
+now, it gets its own line instead, stated as the reading it is:
+
+```
+✦ The engraving on Lithrushibruk, The Fetid Ash was read: a dwarf.
+```
+
+**What the charts will show:** nothing new. Scenes are lore, not counts.
+
+**Refuses to say:**
+- *which* element a property acts on — `properties` relate to `elements` by
+  index and DF's own resolution isn't reproduced, so "a dwarf and a
+  forgotten beast — slaying" claims only what is known, never "a dwarf
+  slaying a forgotten beast".
+- that an unread scene doesn't exist. ~2/3 of this fort's images sit in
+  chunks DF hasn't loaded; the log records `chunk_not_loaded` and the
+  account stays silent rather than implying a plain artifact.
+- a completion percentage for the fort's artifacts, for the same reason.
+
+**Unverifiable until playtest:**
+- whether `properties` render at all — every scene the probe resolved had
+  elements, and the property path has never once produced a string.
+- whether the daily retry actually catches chunks in practice, or whether
+  residency is so brief that only a mood in the same tick window hits it.
+- the cost of the sweep on a fort with hundreds of artifacts.

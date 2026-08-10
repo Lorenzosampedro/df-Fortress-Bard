@@ -698,11 +698,22 @@ pipeline; add an entry here immediately whenever a new one turns up.
   What separates sample 1 is *what had just happened in the game*: it
   followed `strangemood --force` completing and DF announcing new artifacts
   — i.e. DF had just had to touch those images. So residency tracks **when
-  DF last needed the chunk**, not how old it is. Consequences: record
-  `chunk_not_loaded` as a legitimate outcome; never design a "read it later"
-  path without proving the chunk is there at that later moment; and measure
-  residency by calling `df.art_image_chunk.find()` across a range of ids
-  rather than by reading a container.
+  DF last needed the chunk**, not how old it is.
+
+  **Confirmed by direct intervention.** Probe immediately before a forced
+  mood: `chunks resident now: NONE`, 0 of 54 images resolved. Probe
+  immediately after: `chunks resident now: 0, 3`, and *exactly* the 16
+  images living in chunks 0 and 3 resolved while every other chunk still
+  reported not-found. Running a mood loads chunks; nothing else did.
+
+  Consequences: record `chunk_not_loaded` as a legitimate outcome, not a
+  fault; never design a "read it later" path without proving the chunk is
+  there at that later moment; prefer **retrying until a chunk happens to be
+  resident** over guessing a delay, since DF reloads chunks on its own
+  whenever it does artifact work; and measure residency by calling
+  `df.art_image_chunk.find()` across a range of ids rather than by reading a
+  container (`world.art_image_chunks` exists but `#` raises on it, and
+  `world.world_data.art_image_chunks` does not resolve at all).
 - **Suspect your own instrument, but confirm before you convict it.** Two
   wrong turns in one investigation, in opposite directions. First,
   `df.global.world.art_image_chunks` was read as a residency census and came

@@ -897,16 +897,18 @@ Built in phases:
    correctness df-structures' problem; that swap was the regression.
    Settled head-to-head over the same 54 improvements: **`find(id, subid)`
    resolved 0, the chunk traversal resolved 39**.
-   **That 39 has not been reproduced since** — every later run resolves 0,
-   including on a save predating all probing, which rules out the probe
-   itself as the cause. What distinguished the one successful run is what
-   the game had just done: it directly followed a strange mood completing
-   and DF announcing the new artifacts. `art_image_*.dat` chunks are
-   resident around the time DF needs them and not otherwise, so
-   `chunk_not_loaded` is the normal state rather than a fault.
-   That makes both halves of this a **timing** problem: the ids don't exist
-   yet at `onItemCreated`, and the chunk will be gone by the next daily
-   snapshot. The shape that could satisfy both is a short
-   `dfhack.timeout(n, 'ticks', …)` scheduled from the creation handler —
-   late enough for the ids, early enough for the chunk. The window needs
-   measuring before anything is built against it. See VERIFY.md.
+   **Chunk residency turned out to be caused by DF doing artifact work**,
+   demonstrated directly: probe immediately before a forced strange mood
+   reported no resident chunks and resolved 0 of 54; immediately after, it
+   reported chunks 0 and 3 resident and resolved *exactly* the 16 images
+   living in those two. `chunk_not_loaded` is therefore the normal state,
+   not a fault. The same run produced the project's **first engraved scene
+   ever read — `the primeval fire`** — confirming the render path was
+   correct all along.
+   So both halves are **timing**, decaying in opposite directions: the ids
+   don't exist yet at `onItemCreated`, while the chunk is guaranteed
+   resident only at that moment. Rather than guess a delay that lands in the
+   overlap, the planned fix is to **retry on the existing daily snapshot**
+   for any artifact whose scene isn't captured yet — DF reopens the chunk
+   every time it does artifact work, so a retry converts a narrow window
+   into "eventually". See VERIFY.md and `plan.md`.
