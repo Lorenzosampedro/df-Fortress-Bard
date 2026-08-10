@@ -246,6 +246,27 @@ def _race_plural(payload, prefix="race_"):
     return _pluralize(singular) if singular else "creatures"
 
 
+# "uni-" and "eu-" words open on a consonant sound despite a vowel letter,
+# and DF has real creatures in both shapes (a unicorn, a one-humped camel).
+# Short on purpose -- this is a spelling nicety, not a pronunciation engine.
+_CONSONANT_SOUND_PREFIXES = ("uni", "use", "eu", "ewe", "one")
+
+
+def _article(word):
+    """"a" or "an", for a creature name we're about to put a killer behind.
+
+    Every death in the account used to read "slain by a olm man", because
+    the article was a literal. It only became loud once the injury clause
+    started rendering and put the phrase mid-sentence rather than at the end.
+    """
+    lowered = str(word or "").strip().lower()
+    if not lowered:
+        return "a"
+    if lowered.startswith(_CONSONANT_SOUND_PREFIXES):
+        return "a"
+    return "an" if lowered[0] in "aeiou" else "a"
+
+
 def _readable_cause(cause):
     if not cause or cause == "unknown":
         return None
@@ -330,8 +351,17 @@ _CAUSE_PHRASES = {
 # `skin_damage` and bare `muscle_damage` are deliberately absent: they are
 # bruising, every sparring session produces them, and including them would
 # have every soldier reading as mortally wounded.
+#
+# `missing` is absent for a stronger reason: it carries no information at
+# all. Measured on the Dangledmines log, it is set on EVERY part of EVERY
+# body -- 89 of 89 on each dwarf, 50 of 50 on each olm man, 43 of 43 on each
+# llama, 4,692 flags across 78 deaths with not one exception. Whatever
+# `body_part_status.missing` means on a corpse, it does not mean "severed",
+# and ranked first it made a butchered llama and a dwarf hacked apart by an
+# olm man render the identical sentence. Dropping it takes the fort's 78
+# damaged deaths from one phrasing to 37; `bone_loss` alone ranges 0-76
+# parts and varies *within* a species, which is what a signal looks like.
 _INJURY_SEVERITY = (
-    ("missing", "missing"),
     ("bone_loss", "shattered"),
     ("spilled_guts", "torn open"),
     ("organ_loss", "destroyed"),
@@ -347,10 +377,136 @@ _INJURY_SEVERITY = (
 # rather than a sentence.
 MAX_INJURIES_NAMED = 2
 
+# DF causes that mean "something killed this", as opposed to naming a
+# circumstance. The distinction decides whether the body's damage is allowed
+# into the sentence.
+#
+# The injury clause used to be gated on there being NO recorded cause at
+# all, on the reasoning that appending "the head shattered" to "drowned"
+# describes an unrelated old injury as though it were the cause. That
+# reasoning is right for a circumstance and wrong for a killing: BLEED and
+# STRUCK_DOWN are DF saying somebody did this, not DF saying what the body
+# looked like. Measured on Dangledmines, the old gate suppressed the clause
+# on 62 of 78 damaged deaths and let it through on 16 -- all of them
+# butchered llamas carrying no flag but `missing`. So the clause rendered on
+# nothing, which is why phase 10's sample output was never contradicted by
+# real output: there wasn't any.
+#
+# Everything absent from this set stays silent on purpose. DROWN, CAVEIN,
+# OLD_AGE, HUNGER, FIRE, COLD and the rest name a circumstance, and
+# body_part_status is cumulative -- a veteran drowns carrying every wound he
+# ever survived.
+_VIOLENT_CAUSES = frozenset({
+    "STRUCK_DOWN", "BLEED", "SHOT", "MURDER", "TRAP",
+})
+
+
+# The floor a body has to clear before the account describes it at all.
+#
+# Ranking always yields *something* -- the worst flag present, however mild
+# -- which produced real lines like "Domas Athelmuzish, Peasant bled to
+# death, slain by a olm man — the fourth finger, right hand fractured and
+# the first toe, right foot fractured". Every word of that is true, and it
+# implies a fractured finger is what the dwarf died showing. Two of the 56
+# rendering deaths read that way; both are dropped by requiring catastrophic
+# tissue loss somewhere on the body before the clause is written at all.
+#
+# The floor gates the CLAUSE, not the phrases in it. Once a body clears it,
+# a lesser second injury is still worth naming: "the upper spine destroyed
+# and the right upper arm fractured" reads as a real account of a corpse.
+_SEVERE_FLAGS = frozenset({"bone_loss", "spilled_guts", "organ_loss"})
+
+# Above this share of the body, naming parts stops being a description.
+#
+# Three dwarves died with `bone_loss` on 76 of their 89 parts and rendered
+# identically as "the right and left upper arms shattered and the right and
+# left lower arms shattered" -- two arms standing in for a body broken
+# almost everywhere. At that point any two parts are an arbitrary sample,
+# and the sentence badly understates what the corpse showed.
+#
+# 0.6 is not tuned to a target. The 54 real deaths that clear _SEVERE_FLAGS
+# fall into two clumps with an empty band between them: twelve sit at
+# 0.82-1.00 of the body, and the next one down is 0.46. Anything in that gap
+# gives the same split, so the threshold is reading a real shape in the data
+# rather than being fitted to it -- and "more than half the body" is a line
+# that can be stated in words, which is the test of whether it is arbitrary.
+PERVASIVE_DAMAGE_FRACTION = 0.6
+
+# Body-part plurals the general _pluralize gets wrong. DF's body plans use
+# very few irregulars; these are the ones that reach a merged phrase.
+_IRREGULAR_PART_PLURALS = {"foot": "feet", "tooth": "teeth"}
+
+_SIDES = ("right", "left")
+
+
+def _split_side(part):
+    """(side, word position, the rest of the name) for a part that names a
+    side, or None. "right upper arm" -> ("right", 0, ("upper", "arm"))."""
+    words = str(part).split()
+    for position, word in enumerate(words):
+        if word in _SIDES:
+            return word, position, tuple(words[:position] + words[position + 1:])
+    return None
+
+
+def _both_sides(part, position):
+    """"right upper arm" -> "right and left upper arms"."""
+    words = str(part).split()
+    words[position] = "right and left"
+    last = words[-1]
+    words[-1] = _IRREGULAR_PART_PLURALS.get(last, _pluralize(last))
+    return " ".join(words)
+
+
+def _merge_symmetric(ranked):
+    """Collapse a left/right pair carrying the same injury into one phrase.
+
+    DF's body plans are symmetric and a blow that shatters one arm usually
+    shatters its twin, so the two-injury cap kept spending both slots on one
+    limb: "the right upper arm shattered and the left upper arm shattered"
+    was 9 of 78 real deaths, plus the eyes, the lower arms and the front
+    legs. Merging first means the cap names four parts instead of two.
+
+    Only merges parts that differ by NOTHING but the side word, so "the
+    fifth toe, right front foot" and "the fourth toe, left rear foot" stay
+    two separate injuries -- they are.
+    """
+    out = []
+    slots = {}
+    for rank, word, part in ranked:
+        split = _split_side(part)
+        if split is None:
+            out.append((rank, word, part))
+            continue
+        side, position, rest = split
+        key = (rank, word, position, rest)
+        if key in slots:
+            index, seen = slots[key]
+            if side not in seen:
+                seen.add(side)
+                out[index] = (rank, word, _both_sides(part, position))
+            continue
+        slots[key] = (len(out), {side})
+        out.append((rank, word, part))
+    return out
+
 
 def _injury_phrases(damaged_parts):
-    """"the head shattered", worst first, at most MAX_INJURIES_NAMED."""
+    """"the head shattered", worst first, at most MAX_INJURIES_NAMED.
+
+    Empty unless the body cleared _SEVERE_FLAGS somewhere -- see there.
+    """
     ranked = []
+    # Every part of the body appears in damaged_parts, because `missing` is
+    # set on all of them -- so body_parts is the creature's whole part count
+    # and severe_parts/body_parts is the share of the body destroyed. If a
+    # DF update ever stops setting `missing` universally the denominator
+    # quietly becomes "parts with any damage", which would make the fraction
+    # mean something else; verify_playtest.py's discrimination check on
+    # `missing` is what would notice.
+    body_parts = 0
+    severe_parts = 0
+    severe_words = {}
     for entry in damaged_parts or []:
         if not isinstance(entry, dict):
             continue
@@ -358,12 +514,47 @@ def _injury_phrases(damaged_parts):
         flags = entry.get("flags") or []
         if not part or not isinstance(flags, (list, tuple)):
             continue
+
+        body_parts += 1
         for rank, (flag, word) in enumerate(_INJURY_SEVERITY):
-            if flag in flags:
-                ranked.append((rank, f"the {part} {word}"))
-                break
-    ranked.sort(key=lambda item: item[0])
-    return [phrase for _rank, phrase in ranked[:MAX_INJURIES_NAMED]]
+            if flag not in flags:
+                continue
+            ranked.append((rank, word, str(part)))
+            # Every _SEVERE_FLAGS member outranks every other flag, so a
+            # part carrying one always breaks here on it -- which means
+            # `word` is exactly what the part list would have called this
+            # part, and the summary below can be built from the same words.
+            if flag in _SEVERE_FLAGS:
+                severe_parts += 1
+                severe_words[word] = severe_words.get(word, 0) + 1
+            break
+
+    if not severe_parts:
+        return []
+
+    # Broken almost everywhere: naming two parts would be an arbitrary
+    # sample of a body that no longer has undamaged parts to choose from.
+    #
+    # Both conditions, and the second is not belt-and-braces. The fraction
+    # relies on damaged_parts holding the WHOLE body, which is true only
+    # because `missing` is set on every part -- an accident of DF's
+    # behaviour, and the opposite of what the field name suggests (phase
+    # 10's own spec sketched a payload listing two damaged parts and
+    # nothing else). If that ever changed, a creature with two shattered
+    # arms would be 2/2 of its listed parts and read "most of the body
+    # shattered". Requiring more severe parts than the account could have
+    # named anyway makes the summary impossible to reach by that route,
+    # and says the same thing in plain words: if they would all fit in the
+    # sentence, put them in the sentence.
+    if (severe_parts > MAX_INJURIES_NAMED
+            and severe_parts / body_parts > PERVASIVE_DAMAGE_FRACTION):
+        worst = max(severe_words.items(), key=lambda item: item[1])[0]
+        return [f"most of the body {worst}"]
+
+    merged = _merge_symmetric(ranked)
+    merged.sort(key=lambda item: item[0])
+    return [f"the {part} {word}"
+            for _rank, word, part in merged[:MAX_INJURIES_NAMED]]
 
 
 def _fmt_unit_death(payload):
@@ -386,11 +577,12 @@ def _fmt_unit_death(payload):
     if token == "starvation":
         return f"{_who(payload)} starved to death."
 
-    raw_cause = payload.get("cause")
+    # _present, not plain truthiness: a NaN cause off a dataframe row is
+    # truthy and stringifies to "nan", which reads out as "died of nan".
+    raw_cause = payload.get("cause") if schema._present(payload.get("cause")) else None
     phrase = _CAUSE_PHRASES.get(str(raw_cause).upper()) if raw_cause else None
     if phrase:
         line = f"{_who(payload)} {phrase}"
-        cause = raw_cause  # suppresses the wound detail below, as before
     else:
         line = f"{_who(payload)} died"
         cause = _readable_cause(raw_cause)
@@ -398,13 +590,15 @@ def _fmt_unit_death(payload):
             line += f" of {cause}"
     killer = _race_label(payload, prefix="killer_race_")
     if killer:
-        line += f", slain by a {killer}"
+        line += f", slain by {_article(killer)} {killer}"
 
-    # What the body showed. DF's own verdict, where it gave one, is already
-    # the sentence -- adding "the head shattered" after "drowned" would be
-    # describing an unrelated old injury as though it were the cause.
+    # What the body showed -- said only where DF named a killing rather than
+    # a circumstance. See _VIOLENT_CAUSES for why that is the line, and why
+    # "no cause at all" belongs on the same side of it: an unexplained death
+    # is exactly the one the body has to speak for.
+    violent = raw_cause is None or str(raw_cause).upper() in _VIOLENT_CAUSES
     autopsy = payload.get("autopsy")
-    if isinstance(autopsy, dict) and not cause:
+    if isinstance(autopsy, dict) and violent:
         injuries = _injury_phrases(autopsy.get("damaged_parts"))
         if injuries:
             line += f" — {_join(injuries)}"
@@ -1245,7 +1439,7 @@ def _shared_killer(group, unit_names=None):
     killer_id = _shared_value(group, lambda p: p.get("killer_unit_id"))
     if killer_id is not None:
         name = (unit_names or {}).get(killer_id)
-        return name if name else f"a {race}"
+        return name if name else f"{_article(race)} {race}"
     return _race_plural(group[0]["payload"], prefix="killer_race_")
 
 

@@ -177,12 +177,63 @@ does. That was an argument, not evidence. **It is now evidence.**
         dwarf run through with a spear.
       - `bone_loss`/`organ_loss`/`bone_damage` **do** vary (0–76 parts), so
         signal exists; whether it separates causes is unmeasured.
-- [ ] the account reads e.g. *"died, slain by a goblin — the head shattered"*
-      **It does not, and that turned out to be lucky.** `_fmt_unit_death`
-      gates the injury clause on there being no recorded cause, and phase
-      9's `incident` fallback now supplies a cause for nearly every death,
-      so the clause never renders. Had it rendered, every casualty in the
-      fort would read *"the upper body missing"*.
+- [x] **FIXED 2026-08-10 — and it took both halves.** `missing` is gone from
+      `curate._INJURY_SEVERITY` (see GOTCHAS), and the injury clause no
+      longer waits for DF to name no cause at all. The two were one bug:
+      of the 78 damaged deaths in the Dangledmines log, **62 had a cause and
+      the 16 that did not were all butchered llamas carrying no flag but
+      `missing`** — so dropping `missing` alone would have changed zero
+      lines of real output. The clause now renders where DF named a
+      *killing* (`STRUCK_DOWN`/`BLEED`/`SHOT`/`MURDER`/`TRAP`) or named
+      nothing, and stays quiet for a circumstance (`DROWN`, `CAVEIN`,
+      `OLD_AGE`, `HUNGER`), where cumulative body damage really would be an
+      old scar described as a cause.
+- [x] the account reads e.g. *"died, slain by a goblin — the head shattered"*
+      **It does now, read off the real log rather than asserted:**
+      ```
+      Reg Dastotrìthar "Swordtrammels", Fishery Worker was struck down,
+        slain by an olm man — the right and left upper arms shattered and
+        the right and left lower arms shattered.
+      Wild Boar bled to death, slain by a dwarf — the heart shattered and
+        the liver shattered.
+      Pond Grabber was struck down, slain by a forgotten beast — the guts
+        torn open and the body mangled.
+      Dolek, Giantess was struck down, slain by an olm man — the right and
+        left lower arms shattered and the right hand shattered.
+      Mule (tame) died of old age.          ← circumstance, stays quiet
+      Domas Athelmuzish "Ringmartyred", Peasant bled to death, slain by an
+        olm man.                            ← nothing severe, stays quiet
+      ```
+      Three prose defects were visible in that output on the first read and
+      are fixed, each with a test:
+      - **the left/right stutter.** DF's body plans are symmetric, so a blow
+        that shatters one arm usually shatters its twin and the two-injury
+        cap spent both slots on one limb — 9 of 78 deaths, plus the eyes,
+        lower arms and front legs. `_merge_symmetric` collapses a pair that
+        differs by nothing but the side word, so the same cap now reaches
+        four parts (see Dolek above, where the freed slot named a third).
+        Parts differing by more than the side stay separate.
+      - **bathos.** Ranking always yields *something*, so a dwarf whose worst
+        injury was a fractured finger read *"— the fourth finger, right hand
+        fractured and the first toe, right foot fractured"*. `_SEVERE_FLAGS`
+        now gates the clause on catastrophic tissue loss appearing somewhere
+        on the body. Drops exactly 2 of 56 lines, keeps 54.
+      - **`"slain by a olm man"`.** A literal article, pre-existing, and only
+        loud once the clause put the phrase mid-sentence. `_article` handles
+        the vowel-letter/consonant-sound cases DF actually has (a unicorn, a
+        one-humped camel).
+      - **naming two parts of a body broken everywhere.** Three dwarves died
+        with `bone_loss` on 76 of 89 parts and read as two shattered arms —
+        an arbitrary sample of a corpse with no undamaged parts left to pick
+        from. Above `PERVASIVE_DAMAGE_FRACTION` the clause states the extent
+        instead: *"most of the body shattered"*, 12 of the 54 rendering
+        deaths. The 0.6 threshold sits in an **empty band in the real data**
+        — twelve deaths at 0.82–1.00 of the body, and the next one down at
+        0.46 — so it reads a shape rather than being fitted to one. A second
+        condition (`severe_parts > MAX_INJURIES_NAMED`) guards the case
+        where the fraction's assumption breaks: it holds only because
+        `damaged_parts` lists the *whole* body, which is true only because
+        `missing` is universal.
 
 **Route A is not the settled answer it looked like.** `onUnitAttack` (route
 B in `plan.md`) goes back on the table — it is the noisiest hook in the API

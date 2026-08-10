@@ -5,6 +5,40 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **`body_part_status.missing` is set on EVERY part of EVERY corpse — it is
+  not "this part was severed".** Measured on the Dangledmines log: 4,692
+  `missing` flags across 78 deaths carrying `damaged_parts`, exactly one per
+  body part, no exceptions — 89 of 89 on each dwarf, 50 of 50 on each olm
+  man, 43 of 43 on each llama. Whatever DF means by it on a dead unit (the
+  most likely reading is that the body is no longer a functioning whole), it
+  carries no information about how the creature died. Ranked first in
+  `curate._INJURY_SEVERITY`, as phase 10 shipped it, it collapsed all 78
+  deaths to one clause: a butchered llama and a dwarf hacked apart by an olm
+  man both read *"the upper body missing and the lower body missing"*.
+  Dropping it takes the same 78 deaths from **1 phrasing to 37**.
+  - The other flags on the same vector *are* informative and do vary within
+    a species — `bone_loss` runs 0–76 parts on dwarves alone — so the vector
+    is worth reading; only this one flag is a constant.
+  - **Nothing failed, which is the point.** 278 tests passed, the verifier
+    reported PASS, and the field was present, readable and resolving to real
+    part names on 25 of 25 deaths. A presence check cannot see that a signal
+    is constant. See `analysis/verify_playtest.py`'s discrimination check,
+    added for exactly this.
+  - Second-order: the injury clause was gated on DF having named **no**
+    cause, so it never rendered at all and nobody saw the uniform output.
+    Two defects, each hiding the other — the same shape as the `-1` ids
+    feeding `df.art_image.find` below.
+  - **DF's body plans are symmetric, so "name the worst N parts" spends
+    every slot twice.** A blow that shatters one arm almost always shatters
+    its twin, and the parts carry identical flags — so the two-injury cap
+    produced "the right upper arm shattered and the left upper arm
+    shattered" on 9 of 78 deaths, plus the eyes, the lower arms and the
+    front legs. Anything ranking body parts needs to merge left/right pairs
+    *before* capping, or half the budget goes on saying one thing twice.
+    Merge only on parts that differ by nothing but the side word: "fifth
+    toe, right front foot" and "fourth toe, left rear foot" are two real
+    injuries. Watch the plural — "right and left front foots" is what a
+    general `+s` rule gives you, and only real output shows it.
 - **Sniffing for a field cannot tell "the code is broken" from "the code
   did not exist yet" — stamp a version instead.** Got this wrong three
   times in a row on the same tool: first grading whole files that predated a
