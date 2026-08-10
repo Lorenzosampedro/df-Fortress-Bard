@@ -326,6 +326,117 @@ def check_wounds_and_body_part(rows, ctx):
     return PASS, f"{len(named)}/{len(wounded)} name a body part, e.g. {named[0]!r}"
 
 
+# "~100%". Not 1.0: one animal dying with a single part left undamaged
+# should not decide whether a flag counts as constant. The failure this
+# guards against is 89-of-89 on every body, not 88-of-89 on one.
+NEAR_ALL = 0.98
+
+# Flags already measured to be constant on every corpse, with the evidence.
+# Listed rather than silently tolerated, and PRINTED on every run: an
+# allow-list that hides its contents is how this project lost 324
+# announcement categories for four phases.
+#
+# An entry here is a claim that the constancy is DF's behaviour and is
+# understood -- not that it is acceptable for the account to narrate it.
+KNOWN_CONSTANT_FLAGS = {
+    # Set on every part of every corpse: 4,692 flags across 78 deaths on the
+    # Dangledmines fort, one per body part, no exceptions. Whatever DF means
+    # by it on a dead unit, it is not "this part was severed". See GOTCHAS.
+    "missing": "on every part of every corpse — DF marks the whole body",
+}
+
+
+def _damage_census(rows):
+    """Per damage flag: how many bodies carried it, and how much of each.
+
+    Returns ({flag: {"bodies": n, "coverage": [share per body]}}, n_bodies)
+    over the deaths that carry a damaged_parts block at all. `coverage` is
+    the share of that creature's parts carrying the flag -- which is the
+    number that matters, since part counts are a species constant (dwarf 89,
+    olm man 50, llama 43) and a raw flag total says more about which animals
+    died than about what happened to them.
+    """
+    census = {}
+    bodies = 0
+    for payload in of_type(rows, "unit_death"):
+        autopsy = payload.get("autopsy")
+        if not isinstance(autopsy, dict):
+            continue
+        parts = [p for p in (autopsy.get("damaged_parts") or [])
+                 if isinstance(p, dict)]
+        if not parts:
+            continue
+        bodies += 1
+        counts = {}
+        for part in parts:
+            for flag in part.get("flags") or []:
+                counts[flag] = counts.get(flag, 0) + 1
+        for flag, count in counts.items():
+            entry = census.setdefault(flag, {"bodies": 0, "coverage": []})
+            entry["bodies"] += 1
+            entry["coverage"].append(count / len(parts))
+    return census, bodies
+
+
+def check_damage_discriminates(rows, ctx):
+    """Does damaged_parts SEPARATE anything, or is it the same on every body?
+
+    This is the check phase 10 needed and did not have. Its neighbour above
+    asks whether the field is present and whether a part resolves to a
+    readable word; both were true, both went green, and the data underneath
+    was `missing` on 89 of 89 parts of every dwarf and 43 of 43 of every
+    llama -- a butchered animal and a dwarf run through with a spear
+    described in identical words. A presence check cannot see that, and
+    "verified" quietly came to mean "the field exists".
+
+    So this one asks the question a signal has to answer: does any flag vary
+    between one death and the next? A flag on ~100% of parts in ~100% of
+    deaths is a property of being dead, not of how you died.
+    """
+    census, bodies = _damage_census(rows)
+    if not bodies:
+        return SKIP, "no death carried damaged_parts — fight something"
+
+    stale = _stale(ctx.get("phase10"), "phase 10's body-damage capture")
+    if stale:
+        return stale
+
+    constant, varying = {}, {}
+    for flag, entry in census.items():
+        coverage = entry["coverage"]
+        mean = sum(coverage) / len(coverage)
+        if entry["bodies"] / bodies >= NEAR_ALL and mean >= NEAR_ALL:
+            constant[flag] = entry["bodies"]
+        else:
+            varying[flag] = (entry["bodies"], min(coverage), max(coverage))
+
+    unexplained = sorted(f for f in constant if f not in KNOWN_CONSTANT_FLAGS)
+    if unexplained:
+        flag = unexplained[0]
+        return FAIL, (
+            f"{flag!r} is set on ~every part of ~every body "
+            f"({constant[flag]}/{bodies} deaths) — it cannot separate a "
+            "butchered llama from a spear death, so nothing may rank or "
+            "narrate it. If this is DF's behaviour rather than a capture "
+            "bug, add it to KNOWN_CONSTANT_FLAGS with the measurement"
+        )
+
+    if not varying:
+        return FAIL, (
+            f"{len(constant)} damage flag(s) across {bodies} deaths and not "
+            "one of them varies — damaged_parts is describing being dead, "
+            "not how these creatures died"
+        )
+
+    best = max(varying, key=lambda f: varying[f][2] - varying[f][1])
+    seen, low, high = varying[best]
+    known = ", ".join(f"{f!r} ({KNOWN_CONSTANT_FLAGS[f]})"
+                      for f in sorted(constant)) or "none"
+    return PASS, (f"{len(varying)} of {len(census)} flags vary; widest is "
+                  f"{best!r} on {seen}/{bodies} deaths, {low:.0%}-{high:.0%} "
+                  f"of the body. Constant: {known}")
+
+
 def check_slaughter_flag(rows, ctx):
     """The one genuinely in doubt: flags2.slaughter is BUTCHERABLE, 'marked
     FOR slaughter'. DF may clear it once the animal is actually killed, in
@@ -368,6 +479,7 @@ CHECKS = [
     ("Phase 8 — artifact_image fires",   check_artifact_image),
     ("Phase 9 — autopsy present",        check_autopsy_present),
     ("Phase 9 — wounds + body part",     check_wounds_and_body_part),
+    ("Phase 10 — damage discriminates",  check_damage_discriminates),
     ("Phase 9 — slaughter mark at death", check_slaughter_flag),
     ("Phase 9 — incident cause fallback", check_cause_source),
 ]

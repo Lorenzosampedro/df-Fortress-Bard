@@ -242,9 +242,37 @@ for an actual killing blow. Reading the body still costs nothing and still
 covers non-combat deaths, so this is a "both, for different questions"
 situation rather than a straight swap.
 
-**The verifier needs a discrimination check**, not just a presence check.
-A green tick that fires on data this uniform is the same failure shape as
-the NaN bug: the signal was there, it just wasn't measuring anything.
+- [x] **The verifier has a discrimination check — `Phase 10 — damage
+      discriminates`, added 2026-08-10.** The two checks above ask whether
+      the field is *present* and whether a part resolves to a readable word.
+      Both were true, both went green, and the data underneath could not
+      separate a butchered llama from a dwarf run through with a spear. Same
+      failure shape as the NaN bug: the signal was there and nothing was
+      measuring it.
+
+      It reads, per flag, the share of **bodies** carrying it and the share
+      of each body's **parts** — coverage per creature, not a raw total,
+      since part counts are a species constant and a flag tally otherwise
+      says more about which animals died than about what happened to them.
+      A flag at ≥98% on both is a constant, and a constant fails unless it
+      is listed in `KNOWN_CONSTANT_FLAGS` **with its measurement**. There is
+      a second failure arm for the case where every flag present is a
+      recorded constant — no single flag is wrong and the data still says
+      nothing.
+
+      Verified to fail, not just assumed to: with the finding removed from
+      `KNOWN_CONSTANT_FLAGS`, it reports
+      `'missing' is set on ~every part of ~every body (78/78 deaths)` on the
+      whole Dangledmines fort, and 4/4 on the last session alone. As shipped
+      it PASSes — *because the constancy is now recorded*, which is the
+      distinction the allow-list exists to draw. The allowed constants are
+      printed in the PASS line every run, so they can never go quiet the way
+      the 33-of-357 announcement whitelist did.
+
+      Pinned by `tests/test_verify_playtest.py`, including the phase-10
+      shape specifically: `bone_loss` genuinely varied 0–76 parts, so a
+      naive "is there any signal here" check would have gone green while the
+      flag the account ranked *first* was a constant.
 
 ## Phase 10 — artifact_image always writes
 
