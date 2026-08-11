@@ -1,0 +1,248 @@
+# The Bard
+
+A standalone `textual` terminal app that reads the logs and tells you what
+happened. It never talks to the running game.
+
+[← Back to the README](../README.md)
+
+
+```bash
+python -m bard                    # newest log in logs/raw/
+python -m bard logs/raw/session_myfort.jsonl
+python -m bard --text             # print the curated log, no UI
+python -m bard --text --prompt    # ...wrapped in the LLM prompt template
+python -m bard --text --unremembered   # include discarded playthroughs
+python -m bard --fort             # print the State of the fort view
+                                  #   (overview, depths, cemetery, museum)
+```
+
+A terminal app (built with `textual`) that reads the logs and tells you
+what happened. It never talks to the running game — DFHack's Lua can't
+launch a process and there's no reverse bridge, so the JSONL file is the
+only channel between the two halves of this project. Run it during or
+after a session, whenever you like.
+
+Press `l` to switch which fort you're reading. A fort's log is not
+necessarily one file: the logger used to name each log after the *save
+folder*, which DF changes on every save-as and every autosave, so a single
+fort could end up spread across six files — and the app, opening whichever
+file was newest, would show a 600-event autosave fragment instead of the
+fort's 18,000-event history. Sessions now record their fort identity, so
+those files regroup automatically. Logs written before that can't be
+attributed and stay listed separately; the picker shows event counts so a
+fragment looks like one, and the app says so on startup if the log it
+opened appears to be part of a much larger one.
+
+For legacy logs, `logs/raw/fort_groups.json` states the answer by hand —
+`{"groups": [{"label": ..., "files": [...]}]}`, paths relative to the log
+directory. Nothing infers this: guessing wrong splices two forts into one
+timeline, which is worse than leaving them apart. A missing or corrupt
+manifest is ignored rather than fatal, and files it doesn't mention are
+still listed on their own.
+
+**State of the fort** is the third tab, and the first view that describes
+what the fortress *is* rather than what happened to it. The logger is
+event-driven by design, so it captures change well and current state not at
+all; this tab is fed by census sweeps instead — the Lua walks the world once
+per in-game day and records what it finds standing.
+
+It holds four sections, each its own **sub-tab**, because they answer
+different questions and are dated by different sweeps — one shared "as of"
+line would have been right for at most one of them.
+
+**Overview.** The fort in one screen: its name and world, the ground it stands
+on (biome, region, surroundings, the map's size), its population against its
+own peak and low, its citizens' spirits as DF's seven bands with an average,
+and the headline counts from the two collections below.
+
+```
+── The Ground ──────────────────────────────────────────────────────
+  Surveyed spring 117.
+
+  A temperate freshwater marsh (70%), edged with taiga forest (30%).
+  The region is The Bogs of Whispering — Ustuthkiwed in the tongue of the fort.
+  Untamed Wilds · savagery 71 · evil 44
+  rainfall 78 · drainage 21 · vegetation 66 · 9 °C on average
+  The map is 192 × 192 tiles and 138 levels deep.
+
+── The Living ──────────────────────────────────────────────────────
+  Census taken winter 118.
+
+  61 citizens, the most this fort has held.
+  It has been as few as 17, in 114.
+
+  Ecstatic     4  █████░░░░░░░░░░░░░░░░░
+  Happy       10  ████████████░░░░░░░░░░
+  Pleased     19  ██████████████████████
+  Content     19  ██████████████████████
+  Displeased   5  ██████░░░░░░░░░░░░░░░░
+  Unhappy      2  ██░░░░░░░░░░░░░░░░░░░░
+  Miserable    1  █░░░░░░░░░░░░░░░░░░░░░
+
+  Pleased in the middle — 33 of 60 above Content, 8 below it.
+```
+
+The average is a **median category, never a mean of raw stress**: stress runs
+from below −100,000 to above +50,000 and the bands are cut at uneven
+thresholds, so one broken dwarf drags a mean anywhere he likes while reading
+as precision. Every number in the Estate block is the Cemetery's or the
+Museum's own, recomputed nowhere — two summaries of one collection that can
+disagree is worse than no summary.
+
+**The Depths.** Which levels of the fort see the most activity, and whether
+that has moved. The only section built from accumulated sightings rather than
+from the newest sweep, because "where does this fort happen" is a question
+about elapsed time.
+
+```
+── The Depths ──────────────────────────────────────────────────────
+  Sightings from year 118.
+
+  3,600 sightings of a citizen on a level, over 60 passes.
+  Presence, not work done — a level can hold a quarter of the fort and none of its labour.
+
+   elevation                      share  at work
+  ──────────────────────────────────────────────
+         13  ██████████████████   64%      39%
+         10  █░░░░░░░░░░░░░░░░░    3%      45%
+          3  █░░░░░░░░░░░░░░░░░    4%      71%
+       -105  ██░░░░░░░░░░░░░░░░    6%      84%
+       -106  █░░░░░░░░░░░░░░░░░    5%      90%
+   133 quieter levels hold 13% between them.
+
+  Busiest: elevation 13.
+  Deepest anyone was seen: elevation -106.
+  Open sky was seen at elevation 10 up to 13.
+```
+
+Real numbers, from the first playtest. `at work` sits beside the share rather
+than folded into it: any single "activity" score would be a weighting nobody
+chose, and the two columns disagree in the way worth seeing — elevation 13
+holds 64% of the fort's presence at 39% at work (bedrooms and halls), while
+−105 and −106 hold 11% between them at 84–90% (the deep workshops).
+
+**Levels are named by DF's own elevation**, not by the raw map index the log
+stores — see `level_activity` above for why that distinction cost a bug.
+Nothing derives a "surface" any more: elevations carry depth by themselves,
+and a derived surface would be chosen by where dwarves happened to walk
+outdoors, able to move between sittings and renumber every row. What replaced
+it is a fact rather than a datum, the last line above.
+
+**The Cemetery.** Every erected memorial slab, oldest death first, each with
+DF's own engraved text and a line saying what the log knows about that
+death. The line worth watching is *"81 dwarves have died here; 39 are named
+in stone"*. That join is the entire reason `hist_figure_id` is logged on
+`unit_death`: a slab records a historical figure, a death records a unit,
+and without a shared key a grave and its death can never be the same event.
+On the first fort swept it joined **39 of 57 graves**, all 39 cross-checking
+by name — mostly through the `historical_figure.unit_id` bridge, since those
+dwarves died long before `hist_figure_id` was ever logged.
+
+**The Museum.** Every artifact the log has seen, oldest first, each with its
+material and decorations, its engraved scenes in DF's own words, and a line
+saying whether the fort was watched making it. Built from two streams that
+cover different populations and neither of which is a superset of the other:
+`artifact_creation` fires from `onItemCreated`, so it sees only what was made
+while the logger ran — but sees it completely, down to every decoration and
+the exact season. The daily `artifact_image` sweep reaches everything else the
+fort holds, the pieces that arrived by trade, on a migrant's back, or were
+made before the logger existed — but knows only the engraving. A work is
+whatever the union of the two knows. On the first fort: **29 works, 6 the
+fort was seen to make**, and the oldest engraved in year 102, well before the
+embark.
+
+**An engraving read in one sitting can be *understood* in a later one**, and
+the two views handle that differently on purpose. The Museum shows the best
+reading it has, because it answers "what does the fort hold now". The liner
+notes instead gain a new entry in the sitting that resolved it, because they
+answer "what did this sitting learn" — and rewriting an old session's notes
+would silently change something already read:
+
+```
+✦ More was read of the engraving on Irid Rirnöl, The Rhythm of Respect (Otel).
+   It commemorates the death of Geshud Zanegutal "Relicecru", Peasant at the
+   hands of Tulon Kûbukinash "Lancedorgans", Dwarven Child in the year 100.
+```
+
+The depiction is not reprinted — it was told in the session that read it.
+
+**The two sections are joined** (phase 15). When an engraving commemorates a
+death, the Museum checks whether that historical figure also has a slab
+standing in the Cemetery, and says so under the scene:
+
+```
+✦ Irid Rirnöl, The Rhythm of Respect (Otel)
+    It bears Geshud Relicecru and Tulon Lancedorgans — Geshud Relicecru is
+    making a plaintive gesture and Tulon Lancedorgans is striking a menacing pose.
+      It commemorates the death of Geshud Zanegutal "Relicecru" at the hands
+      of Tulon Lancedorgans in the year 100.
+      a slab in this fort's cemetery names the same figure
+    engraved in year 109
+```
+
+Joined on `event_subject_hf` against `topic_hf_id` — **never on the names**.
+The depicted element reads "Geshud Relicecru" and the slab reads `Geshud
+Zanegutal "Relicecru"`: close enough to tempt a string match and different
+enough to prove why not.
+
+One claim it deliberately refuses to make is *"currently held"*. A slab
+census gets "still standing" for free, because every sweep re-emits every
+standing slab and a deconstructed one simply stops appearing. Artifacts do
+not work that way — `artifact_image_seen` suppresses re-emission within a
+session, so an artifact stolen, traded away or melted goes on appearing
+exactly as before. The header says "have been seen in this fort", and means
+it literally.
+
+Press `u` for **unremembered history**. Loading an older save throws away
+everything played after it, but the append-only log keeps both versions —
+so by default the account tells only the history the fort actually has.
+Turn this on and the discarded playthroughs come back, every line prefixed
+`✧`, curated separately so a fort that fell can never be blended into the
+one that survived. On the real Region4 logs that surfaces ten lines,
+including a clothier killed by an olm man in a timeline that no longer
+exists.
+
+- **Liner notes** — a curated, chronological account of the session you
+  pick from the sidebar. Curated, not a dump: a real session is ~90%
+  combat spam, so each fight collapses into a blow count, a roster of who
+  fought whom, and at most three quoted blows (the last one struck before
+  a death, ranked by how decisive the wound sounds — see "Reading a
+  battle" below), migrant waves become one line with a headcount, anonymous
+  casualties become one line per species ("7 rodent men died.") while
+  named units keep their own line, and DF's own announcement wording is
+  used verbatim wherever it exists. Press `c` to
+  copy it, `p` to copy it wrapped in a ready-made "dwarven bard" prompt for
+  whatever LLM you already use, or `s` to save both to `logs/bard/`.
+- **Data** — survival curves per race and cause/victim breakdowns, drawn
+  inside the terminal with `plotext`. Always fort-wide across every session
+  in the log (survival statistics fitted to a single sitting are too thin
+  to mean anything), which the UI labels explicitly. Each chart claims a
+  minimum width instead of squashing to the pane, so a breakdown with a
+  dozen races stays legible; use `←`/`→` to pan across it and `↑`/`↓` to
+  move between charts. Switching tabs moves the keyboard focus with you —
+  arrows pick sessions on the Liner notes tab and move the charts on the
+  Data tab.
+
+## Reading a battle
+
+A siege writes thousands of strike reports; the account gives each fight
+three things instead:
+
+```
+⚔ Fighting broke out — 1016 blows struck.
+   Blows traded — olm woman spearman vs stray kitten (137), Spearmaster vs
+   olm woman spearman (129), champion vs olm woman spearman (108), and 39
+   other pairings.
+The champion stabs the olm woman spearman in the lower body with his
+(steel spear) and it is mostly cut away from the rest of the torso!
+```
+
+The roster is the part worth reading. Reports carry no unit ids (see
+[Gotchas](../GOTCHAS.md)), so combatants are read from DF's own wording and pairings are
+unordered — "A struck B" and "B struck A" are one fight, not two. It's
+also where the story usually is: a fort's 3,834 strike reports are only 67
+pairings, and lines like *militia commander vs Spearmaster (186)* are a
+mutiny that no single quoted strike would tell you about.
+
+Two knobs in `bard/curate.py`, if a fight reads too thin or too noisy:
+`MAX_QUOTED_BLOWS_PER_BATTLE` and `MAX_COMBATANT_PAIRS`.

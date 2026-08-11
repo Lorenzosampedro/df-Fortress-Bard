@@ -83,6 +83,59 @@ If it fails here, nothing else in this file matters.
 
 ---
 
+## Repo flattened — `LOG_DIR` moved (NEW, unrun)
+
+The repo was flattened on **2026-08-11**: everything under
+`df-Fortress-Bard/df-fortress-logger/` moved up to `df-Fortress-Bard/`. So
+`LOG_DIR` in `fortress_logger_common.lua` changed, and **DFHack was running
+at the time** — the session open then kept writing to the old path, and the
+old `logs/raw/session_Dangledmines_425.jsonl` could not be moved with it.
+
+- [x] `dfhack-config/script-paths.txt` points at the new
+      `.../df-Fortress-Bard/dfhack_script` (no `df-fortress-logger` segment)
+      — done 2026-08-11, verified all 7 `.lua` files resolve under it, and
+      that no stale symlink or copy in `hack/scripts/` can shadow them
+- [x] `df-Fortress-Bard/df-fortress-logger/` emptied — the two stranded logs
+      were recovered (see below)
+- [ ] **DFHack restarted**, so both the script path and the new `LOG_DIR` are
+      read. Neither takes effect until then.
+- [ ] a **new** session file appears in `df-Fortress-Bard/logs/raw/` on world
+      load, and grows as you play
+
+**Two logs were stranded in the old folder and had to be recovered by hand**,
+because the DFHack process running at the time had already read the old
+`LOG_DIR` at load and kept writing there:
+
+- `session_Dangledmines_425.jsonl` (19 MB, 68,570 lines) — moved intact,
+  byte count and line count checked on both sides.
+- `session_The_Portentous_Domain.jsonl` — a **second file of the same name**
+  appeared in the old folder after the first had already been moved, since
+  the logger recreated the path it could no longer see. Same fort
+  (`fort_entity_id` 425, save `region4`); 15 lines in the moved copy ending
+  spring 118, 2 lines in the stranded one ending winter 118. Concatenated
+  in that order, which is exactly what would have been on disk had the file
+  never moved, and re-checked: 17 lines, all parsing as JSON.
+
+The general lesson, worth keeping: **`LOG_DIR` is read once at script load,
+so editing it while DF is running changes nothing and silently splits the
+log across two paths.** Close the game before moving the log directory.
+
+**There is deliberately no `verify_playtest` assertion for this**, unlike
+every other Lua change. That tool reads the newest log *in* `logs/raw`, so if
+`LOG_DIR` were wrong it would have nothing to read at all — the check would
+have to be "did this tool find anything", which is every other check's
+precondition rather than a claim of its own. The script also prints
+`LOG_DIR does not exist or is not a directory` at load time if the path is
+bad, which is a louder and earlier signal than a post-hoc assertion.
+
+The failure mode to actually watch for is subtler than a missing directory:
+the old path **still exists** until you delete it, so a stale
+`script-paths.txt` would load a stale copy of the scripts writing to a stale
+folder, and everything would look completely normal. Deleting the old folder
+is what makes that impossible rather than merely unlikely.
+
+---
+
 ## Phase 8 — artifacts
 
 Needs **an artifact to be created** during the session. A strange mood is

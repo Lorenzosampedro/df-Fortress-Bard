@@ -57,9 +57,10 @@ DFHack-based Dwarf Fortress session journal logger. Captures broad fort events
   lines before being split, at which point the history was drowning the
   plan. Read `IMPLEMENTED.md` when reworking an existing feature; don't
   load it to start something new.
-- Update README.md (and the root README if relevant) whenever a major
-  feature or change lands — new event types, changed log format/envelope,
-  new setup steps, etc. Keep it in sync rather than letting it drift.
+- Update the docs whenever a major feature or change lands — new event
+  types, changed log format/envelope, new setup steps, etc. Keep them in
+  sync rather than letting them drift. Almost always that means a page under
+  `docs/` (see Repo layout for which), not README.md.
 - After a major feature or change lands, suggest Lorenzo run `/session-report`
   to log what happened and why to Notion — don't run it yourself, just
   mention it's available.
@@ -109,6 +110,13 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   The whole folder is installed into a DFHack install's script path
   (symlinked, copied, or registered in `script-paths.txt` — see README).
 - `logs/raw/` — one `.jsonl` per fort session; gitignored except `.gitkeep`.
+- `README.md` — the GitHub landing page: pitch, sample output, quickstart,
+  and a map of `docs/`. Deliberately short. The detail it used to hold now
+  lives in `docs/`, split by audience question: `events.md` (every event type
+  and payload field), `setup.md` (installing into DFHack), `analysis.md` (the
+  pandas ingestion API), `bard.md` (the terminal app), `testing.md`,
+  `status.md` (the phase log). When a feature lands, update the docs page it
+  belongs to — the README only changes if the pitch or quickstart changes.
 - `plan.md` — live work only. `IMPLEMENTED.md` — the archive of shipped
   phases, including the alternatives that were rejected and why. Read the
   archive when reworking an existing feature, not to start new work.

@@ -24,7 +24,7 @@
 -- repo), so this can't be resolved automatically from the script's own
 -- location -- set it once for your machine. Forward slashes work fine
 -- on Windows.
-LOG_DIR = 'C:/Users/LENOVO/Documents/GitHub/df-Fortress-Bard/df-fortress-logger/logs/raw'
+LOG_DIR = 'C:/Users/LENOVO/Documents/GitHub/df-Fortress-Bard/logs/raw'
 
 -- Standard DF calendar: 12 months/year (0-11), 3 months per season.
 SEASON_NAMES = {

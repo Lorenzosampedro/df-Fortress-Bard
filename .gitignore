@@ -1,0 +1,36 @@
+# Session logs (raw JSONL is generated per fort session, not checked in).
+#
+# The `**/` matters. A gitignore pattern containing a slash is anchored to
+# this file's own directory, so a plain `logs/raw/*.jsonl` stops covering a
+# log the moment it sits one level deeper than expected. That is not
+# hypothetical: flattening this repo left a 19 MB live session log stranded
+# in the old folder (DFHack had it open and it could not be moved), and it
+# was staged as a new file on the next `git add -A`.
+**/logs/raw/*.jsonl
+
+# Creature raw dumps (dump-creature-raws): generated per world, and the
+# ids inside are only valid for the raws that world loaded, so they're
+# machine/save-specific rather than something to share.
+**/logs/raw/creature_raws_*.json
+
+# The Bard's exported liner notes / prompts (regenerated from the logs)
+**/logs/bard/
+
+# Jupyter
+.ipynb_checkpoints/
+analysis/notebooks/.ipynb_checkpoints/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Local-only personal/career context (not for the public repo)
+memory.md
+
+# OS
+.DS_Store
+Thumbs.db

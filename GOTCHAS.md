@@ -5,6 +5,32 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **A DFHack command's name is its file path relative to a script *root*, so
+  where you install this folder changes what the player has to type.** DFHack
+  joins the typed command onto each script directory in turn — *"if `teleport`
+  is run, these folders are searched in order for `teleport.lua`"*
+  ([Core: Custom script paths](https://docs.dfhack.org/en/stable/docs/Core.html)).
+  Registering `dfhack_script/` in `script-paths.txt` makes *it* a root, so the
+  command is `fortress-logger`. Symlinking or copying it to
+  `hack/scripts/df-fortress-logger/` leaves the root at `hack/scripts/`, so
+  the same script becomes `df-fortress-logger/fortress-logger`. The repo's own
+  `gui/bard` is the proof of the rule: it is only `gui/bard` because
+  `gui/bard.lua` sits one level under a root.
+  - **The failure is quiet and total.** The name that matters most is the one
+    in `dfhack-config/init/onMapLoad.init`. A wrong name there means the
+    logger never starts — not degraded capture but **zero** capture for the
+    session, announced by a single console line the player has no reason to
+    be looking at.
+  - **The README's setup Options B and C documented the short names**, which
+    would have been wrong for anyone who followed them. It went unnoticed
+    because this project's author uses Option A. Fixed in `docs/setup.md`
+    on 2026-08-11 with an explicit A-vs-B/C command table. Reasoned from the
+    documented search rule and from `gui/bard` demonstrably working —
+    **not** tested, since nobody has installed this via B or C.
+  - The tempting workaround — copying the `.lua` files loose into
+    `hack/scripts/` so the short names work — is worse: a DFHack update can
+    overwrite or delete them.
+
 - **`unit.pos.z` is a raw map index, NOT the elevation DF's UI shows.** The
   conversion is `elevation = z + world.map.region_z - 100`, where the 100 is
   DF v50's reported-elevation offset. Both halves are cited in DFHack's own
