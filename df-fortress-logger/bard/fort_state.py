@@ -7,16 +7,25 @@ event-driven by design — it captures *change* well and *current state* not at
 all. This module is the third view, built from census events the Lua script
 sweeps rather than from things that happened.
 
-It has exactly one section so far: the cemetery. That is deliberate. A
-container designed in the abstract is a guess; a container with one real
-occupant in it has already been told something by the occupant.
+It began with exactly one section — the cemetery — deliberately, because a
+container designed in the abstract is a guess and a container with one real
+occupant in it has already been told something by the occupant. The museum
+is the second, and what it says about the shape is that sections do not
+stack into one long page: they sit side by side as sub-tabs, and **each
+carries its own census date**, because the slab sweep and the artifact
+sweep are separate sweeps that succeed at different moments.
 
 Presentation only. Everything here reads the structures `ingest` builds and
 composes text — no joining, no classifying, so the wording stays revisable
-against logs already on disk.
+against logs already on disk. The artifact formatters are `curate`'s own,
+called rather than reimplemented, so the museum and the liner notes can
+never disagree about how one object reads.
 """
 
-from bard.curate import _fmt_unit_death, _pluralize, _who
+from bard.curate import (
+    _fmt_unit_death, _improvement_clauses, _join, _pluralize, _scene_lines,
+    _who,
+)
 
 
 # A slab may be engraved and erected for someone the log never saw die: a
@@ -152,7 +161,7 @@ def render_cemetery(cemetery):
         the ledger what the log knows, and the stone cannot
     """
     graves = cemetery.get("graves") or []
-    lines = ["── The Cemetery " + "─" * 50]
+    lines = _section_heading("The Cemetery", cemetery.get("as_of"))
     if not graves:
         lines += [
             "",
@@ -201,6 +210,169 @@ def render_cemetery(cemetery):
     return lines
 
 
+def _section_heading(title, as_of):
+    """A section's rule, and the date its census was taken.
+
+    Dated per SECTION rather than per page, which the museum is what forced:
+    the slab sweep and the artifact sweep are separate sweeps that succeed at
+    different moments, so one shared "as of" would be right for at most one
+    of them. A state panel that hides when it was taken quietly ages into a
+    lie, and a panel that dates itself from someone else's sweep is worse —
+    it ages into a lie while looking careful.
+    """
+    lines = [f"── {title} " + "─" * max(4, 64 - len(title))]
+    if as_of and as_of.get("season") and as_of.get("year") is not None:
+        lines.append(f"  Census taken {as_of['season']} {as_of['year']}.")
+    return lines
+
+
+def render_museum(museum):
+    """The museum section, as lines.
+
+    Four registers per piece, which never compete — the same discipline as a
+    grave, one register wider because an object has a body as well as a voice:
+
+        the name    ours, from DF's own readable description
+        the object  DF's facts (material, decorations), our sentence
+        the scene   DF's own art prose, its voice
+        the ledger  what the log knows, and the object cannot say
+
+    The object register is missing on most pieces and that is not a gap to
+    apologise for: material and decorations come from `artifact_creation`,
+    which only fires for what the fort was seen to make. An acquired piece
+    genuinely has nothing to show but its engraving, and the absence is
+    itself the signal that it came from elsewhere.
+    """
+    pieces = museum.get("pieces") or []
+    lines = _section_heading("The Museum", museum.get("as_of"))
+    if not pieces:
+        lines += [
+            "",
+            "  No artifact has been seen in this fort.",
+            "  They arrive with a strange mood, in trade, or on a migrant's",
+            "  back; the next daily sweep will read whatever is here.",
+        ]
+        return lines
+
+    lines.append("")
+    # "have been seen", not "are held". The sweep suppresses re-emission
+    # within a session, so unlike a slab an artifact that was stolen or
+    # traded away goes on appearing -- see ingest.build_museum. The header
+    # is where that limit gets stated, in the sentence a reader starts on.
+    lines.append(f"  {_count(len(pieces), 'work')} "
+                 f"{'has' if len(pieces) == 1 else 'have'} been seen in this "
+                 "fort.")
+    made = museum.get("made_here", 0)
+    if made:
+        # One sentence per line, never hand-wrapped. The TUI wraps to the
+        # pane and a hand-broken line gets wrapped a second time, which
+        # produced "or made here / before the / logger ran." on a real
+        # screen -- pre-wrapping fights the layout instead of helping it.
+        lines.append(f"  {made} the fort was seen to make; "
+                     f"{museum.get('acquired', 0)} arrived some other way.")
+        lines.append("  Those came with a migrant, out of a caravan, or were "
+                     "made here before the logger ran.")
+    unread = museum.get("unread", 0)
+    if unread:
+        lines.append(
+            f"  {unread} {'carries' if unread == 1 else 'carry'} an engraving "
+            "no sweep has managed to read."
+        )
+
+    for work in pieces:
+        lines.append("")
+        lines.append(f"  ✦ {_work_name(work)}")
+        body = _object_line(work)
+        if body:
+            lines.append(f"    {body}")
+        # curate's own renderer, on rows shaped the way it expects. It also
+        # drops repeats: two ART_IMAGE improvements can be different images
+        # that depict the same subject, and printed twice they read as a bug.
+        #
+        # Re-indented to 4, because curate's lines carry the 3-space inset
+        # that hangs them under an artifact's line in the liner notes. Left
+        # alone, the scene sat one column left of the object and the ledger
+        # above and below it, which reads as a broken list rather than as
+        # three registers of one plaque.
+        for scene in _scene_lines([{"payload": payload}
+                                   for payload in work.get("scenes") or []]):
+            lines.append(" " + scene)
+        ledger = _ledger(work)
+        if ledger:
+            lines.append(f"    {ledger}")
+
+    return lines
+
+
+def _work_name(work):
+    """What to call the object.
+
+    DF's own `getReadableDescription`, which for an artifact returns its name
+    and nothing else (see GOTCHAS) — "Eshomumer, Silentblush (Shield)". Both
+    streams carry it, so an id only surfaces for a piece logged before the
+    sweep wrote names, where there is nothing to recover it from: the object
+    is in the game, not in the log.
+    """
+    name = work.get("name")
+    if name and str(name) != "nan":
+        return str(name)
+    item_id = work.get("item_id")
+    return f"artifact #{item_id}" if item_id is not None else "an artifact"
+
+
+def _object_line(work):
+    """Material and decorations, as the sentence `curate` already builds.
+
+    Reuses `_improvement_clauses` outright rather than re-deriving it, which
+    is what keeps a crown from reading one way in the liner notes and another
+    on its own plaque. DF stores these as facts and generates the prose into
+    a UI buffer no hook can read, so the sentence is composed here — see
+    curate's note above `_IMPROVEMENT_CLAUSES`.
+    """
+    material = work.get("material")
+    clauses = _improvement_clauses(work.get("improvements"))
+    if material and clauses:
+        return f"Made of {material}, {_join(clauses)}."
+    if material:
+        return f"Made of {material}."
+    if clauses:
+        return f"It is {_join(clauses)}."
+    return None
+
+
+def _ledger(work):
+    """What the log knows that the object does not say.
+
+    Lowercase and dot-separated, the same register the cemetery's ledger
+    uses and for the same reason: the object is the fort's voice, this is the
+    record's, and the two must not look like they are competing.
+
+    Says as little as it can get away with. "This fort never logged its
+    making" is true of 23 of 29 real pieces, and printed on each of them it
+    stops being information and becomes a drone — the header already said how
+    many arrived some other way, and the *absence* of the object line says
+    which ones. So an acquired piece gets its engraving's date alone.
+    """
+    if work.get("made_here"):
+        parts = [f"made here · {work.get('made_season')} {work.get('made_year')}"
+                 if work.get("made_season")
+                 else f"made here · year {work.get('made_year')}"]
+        if work.get("maker"):
+            parts.append(f"by {work['maker']}")
+        if work.get("no_engraving"):
+            # A fact about the object, not about our reading of it: this
+            # piece carries no ART_IMAGE improvement at all. Only sayable
+            # because a creation row lists every improvement.
+            parts.append("bears no engraved scene")
+        return " · ".join(parts)
+
+    if work.get("unread"):
+        return "its engraving has not been read yet"
+    if work.get("engraved_year") is not None:
+        return f"engraved in year {work['engraved_year']}"
+    return None
+
+
 def _grave_name(grave):
     """Who the stone is for.
 
@@ -230,22 +402,39 @@ def _count(number, noun):
     return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
-def render(cemetery, label):
-    """The whole State of the fort view as text.
+def render_page(section_lines, label):
+    """One section under the view's own heading — what a sub-tab shows.
 
-    One section today. New sections append here rather than nesting, and
-    each is expected to carry its own "as of" date: a census is only ever a
-    statement about the moment it was taken, and a panel that hides that
-    quietly ages into a lie.
+    The heading repeats on every sub-tab on purpose. A section is reachable
+    on its own (`--fort` prints them, the TUI shows one at a time, either can
+    be copied out), and a page of graves that does not say which fort or over
+    what span is a page that means nothing once it leaves the screen.
+
+    The census date is NOT here: it belongs to the sweep that produced the
+    section, not to the view. See `_section_heading`.
     """
     heading = f"State of the fort — {label}"
-    lines = [heading, "═" * len(heading)]
+    return "\n".join([heading, "═" * len(heading),
+                      "Fort-wide, every session in this log.", ""]
+                     + list(section_lines))
 
-    as_of = cemetery.get("as_of")
-    scope = "Fort-wide, every session in this log."
-    if as_of and as_of.get("season") and as_of.get("year") is not None:
-        scope += f"  Census taken {as_of['season']} {as_of['year']}."
-    lines += [scope, ""]
 
-    lines += render_cemetery(cemetery)
-    return "\n".join(lines)
+def render_cemetery_page(cemetery, label):
+    return render_page(render_cemetery(cemetery), label)
+
+
+def render_museum_page(museum, label):
+    return render_page(render_museum(museum), label)
+
+
+def render(cemetery, label, museum=None):
+    """The whole State of the fort view as text — every section, in order.
+
+    What `--fort` prints, and what the TUI splits across sub-tabs. `museum`
+    is optional so a caller holding only a cemetery still renders, which is
+    the shape every call site had before the museum existed.
+    """
+    sections = list(render_cemetery(cemetery))
+    if museum is not None:
+        sections += [""] + list(render_museum(museum))
+    return render_page(sections, label)

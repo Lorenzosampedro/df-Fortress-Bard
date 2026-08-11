@@ -125,6 +125,31 @@ pipeline; add an entry here immediately whenever a new one turns up.
   the question spans sessions and cannot be answered inside one. Key it on
   ticks rather than row identity — `to_dict("records")` builds fresh dicts
   each call, so the same row is not the same object twice.
+- **Old `artifact_image` rows carry no `improvement` key at all, so you
+  cannot key anything on it and expect full coverage.** Before phase 11 the
+  payload was per-item rather than per-scene, and a `-1` image id was
+  reported as `lookup_raised` (phase 10) rather than `no_image_id` — so a
+  phase-10 unresolved row is `{item_id, image_id: -1, image_subid: -1,
+  resolved: false, unresolved_reason: "lookup_raised"}` and nothing more.
+  Two of them sit on Dangledmines' item 141193, an artifact whose scenes all
+  read fine. The trap is that `payload.get("improvement")` returns `None`,
+  which is a perfectly valid dict key, so an index built on it silently gets
+  a `None` bucket that can never be matched against the resolved rows which
+  later superseded those placeholders. `build_museum` therefore treats
+  unresolved rows as evidence of an unread engraving *only when nothing on
+  the object ever resolved* — coarser, and true for every vintage. Any new
+  consumer of `artifact_image` has to make the same choice, since these rows
+  cannot be backfilled: the ids they were missing are in the game, not the
+  log.
+- **An artifact created in an abandoned branch still appears in the museum,
+  and that is correct.** Item 141193 has an `artifact_creation` event that
+  `load_timeline` filters out as a discarded playthrough, while the daily
+  sweep read the same object's engraving in the kept branch. So the fort has
+  the artifact but was never seen making it, and it renders as an acquired
+  piece dated by its engraving rather than as one of the fort's own works.
+  This is why `build_museum` is a union of two streams rather than a lookup
+  keyed on creation: expect artifact counts from the two streams to disagree
+  on any fort that has been reloaded, and do not "fix" it.
 - **`body_part_status.missing` is set on EVERY part of EVERY corpse — it is
   not "this part was severed".** Measured on the Dangledmines log: 4,692
   `missing` flags across 78 deaths carrying `damaged_parts`, exactly one per

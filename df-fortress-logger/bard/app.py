@@ -30,6 +30,7 @@ from textual.screen import ModalScreen
 from analysis.ingest import (
     build_artifact_scene_reads,
     build_cemetery,
+    build_museum,
     build_report_attribution,
     build_survival_table,
     build_unit_names,
@@ -189,10 +190,15 @@ class BardApp(App):
         border: round #7a6a4f;
     }
 
-    #liner-notes, #fort-state {
+    #liner-notes, #fort-cemetery, #fort-museum {
         padding: 1 2;
         color: #d8c9a3;
     }
+
+    /* The nested sub-tabs sit inside a pane that already has the #panes
+       border, so they carry none of their own -- two nested rounded boxes
+       read as a rendering fault rather than as a hierarchy. */
+    #state-tabs { border: none; }
 
     /* Charts claim their own width (see chart_width) and the container
        pans across them, rather than every chart squashing to fit. */
@@ -247,6 +253,7 @@ class BardApp(App):
         self.dataframes = {}
         self.survival = None
         self.cemetery = {}
+        self.museum = {}
         self.current_text = ""
 
     def _source_for(self, log_path):
@@ -283,9 +290,21 @@ class BardApp(App):
                 # the Lua's sweep events rather than from things that
                 # happened, because the logger is event-driven by design and
                 # therefore captures change well and state not at all.
+                #
+                # Sub-tabs rather than one long page. The cemetery alone
+                # scrolled fine; a second section of comparable length turns
+                # the view into a document you have to travel through to
+                # reach half of it, and the two answer different questions.
+                # They are also dated by different sweeps, so stacking them
+                # under one "as of" would have made one of the dates a lie.
                 with TabPane("State of the fort", id="tab-state"):
-                    with VerticalScroll(id="state-scroll"):
-                        yield Static(id="fort-state")
+                    with TabbedContent(id="state-tabs"):
+                        with TabPane("The Cemetery", id="tab-cemetery"):
+                            with VerticalScroll(id="cemetery-scroll"):
+                                yield Static(id="fort-cemetery")
+                        with TabPane("The Museum", id="tab-museum"):
+                            with VerticalScroll(id="museum-scroll"):
+                                yield Static(id="fort-museum")
         yield Footer()
 
     # -- data ------------------------------------------------------
@@ -341,6 +360,7 @@ class BardApp(App):
             # census describes the fort's CURRENT state, and the sweeps that
             # establish it are spread across every sitting that ever ran.
             self.cemetery = build_cemetery(timeline)
+            self.museum = build_museum(timeline)
             self.dataframes = load_sessions(
                 files, include_abandoned=self.unremembered)
             self.survival = build_survival_table(
@@ -417,9 +437,14 @@ class BardApp(App):
     def _build_fort_state(self):
         # rich Text rather than markup, same as the liner notes: DF's own
         # strings carry brackets Textual would try to parse -- and a
-        # tombstone's text is DF's, verbatim.
-        self.query_one("#fort-state", Static).update(
-            Text(fort_state_module.render(self.cemetery, self.source["label"]))
+        # tombstone's epitaph and an artifact's engraving are both DF's,
+        # verbatim.
+        label = self.source["label"]
+        self.query_one("#fort-cemetery", Static).update(
+            Text(fort_state_module.render_cemetery_page(self.cemetery, label))
+        )
+        self.query_one("#fort-museum", Static).update(
+            Text(fort_state_module.render_museum_page(self.museum, label))
         )
 
     def _show_session(self, index):
@@ -453,6 +478,16 @@ class BardApp(App):
         if event.list_view.id == "sessions" and event.list_view.index is not None:
             self._show_session(event.list_view.index)
 
+    # Which scroller owns the arrow keys once a given pane is showing.
+    # "State of the fort" is not in here because it is no longer a pane with
+    # content of its own -- it holds sub-tabs, and the answer depends on
+    # which one of those is open. See _focus_pane.
+    _PANE_FOCUS = {
+        "tab-data": "#charts",
+        "tab-cemetery": "#cemetery-scroll",
+        "tab-museum": "#museum-scroll",
+    }
+
     def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated):
         """Hand the arrow keys to whatever the open tab is showing.
 
@@ -460,10 +495,23 @@ class BardApp(App):
         so on the Data tab the arrows changed the selected session instead of
         moving around the charts. On the notes tab picking a session *is* the
         navigation, so focus goes back to the list there.
+
+        This now fires for the nested TabbedContent as well as the outer one,
+        and the two need opposite treatment: activating an inner sub-tab
+        names its own scroller, while activating "State of the fort" from
+        outside names a pane that holds no content at all -- so that case has
+        to be forwarded to whichever sub-tab is currently open, or the arrow
+        keys would silently keep driving the session list.
         """
-        target = {"tab-data": "#charts",
-                  "tab-state": "#state-scroll"}.get(event.pane.id, "#sessions")
-        self.query_one(target).focus()
+        self._focus_pane(event.pane.id)
+
+    def _focus_pane(self, pane_id):
+        if pane_id == "tab-state":
+            active = self.query_one("#state-tabs", TabbedContent).active
+            # `active` is empty until the nested tabs have mounted, which is
+            # the case on the very first activation.
+            pane_id = active or "tab-cemetery"
+        self.query_one(self._PANE_FOCUS.get(pane_id, "#sessions")).focus()
 
     # -- actions ---------------------------------------------------
 

@@ -207,27 +207,43 @@ in phase 6 that has never been tested.
 
 ---
 
-## Next — "State of the fort" (tab exists, one section in it)
+## Next — "State of the fort" (two sections, room for more)
 
-**The cemetery shipped 2026-08-10** as its first and only occupant — see
-`IMPLEMENTED.md` for the spec, the decisions and what reading the output
-changed. The tab is real now: fort-wide, fed by census sweeps rather than
-events, reachable as the third TUI tab or `python -m bard --fort`.
+**The cemetery shipped 2026-08-10**, and **the museum the same day**, at
+which point the tab became a tab *of* tabs — see `IMPLEMENTED.md` (phases 13
+and 14) for both specs, the decisions and what reading the output changed.
+Fort-wide, fed by census sweeps rather than events, reachable as the third
+TUI tab or `python -m bard --fort`.
 
-That was the point of building it narrow. What the one occupant has already
-taught, worth applying to whatever goes in next:
+What the two occupants have taught, worth applying to whatever goes in next:
 
-- **A census section has to be dated.** "As of autumn 425" is not a nicety;
-  a state panel that hides when it was taken quietly ages into a lie.
+- **A census section has to be dated, and dated by its OWN sweep.** The
+  cemetery alone made this look like a page-level fact; the museum proved it
+  is a section-level one, since the slab sweep and the artifact sweep
+  succeed at different moments and one shared "as of" would be right for at
+  most one of them.
+- **Sections do not stack, they sit side by side.** One section scrolled
+  fine. Two of comparable length turn the view into a document you have to
+  travel through to reach half of. Sub-tabs from here on.
 - **Re-emitting the whole census every sitting is right**, and needs none of
   the machinery `artifact_image` needed, because nothing narrates it
   chronologically. Newest row per id, and "still standing" comes free.
+  **But only where the sweep actually re-emits** — the artifact sweep
+  suppresses re-emission within a session, so the museum gets no equivalent
+  of "still standing" and must not imply one.
 - **Resolve every id to a readable string in Lua**, at capture. A section
   that degrades to "historical figure #3497" has not degraded, it has
   broken.
 - **The line worth building a section around is the one that joins two
   streams** — *"81 dwarves have died here; 7 are named in stone"* is the
-  cemetery, and it needed a field on `unit_death` to exist at all.
+  cemetery, and it needed a field on `unit_death` to exist at all. The
+  museum's is *"6 the fort was seen to make; 23 arrived some other way"*,
+  and it needed no new field at all: the join was already on disk between
+  `artifact_creation` and the daily sweep, unnoticed.
+- **A section's ledger should say as little as it can.** "This fort never
+  logged its making" is true of 23 of 29 works and, printed on each, stops
+  being information. Put the count in the header; let absence carry the
+  rest.
 
 Still open for the tab: what else belongs in it. Candidates worth costing
 before choosing — the fort's rooms and their quality, the stockpile/food

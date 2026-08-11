@@ -1549,3 +1549,182 @@ Re-keyed on DF giving the unit a personal name, which splits the real data
 cleanly (3 of 3 named carried an id, 6 of 6 anonymous did not). See GOTCHAS.
 
 ---
+
+## Phase 14 — The Museum, and the tab becomes tabs (SHIPPED 2026-08-10)
+
+**Question it answers:** what has this fortress made, and what has it come
+to hold? The cemetery says who the fort lost; this says what it produced —
+the other half of a fort's estate.
+
+**Structure change.** "State of the fort" stops being one page and becomes
+a page with sub-tabs, the first two being **The Cemetery** (moved
+unchanged) and **The Museum** (new). This is the container question the
+cemetery deliberately left open — it was built narrow so that a second
+occupant would be the thing that told us the shape, rather than a guess.
+The second occupant says: sections do not stack, they sit side by side, and
+**each carries its own census date**, because the slab sweep and the
+artifact sweep are separate sweeps that succeed at different moments.
+
+**No Lua.** This phase writes no DFHack code and adds nothing to VERIFY.md.
+Every fact below comes from `artifact_creation` and `artifact_image`, which
+the daily sweep (`sweep_artifact_images`, phases 8/11) already writes. The
+whole phase is Python over events already on disk — which is why the sample
+below is *real output from `session_Dangledmines_425.jsonl`*, not a mockup.
+
+**What the reader will see** (real, 29 works, abridged in the middle):
+
+```
+State of the fort — Dangledmines
+════════════════════════════════
+Fort-wide, every session in this log.  Census taken autumn 118.
+
+── The Museum ───────────────────────────────────────────────────
+
+  29 works have been seen in this fort.
+  6 the fort was seen to make; 23 arrived some other way — carried
+  by a migrant, bought from a caravan, or made here before the logger ran.
+
+  ✦ Gimtimnär Kogsak Atot, Twisttapered the Palisade of Chopping (Figurine)
+     It bears the thick crescents.
+    engraved in year 102
+
+  ✦ Shuthrazleshal, Ectomourned (Etom)
+     It bears the stoat.
+     It bears Rakust Treatybrim and the dwarves — Rakust Treatybrim is
+       surrounded by the dwarves. It commemorates an event of the year 97.
+    engraved in year 105
+
+  ✦ Irid Rirnöl, The Rhythm of Respect (Otel)
+     It bears Geshud Relicecru and Tulon Lancedorgans — Geshud Relicecru is
+       making a plaintive gesture and Tulon Lancedorgans is striking a
+       menacing pose. It commemorates a death in the year 100.
+    engraved in year 109
+
+  ✦ Eshomumer, Silentblush (Shield)
+    Made of llama leather, encircled with bands of horse leather, encrusted
+    with pear wood, encrusted with llama bone, encrusted with olivine, hung
+    with rings of citrine, encircled with bands of pecan wood, encrusted
+    with pyrite and encrusted with peach wood.
+     It bears the two point cut gems.
+    made here · spring 117
+
+  ✦ Borik Koman, The Trench of Spreading (Shoe)
+    Made of cave spider silk, covered in cave spider silk, threaded with
+    cave spider silk, ... and menacing with spikes of almandine.
+    made here · autumn 117 · bears no engraved scene
+
+  ✦ Stibmergigin Debbenevost, Shoreflies the Cheerful Sect (Crown)
+    Made of silver, encircled with bands of pecan wood, encrusted with llama
+    leather, menacing with spikes of bayberry wood, menacing with spikes of
+    prase, menacing with spikes of llama bone and encrusted with llama bone.
+     It bears the thin cross.
+     It bears Dîshmab Scalecopper and the blood gnats — Dîshmab Scalecopper
+       is surrounded by the blood gnats and Dîshmab Scalecopper looks
+       terrified.
+    made here · spring 118
+```
+
+**Four registers per piece**, the same discipline as a grave, and for the
+same reason — they must never compete to say the same thing:
+
+| register | whose voice | source |
+|---|---|---|
+| the name | ours | `description` / image `name` |
+| the object | DF's facts, our sentence | `material` + `improvements` |
+| the scene | DF's own art prose | `elements` / `properties` |
+| the ledger | what the *log* knows | envelope year/season |
+
+**Reuses `curate`, does not reimplement it.** `_improvement_clauses`,
+`_fmt_artifact_image` and `_scene_lines` are called as they stand, so the
+Museum and the liner notes can never disagree about how an artifact reads —
+the composition failure `test_account_snapshot` exists to catch.
+
+**Ordering:** oldest first, one chronological walk, exactly like the
+cemetery. A made-here piece is dated by its `artifact_creation` envelope; an
+acquired one by the earliest `image_year` on it. Undated sorts last — unknown
+is not ancient. This mixes made and acquired works in one list on purpose:
+the fort's holdings are one collection, and it puts pieces older than the
+fort itself (year 102, against an embark around 117) at the front, which is
+the true and more interesting fact.
+
+**Refuses to say:**
+- **"currently held".** Unlike a slab — where re-emission every sweep makes
+  "still standing" free — `artifact_image_seen` suppresses re-emission
+  within a session, so an artifact stolen, traded or melted does *not* stop
+  appearing. The Museum reports what the log has *seen*, and the header says
+  so in those words.
+- **the engraving's quality.** All 328 real scenes on this fort report
+  `Masterful`; a field with one value is praise the game did not intend.
+- **the artist.** `artist_hf_id` is `-1` on all 328. The maker of a
+  *made-here* piece is attempted (`creator_hf_id` against the same hf→name
+  map the cemetery builds from deaths and slabs) and simply omitted when it
+  misses — which will be most of the time, since makers are usually alive
+  and only the dead have a name in this log.
+- **which element a property acts on.** Properties relate elements by index
+  and this project deliberately does not resolve that (`curate`'s existing
+  rule); the em-dash join is kept.
+- **"an engraving we could not read"** where the piece simply has none.
+  Measured: the Shoe has *zero* `ART_IMAGE` improvements. Reported as
+  `bears no engraved scene`, which is a fact about the object. A piece with
+  unresolved image rows and no resolved one gets the *other* sentence.
+
+**Unverifiable until playtest:** nothing. No Lua changes.
+
+### What building it changed
+
+The spec above was agreed before any code, and survived — but four things
+were only visible once the real 29-work render existed, three of which no
+unit test could have reached.
+
+1. **Every header line was hand-wrapped, and the TUI wrapped it again.**
+   Pre-wrapping at 72 columns produced, on a real screen, *"carried by a
+   migrant, bought from a caravan, or made here / before the / logger
+   ran."* One sentence per line now; the layout does the wrapping. This is
+   the same class of defect as phase 9's — a function doing exactly what it
+   was told, composing into something nobody would want to read.
+2. **Scene lines hung one column left of everything around them.**
+   `curate._fmt_artifact_image` carries a 3-space inset that hangs a scene
+   under an artifact in the liner notes; the museum's object and ledger
+   lines sit at 4. Reused verbatim, the plaque read as a broken list rather
+   than as three registers. Re-indented on use rather than by changing
+   curate, since the liner notes' inset is right for the liner notes.
+3. **Repeats came back the moment `_scene_lines` was not used.** The first
+   draft rendered each scene payload directly and a real braies printed
+   "It bears Medtob Thinaxes." twice. That function already knew — the fix
+   was to call it rather than to re-derive it, which is the whole argument
+   for sharing the formatters.
+4. **Within a year, the fort's own work sorted by name.** A spring crown
+   landed after a summer chain. Only made-here pieces carry a tick, so the
+   tie-break uses it where it exists and acquired pieces — which have no
+   intra-year information at all — sort ahead rather than claiming a
+   position between two works whose order we do know.
+
+**An unplanned interaction with branch detection, and it is correct.** The
+real fort has 7 `artifact_creation` events but the museum reports 6 made
+here. Item 141193 (*Fortunenut the Riddle of Respect*, a bracelet) was
+created in an **abandoned branch** — a playthrough a later reload discarded.
+In the history the fort actually has, it was never made here; but the sweep
+read its engraving in the kept branch, so the object hangs in the museum as
+an acquired piece dated by its engraving. Nothing was written to make that
+happen: `load_timeline` filters the creation event and the union simply
+falls back to what the other stream knows.
+
+**Rejected: keying "unread engraving" off improvement indices.** The obvious
+implementation — an improvement with unresolved rows and no resolved one has
+an unread engraving — is wrong on real data. Phase-10 rows carry no
+`improvement` key at all, because a `-1` image id was misreported as
+`lookup_raised` before phase 11, and two such rows sit on an artifact whose
+scenes all read fine. It would have reported that piece unreadable forever.
+The rule that survives is coarser and true: unresolved rows are evidence of
+an unread engraving only when nothing on the object ever resolved.
+
+**Rejected: naming the maker from `creator_hf_id` as a first-class field.**
+It resolves against the same hf→name map the cemetery builds, which holds
+only the dead — so a living maker, the normal case, gets nothing. Kept as a
+degradable join that renders no maker rather than an id, on the grounds that
+the one time it fires is exactly the piece worth naming: a work whose maker
+the fort later buried, linking the museum to the cemetery.
+
+**No Lua, no VERIFY entry.** The phase read events already on disk, which is
+why every number quoted here is measured rather than projected — and why,
+unusually for this project, there is nothing to check next playtest.

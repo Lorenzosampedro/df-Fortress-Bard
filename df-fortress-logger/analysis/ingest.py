@@ -976,6 +976,171 @@ def build_cemetery(events):
     }
 
 
+def build_museum(events):
+    """Every artifact this fort has been seen to hold, one row per object.
+
+    The cemetery's sibling, and built for the same reason: the fort's estate
+    has two halves, who it lost and what it made. Whole-fort for the same
+    reason too -- a collection is a statement about the fort's current state
+    and the sweeps that establish it are spread across every sitting.
+
+    **Two streams, and they cover different populations.** `artifact_creation`
+    fires from `onItemCreated`, so it sees only what was made while the logger
+    ran -- 6 objects on the first real fort -- but sees it in full: material,
+    every decoration, the maker, the exact season. `artifact_image` comes from
+    the daily sweep over `world.artifacts.all`, which reaches the other ~23
+    that arrived by trade, on a migrant's back, or were made here before the
+    logger existed -- but carries only the engraved scene and the object's
+    name. Neither is a superset of the other, so a piece is whatever the union
+    of the two knows about it.
+
+    Returns a dict:
+        pieces      list, oldest first -- the collection as a walk through time
+        as_of       {"year", "season", "tick"} of the newest sweep, or None
+        made_here   how many the fort was actually seen to make
+        acquired    how many arrived some other way
+        unread      how many have an engraving no sweep has managed to read
+
+    **Deliberately NOT a claim about what is here now.** A slab census gets
+    "still standing" for free, because the logger re-emits every standing slab
+    on every sweep and a deconstructed one simply stops appearing. Artifacts
+    do not work that way: `artifact_image_seen` suppresses re-emission within a
+    session, so an artifact stolen, traded away or melted goes on appearing
+    exactly as before. What this builds is what the log has *seen*, and the
+    rendering says so in those words.
+    """
+    empty = {"pieces": [], "as_of": None, "made_here": 0, "acquired": 0,
+             "unread": 0}
+    if events is None or getattr(events, "empty", True):
+        return empty
+
+    rows = events.to_dict("records")
+
+    # hf -> name, from the two streams that carry both. Only the dead are in
+    # here (a death names its historical figure; a slab names its topic), so
+    # this resolves a maker only when the maker has since died -- which is
+    # rare, and exactly the piece worth naming when it happens. Missing is
+    # the normal case and renders as no maker rather than as an id.
+    hf_names = {}
+    for row in rows:
+        payload = row.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        if row.get("event_type") == "unit_death":
+            if schema._present(payload.get("hist_figure_id")) and payload.get("name"):
+                hf_names.setdefault(payload["hist_figure_id"], payload["name"])
+        elif row.get("event_type") == "memorial_slab":
+            if schema._present(payload.get("topic_hf_id")) and payload.get("topic_name"):
+                hf_names.setdefault(payload["topic_hf_id"], payload["topic_name"])
+
+    pieces, newest = {}, None
+
+    def piece(item_id):
+        return pieces.setdefault(item_id, {
+            "item_id": item_id, "name": None, "item_type": None,
+            "material": None, "improvements": None, "made_here": False,
+            "made_year": None, "made_season": None, "maker": None,
+            "_scenes": {}, "_image_years": [], "_unresolved": 0,
+            "_made_tick": None,
+        })
+
+    for row in rows:
+        event_type = row.get("event_type")
+        payload = row.get("payload")
+        if not isinstance(payload, dict):
+            continue
+
+        if event_type == "artifact_creation":
+            entry = piece(payload.get("item_id"))
+            entry["name"] = payload.get("description") or entry["name"]
+            entry["item_type"] = payload.get("item_type")
+            entry["material"] = payload.get("material")
+            entry["improvements"] = payload.get("improvements")
+            entry["made_here"] = True
+            entry["made_year"] = row.get("year")
+            entry["made_season"] = row.get("season")
+            entry["_made_tick"] = row.get("absolute_tick")
+            entry["maker"] = hf_names.get(payload.get("creator_hf_id"))
+
+        elif event_type == "artifact_image":
+            entry = piece(payload.get("item_id"))
+            # The creation row's `description` is the better name (it is the
+            # one the account uses), so the sweep's only fills a gap.
+            if not entry["name"] and payload.get("name"):
+                entry["name"] = payload["name"]
+            if payload.get("resolved"):
+                # Earliest resolved reading per improvement wins, the same
+                # rule curate._index_artifact_scenes applies: every sitting
+                # re-sweeps from scratch, so one scene is read again in every
+                # session it survives into.
+                key = payload.get("improvement")
+                current = entry["_scenes"].get(key)
+                if current is None or row["absolute_tick"] < current["absolute_tick"]:
+                    entry["_scenes"][key] = row
+                if payload.get("image_year") is not None:
+                    entry["_image_years"].append(payload["image_year"])
+            else:
+                entry["_unresolved"] += 1
+            if newest is None or row["absolute_tick"] > newest["absolute_tick"]:
+                newest = row
+
+    collection = []
+    for entry in pieces.values():
+        scenes = entry.pop("_scenes")
+        entry["scenes"] = [scenes[key]["payload"] for key in
+                           sorted(scenes, key=lambda k: (k is None, k))]
+        image_years = entry.pop("_image_years")
+        entry["engraved_year"] = min(image_years) if image_years else None
+
+        # Whether a piece HAS an engraving is only decidable from a creation
+        # row, which lists every improvement. Absent one, "no engraving" is
+        # indistinguishable from "not swept yet" and neither is claimed.
+        improvements = entry["improvements"]
+        entry["no_engraving"] = bool(
+            entry["made_here"] and improvements is not None
+            and not any(isinstance(i, dict) and i.get("type") == "ART_IMAGE"
+                        for i in improvements))
+
+        # Unresolved rows are only evidence of an UNREAD engraving when
+        # nothing on the object ever resolved. Phase-10 rows carry no
+        # `improvement` key at all (a -1 image id was misreported as
+        # `lookup_raised` back then), so they cannot be matched against the
+        # resolved rows that later superseded them -- and on the first real
+        # fort two such rows sit on an artifact whose scenes all read fine.
+        entry["unread"] = bool(entry.pop("_unresolved") and not entry["scenes"])
+
+        # Dated by the fort's own record where it has one, and by the
+        # engraving otherwise. Both are years DF supplied; neither is derived.
+        entry["year"] = entry["made_year"] if entry["made_here"] \
+            else entry["engraved_year"]
+        collection.append(entry)
+
+    # Oldest first, one walk through the collection -- the cemetery's rule.
+    # Undated sorts last rather than to year zero: unknown is not ancient.
+    #
+    # Within a year, made-here pieces sort by the tick they were made, so a
+    # spring crown precedes a summer chain. Both are dated only to the year
+    # otherwise, and an acquired piece has no intra-year information at all,
+    # so it sorts ahead of the fort's own work of that year rather than
+    # claiming a position between two pieces whose order we do know.
+    collection.sort(key=lambda p: (p["year"] is None, p["year"] or 0,
+                                   p["_made_tick"] or 0,
+                                   str(p["name"] or "")))
+    for entry in collection:
+        del entry["_made_tick"]
+
+    made_here = sum(1 for p in collection if p["made_here"])
+    return {
+        "pieces": collection,
+        "as_of": None if newest is None else {
+            "year": newest.get("year"), "season": newest.get("season"),
+            "tick": newest.get("absolute_tick")},
+        "made_here": made_here,
+        "acquired": len(collection) - made_here,
+        "unread": sum(1 for p in collection if p["unread"]),
+    }
+
+
 def build_unit_names(events):
     """`unit_id` -> readable name, from whatever events carry both.
 

@@ -764,6 +764,7 @@ python -m bard --text             # print the curated log, no UI
 python -m bard --text --prompt    # ...wrapped in the LLM prompt template
 python -m bard --text --unremembered   # include discarded playthroughs
 python -m bard --fort             # print the State of the fort view
+                                  #   (cemetery + museum, both sections)
 ```
 
 A terminal app (built with `textual`) that reads the logs and tells you
@@ -796,19 +797,40 @@ event-driven by design, so it captures change well and current state not at
 all; this tab is fed by census sweeps instead — the Lua walks the world once
 per in-game day and records what it finds standing.
 
-It holds one section so far, **the cemetery**: every erected memorial slab,
-oldest death first, each with DF's own engraved text and a line saying what
-the log knows about that death. Deliberately one occupant — a container
-designed in the abstract is a guess, and one real thing in it has already
-taught more than the guess would.
+It holds two sections, each its own **sub-tab**, because they answer
+different questions and are dated by different sweeps — one shared "as of"
+line would have been right for at most one of them.
 
-The line worth watching is *"81 dwarves have died here; 39 are named in
-stone"*. That join is the entire reason `hist_figure_id` is logged on
+**The Cemetery.** Every erected memorial slab, oldest death first, each with
+DF's own engraved text and a line saying what the log knows about that
+death. The line worth watching is *"81 dwarves have died here; 39 are named
+in stone"*. That join is the entire reason `hist_figure_id` is logged on
 `unit_death`: a slab records a historical figure, a death records a unit,
 and without a shared key a grave and its death can never be the same event.
 On the first fort swept it joined **39 of 57 graves**, all 39 cross-checking
 by name — mostly through the `historical_figure.unit_id` bridge, since those
 dwarves died long before `hist_figure_id` was ever logged.
+
+**The Museum.** Every artifact the log has seen, oldest first, each with its
+material and decorations, its engraved scenes in DF's own words, and a line
+saying whether the fort was watched making it. Built from two streams that
+cover different populations and neither of which is a superset of the other:
+`artifact_creation` fires from `onItemCreated`, so it sees only what was made
+while the logger ran — but sees it completely, down to every decoration and
+the exact season. The daily `artifact_image` sweep reaches everything else the
+fort holds, the pieces that arrived by trade, on a migrant's back, or were
+made before the logger existed — but knows only the engraving. A work is
+whatever the union of the two knows. On the first fort: **29 works, 6 the
+fort was seen to make**, and the oldest engraved in year 102, well before the
+embark.
+
+One claim it deliberately refuses to make is *"currently held"*. A slab
+census gets "still standing" for free, because every sweep re-emits every
+standing slab and a deconstructed one simply stops appearing. Artifacts do
+not work that way — `artifact_image_seen` suppresses re-emission within a
+session, so an artifact stolen, traded away or melted goes on appearing
+exactly as before. The header says "have been seen in this fort", and means
+it literally.
 
 Press `u` for **unremembered history**. Loading an older save throws away
 everything played after it, but the append-only log keeps both versions —

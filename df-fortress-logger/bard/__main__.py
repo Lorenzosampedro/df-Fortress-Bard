@@ -51,8 +51,8 @@ def main(argv=None):
     )
     parser.add_argument(
         "--fort", action="store_true",
-        help="print the State of the fort view (the cemetery) instead of "
-             "the session's liner notes",
+        help="print the State of the fort view (the cemetery and the "
+             "museum) instead of the session's liner notes",
     )
     parser.add_argument(
         "--unremembered", action="store_true",
@@ -85,14 +85,21 @@ def main(argv=None):
 
 
 def _print_fort_state(log_path, unremembered=False):
-    """The State of the fort view, fort-wide.
+    """The State of the fort view, fort-wide — every section.
 
     Loads every file belonging to this fort rather than the one path given:
     a census spans sittings, and a fort's history is routinely spread over
     several files (see list_log_sources). Scoping it to one file would show
     whichever graves that file's sweeps happened to see first.
+
+    Prints the sections one after another where the TUI puts them in
+    sub-tabs. Sub-tabs are a navigation answer and stdout has no navigation,
+    so the split would cost the reader a section rather than saving them a
+    scroll.
     """
-    from analysis.ingest import build_cemetery, list_log_sources, load_timeline
+    from analysis.ingest import (
+        build_cemetery, build_museum, list_log_sources, load_timeline,
+    )
     from bard import fort_state
     from pathlib import Path
 
@@ -104,7 +111,8 @@ def _print_fort_state(log_path, unremembered=False):
             break
 
     timeline = load_timeline(files, include_abandoned=unremembered)
-    print(fort_state.render(build_cemetery(timeline), label))
+    print(fort_state.render(build_cemetery(timeline), label,
+                            build_museum(timeline)))
     return 0
 
 
