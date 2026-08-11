@@ -561,7 +561,58 @@ measured in graves per session played.
       genuinely absent for wildlife and livestock, so the check has seen
       nothing.
 
-## Phase 13 — the cemetery (NEW, unrun)
+## Phase 13 — the cemetery (VERIFIED 2026-08-10)
+
+**It works, and the fort had 57 graves waiting.**
+
+```
+[PASS] Phase 13 — memorial slabs found     57 memorial slabs, 57 naming a
+                                           historical figure
+[PASS] Phase 13 — the engraving has text   57/57 stones carry text
+[PASS] Phase 13 — a grave joins a death    4/57 on hist_figure_id, 6 more
+                                           via the unit_id bridge
+```
+
+- [x] **The engraving resolves — and is a biography, not a label.** The one
+      genuine unknown in the phase. `item_slabst.description` holds the
+      whole epitaph: *"In memory of Tulon Kûbukinash / Born 95 / Struck down
+      by the dwarf Zan Perplextombs with a bronze pick in the year 100 /
+      Slayer of Geshud Relicecru / Lover of The Steel of Saffron"*.
+- [x] **DF separates its lines with `" / "`, never a newline.** Zero
+      newlines across 57 stones, up to 379 characters. The first renderer
+      split on newlines alone and printed each epitaph as one enormous line.
+      Fixed, with the real string pinned as a test fixture. **This is the
+      phase's lesson repeating**: the capture was right, the composition was
+      not, and only reading real output showed it.
+- [x] **The ledger line was echoing the stone.** DF's text already names the
+      cause, the killer, the weapon and the year, so restating it underneath
+      was a worse-worded repeat. It now adds only the season and the fact of
+      being in the log. Not a bug a test could have found — both lines were
+      individually correct.
+- [x] **The `unit_id` bridge works, measured 39 of 39.** Over the fort's
+      whole history the Bard joins **39 of 57 graves**, and every one
+      cross-checks by name (the stone's `topic_name` against the death's
+      own `name`). Only 4 join on `hist_figure_id`; the rest are dwarves who
+      died long before that field existed. This was logged as an open
+      question and is now answered yes.
+      - **The verifier under-reports this on purpose.** It grades one log
+        file, while a fort's history is often spread over several — hence
+        `4 + 6` there against `39` in the Bard. Its number is a floor, not
+        a ceiling; `python -m bard --fort` is the real count.
+- [x] **`use_mode` is `PERM` on all 57**, confirming the decision not to
+      filter on it (the type check `df.item_slabst:is_instance` was used
+      instead, since guessing wrong there yields a silently empty cemetery).
+- [ ] **Still unexercised: a grave for someone who died under
+      `logger_version 12+`.** All 57 stones predate it. Memorialise a dwarf
+      who died recently and the `hist_figure_id` count should rise.
+- [ ] **Still unexercised: `Secrets` and shop-sign exclusion.** No stone in
+      this fort was either, so the filter has never had to reject anything.
+      A `Bone Carver Shop` sign appearing as a grave is what failure looks
+      like.
+
+### The original checklist, kept
+
+## Phase 13 — the cemetery (as specced)
 
 Needs **a memorial slab engraved AND built**. Engrave one at a craftsdwarf's
 workshop (`Engrave memorial slab`, pick a dead dwarf), then place and build

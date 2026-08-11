@@ -335,12 +335,25 @@ survival table, not the readable line.
 figure carries the unit it belongs to, and every death ever logged has a
 `unit_id`.
 
-**Nothing in this project has ever seen what `description` contains.**
-`art_description_of` reads that exact field, but only from `onItemCreated`
-behind `item.flags.artifact`, and ordinary memorial slabs are not artifacts
-— so that path has never once fired on a real tombstone. The Bard's
-renderer therefore handles one line, several lines, and empty, and the
-verifier has a check whose FAIL says the engraving is not a usable source.
+**`description` is a whole biography, and DF separates its lines with
+`" / "`, never a newline.** Measured on the first 57 stones ever swept —
+zero newlines, up to 379 characters:
+
+```
+In memory of Tulon Kûbukinash / Born 95 / Struck down by the dwarf Zan
+Perplextombs with a bronze pick in the year 100 / Slayer of Geshud
+Relicecru / Lover of The Steel of Saffron
+```
+
+The shape is stable: `In memory of NAME / Born YEAR / <how they died> in the
+year YEAR / <roles and deeds> / <preferences and relationships>`. Nothing
+had ever read one of these before — `art_description_of` reads the same
+field but only from `onItemCreated` behind `item.flags.artifact`, and
+ordinary memorial slabs are not artifacts.
+
+It is richer than anything this project could compose, so the Bard quotes it
+and gets out of the way: the line beneath a tombstone adds only the season
+(DF gives the year alone) and whether the death is in the log at all.
 
 **Fort reports** (from `eventful.onReport`) — DF generates a `report` for
 almost everything notable that happens, each with a `.type` category and
@@ -789,10 +802,13 @@ the log knows about that death. Deliberately one occupant — a container
 designed in the abstract is a guess, and one real thing in it has already
 taught more than the guess would.
 
-The line worth watching is *"81 dwarves have died here; 7 are named in
+The line worth watching is *"81 dwarves have died here; 39 are named in
 stone"*. That join is the entire reason `hist_figure_id` is logged on
 `unit_death`: a slab records a historical figure, a death records a unit,
 and without a shared key a grave and its death can never be the same event.
+On the first fort swept it joined **39 of 57 graves**, all 39 cross-checking
+by name — mostly through the `historical_figure.unit_id` bridge, since those
+dwarves died long before `hist_figure_id` was ever logged.
 
 Press `u` for **unremembered history**. Loading an older save throws away
 everything played after it, but the append-only log keeps both versions —

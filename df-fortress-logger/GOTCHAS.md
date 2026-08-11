@@ -5,6 +5,40 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **A memorial slab's engraved text separates its lines with `" / "`, never
+  a newline — and it is a whole biography, not a label.** Measured across 57
+  real erected slabs on the first fort ever swept: **zero newlines**, 1 to 6
+  `" / "` separators per stone, up to 379 characters. A real one:
+  ```
+  In memory of Tulon Kûbukinash / Born 95 / Struck down by the dwarf Zan
+  Perplextombs with a bronze pick in the year 100 / Slayer of Geshud
+  Relicecru / Lover of The Steel of Saffron
+  ```
+  Splitting on newlines alone — the obvious guess, and what shipped first —
+  renders that as one 379-character line. The shape is stable:
+  `In memory of NAME / Born YEAR / <how they died> in the year YEAR /
+  <roles and deeds> / <preferences and relationships>`.
+  - **It is richer than anything this project can compose**, and that
+    changes what belongs beside it. DF already names the cause, the killer,
+    the killer's *weapon* and the year, plus artifacts created and family
+    ("Creator of Spurncackled", "Loving father"). The cemetery's own ledger
+    line was written to state cause and date; against real epitaphs that was
+    a worse-worded echo of the line directly above it. It now adds only what
+    the stone cannot: the **season** (DF gives the year alone) and the fact
+    that the death is in the log at all. Same principle as `payload["text"]`
+    for announcements — where the game has already written it well, quote it
+    and get out of the way.
+  - **Nothing had ever read one.** `art_description_of` reads this exact
+    field but only from `onItemCreated` behind `item.flags.artifact`, and
+    ordinary memorial slabs are not artifacts, so that path had never once
+    fired on a real tombstone. There is no DFHack script that touches slabs
+    either. The format above is therefore measured, not documented anywhere.
+  - **The `historical_figure.unit_id` bridge works.** 39 of 57 graves joined
+    a logged death, all but 4 of them through `unit_id` rather than
+    `hist_figure_id` — and **39 of 39 joins cross-check by name**, the
+    stone's `topic_name` matching the death's own `name`. So graves for
+    dwarves who died long before `hist_figure_id` was ever logged still
+    join, which was an open question rather than an expectation.
 - **`dfhack.units.isCitizen()` is `False` at `onUnitDeath` — for every unit,
   including the fort's own dwarves.** Measured across the whole Dangledmines
   log: **624 of 624 deaths carry `is_citizen: false`**, among them all 81

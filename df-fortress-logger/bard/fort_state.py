@@ -27,29 +27,46 @@ NO_DEATH_NOTE = ("no death in this log — the stone remembers someone the "
                  "logger never saw die")
 
 
+# DF's own line separator inside a slab's engraved text. Measured, not
+# guessed: across 57 real memorial slabs there is **not one newline** and
+# every stone uses " / " between its lines, 1 to 6 of them per stone. A real
+# one, at 178 characters:
+#
+#   In memory of Tulon Kûbukinash / Born 95 / Struck down by the dwarf Zan
+#   Perplextombs with a bronze pick in the year 100 / Slayer of Geshud
+#   Relicecru / Lover of The Steel of Saffron
+#
+# The first draft split on newlines alone, so every epitaph rendered as a
+# single 379-character line. Newlines are still handled, because nothing
+# says DF cannot use them and the cost of allowing both is one call.
+_DF_SLAB_SEPARATOR = " / "
+
+
 def _engraving_lines(description):
-    """DF's engraved text, as lines, or [] if the stone says nothing.
+    """DF's engraved text, as the lines the stone is cut in.
 
-    **Verbatim** apart from whitespace. `curate._tidy_df_text` exists for
-    `getName` output, which DF hands over glued from clauses and padded with
-    trailing spaces and stray full stops; this is a stored string DF wrote as
-    prose, so the same treatment would damage it — the same call the project
-    already makes for announcement `text`.
+    **Verbatim** apart from whitespace and DF's own separator.
+    `curate._tidy_df_text` exists for `getName` output, which arrives glued
+    from clauses and padded with stray full stops; this is a stored string DF
+    wrote as prose, so the same treatment would damage it — the same call the
+    project already makes for announcement `text`.
 
-    Split on newlines because nothing here has ever seen one of these
-    strings: `item_slabst.description` is read by `art_description_of` too,
-    but only from `onItemCreated` behind `item.flags.artifact`, and ordinary
-    memorial slabs are not artifacts, so that path has never once fired on a
-    real tombstone. It may be one short line, several lines, or empty. All
-    three render; that is why this returns a list rather than a string.
+    Empty is still handled: `description` was an open question until this
+    phase ran, and 57 of 57 stones turned out to carry text. A stone that
+    says nothing still renders as a grave, on its name and its ledger line.
     """
     if description is None:
         return []
     text = str(description)
     if not text.strip() or text == "nan":
         return []
-    return [" ".join(line.split()) for line in text.splitlines()
-            if line.strip()]
+    lines = []
+    for raw in text.splitlines():
+        for part in raw.split(_DF_SLAB_SEPARATOR):
+            part = " ".join(part.split())
+            if part:
+                lines.append(part)
+    return lines
 
 
 def _quoted(lines, indent="    "):
@@ -75,36 +92,55 @@ def _quoted(lines, indent="    "):
     return [f"{indent}❝ {lines[0]}"] + body + [f"{indent}  {lines[-1]} ❞"]
 
 
-def _ledger_line(death, season=None):
-    """What the log knows about this death and the stone cannot say.
+def _ledger_line(death, season=None, stone_speaks=False):
+    """What the log knows that the stone does not say.
 
     Kept in a different register from the engraving on purpose — lowercase,
     dot-separated, obviously data. The stone is the fort's voice; this is the
-    ledger's, and the two should never look like they are competing to say
-    the same thing.
+    ledger's, and the two must never look like they are competing to say the
+    same thing.
 
-    Reuses `curate`'s death sentence rather than re-deriving one, so a grave
-    and the death line in the liner notes can never disagree about how
-    someone died. That disagreement — a classifier and a formatter each
-    correct and inconsistent with each other — is the exact defect the
-    account snapshot test was written for.
+    **How much it says depends on how much the stone said**, and that rule
+    comes from reading real epitaphs rather than from the spec. DF's own text
+    turned out to be far richer than assumed — it already names the cause,
+    the killer, the weapon and the year:
+
+        Struck down by the dwarf Zan Perplextombs with a bronze pick in the
+        year 100
+
+    Restating that underneath as "struck down, slain by a dwarf · autumn 100"
+    is not a second register, it is an echo, and a worse-worded one. So where
+    the stone speaks, the ledger adds only the two things it genuinely can:
+    the **season** (DF's epitaph gives the year alone) and the fact that this
+    death is in our record at all — which is what the join buys, and is
+    otherwise invisible.
+
+    Where the stone is silent, the full death sentence comes back, reusing
+    `curate`'s formatter so a grave and the liner notes can never disagree
+    about how someone died.
     """
     if not isinstance(death, dict):
         return NO_DEATH_NOTE
+
+    year = death.get("death_year")
+    dated = None
+    if year not in (None, "") and str(year) != "nan":
+        # Season comes off the death's ENVELOPE, not its payload -- there is
+        # no death season in the payload, and "winter 425" reads as a date
+        # where a bare "year 425" reads as a database field.
+        dated = f"{season} {int(year)}" if season else f"year {int(year)}"
+
+    if stone_speaks:
+        return f"in this log: {dated}" if dated else "in this log"
+
     # _fmt_unit_death produces a full sentence about the unit; the grave has
     # already named them one line above, so only the predicate is wanted.
     sentence = _fmt_unit_death(death).rstrip(".")
     who = _who(death)
     if sentence.startswith(who):
         sentence = sentence[len(who):].strip()
-    parts = [sentence] if sentence else []
-    year = death.get("death_year")
-    if year not in (None, "") and str(year) != "nan":
-        # Season comes off the death's ENVELOPE, not its payload — there is
-        # no death season in the payload, and "winter 425" reads as a date
-        # where a bare "year 425" reads as a database field.
-        parts.append(f"{season} {int(year)}" if season else f"year {int(year)}")
-    return " · ".join(parts) or NO_DEATH_NOTE
+    parts = [p for p in (sentence, dated) if p]
+    return " · ".join(parts) or "in this log"
 
 
 def render_cemetery(cemetery):
@@ -154,10 +190,13 @@ def render_cemetery(cemetery):
         )
 
     for grave in graves:
+        engraving = _engraving_lines(grave.get("description"))
         lines.append("")
         lines.append(f"  ⚰ {_grave_name(grave)}")
-        lines += _quoted(_engraving_lines(grave.get("description")))
-        lines.append(f"    {_ledger_line(grave.get('death'), grave.get('death_season'))}")
+        lines += _quoted(engraving)
+        lines.append("    " + _ledger_line(grave.get("death"),
+                                           grave.get("death_season"),
+                                           stone_speaks=bool(engraving)))
 
     return lines
 

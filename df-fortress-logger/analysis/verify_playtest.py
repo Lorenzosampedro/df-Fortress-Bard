@@ -704,6 +704,13 @@ def check_grave_joins_a_death(rows, ctx):
     world-global, so any death in the file is a legitimate candidate; this
     is not the vintage mistake, which was reading old sittings to grade new
     code. Here the old sittings ARE the population being joined to.
+
+    **This number is a floor, not a ceiling.** One file is not one fort: a
+    fort's history is routinely spread over several logs, and this tool
+    grades the one it was pointed at. First real run reported 4 + 6 joins
+    where `python -m bard --fort`, reading the fort's whole set of files,
+    found 39 of 57. Believe the Bard for the count; believe this for whether
+    the mechanism works at all.
     """
     slabs = of_type(rows, "memorial_slab")
     if not slabs:

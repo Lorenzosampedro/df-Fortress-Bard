@@ -153,6 +153,59 @@ def render(*rows):
     return fort_state.render(cemetery(*rows), "Dangledmines")
 
 
+# A real epitaph, byte for byte, from the first fort that ever had its
+# cemetery swept. Kept verbatim because every hand-written fixture in this
+# project has been cleaner than the game's own strings, and this one carries
+# the two facts that broke the first renderer: DF's " / " line separator, and
+# an epitaph that already names the cause, the killer and the weapon.
+REAL_EPITAPH = (
+    "In memory of Tulon Kûbukinash / Born 95 / Struck down by the dwarf Zan "
+    "Perplextombs with a bronze pick in the year 100 / Slayer of Geshud "
+    "Relicecru / Lover of The Steel of Saffron"
+)
+
+
+def test_df_separates_epitaph_lines_with_a_slash_not_a_newline():
+    """Measured on 57 real stones: **not one newline**, and " / " between
+    every line. The first renderer split on newlines alone, so an epitaph
+    rendered as a single 379-character line."""
+    lines = fort_state._engraving_lines(REAL_EPITAPH)
+    assert lines == [
+        "In memory of Tulon Kûbukinash",
+        "Born 95",
+        "Struck down by the dwarf Zan Perplextombs with a bronze pick in the year 100",
+        "Slayer of Geshud Relicecru",
+        "Lover of The Steel of Saffron",
+    ]
+
+
+def test_a_speaking_stone_is_not_echoed_by_the_ledger():
+    """DF's epitaph already names cause, killer, weapon and year. Restating
+    it underneath as "struck down, slain by a dwarf" is not a second
+    register, it is a worse-worded echo. Where the stone speaks, the ledger
+    adds only the season and the fact of being in the log."""
+    text = render(
+        death(unit_id=1035, hist_figure_id=7, name='Tulon Kûbukinash, Child',
+              race_name="dwarf", cause="STRUCK_DOWN", killer_race_name="dwarf",
+              death_year=100, season="summer"),
+        slab(1, topic_hf_id=7, topic_name='Tulon Kûbukinash, Child',
+             description=REAL_EPITAPH),
+    )
+    assert "in this log: summer 100" in text
+    assert "slain by a dwarf" not in text   # the stone said it better
+
+
+def test_a_silent_stone_gets_the_full_death_sentence():
+    """The other half of the same rule: with no epitaph there is nothing to
+    echo, so the ledger carries the grave."""
+    text = render(
+        death(unit_id=5, hist_figure_id=1, name="Urist, Miner", race_name="dwarf",
+              cause="STRUCK_DOWN", killer_race_name="olm man", death_year=424),
+        slab(1, topic_hf_id=1, topic_name="Urist, Miner", description=""),
+    )
+    assert "slain by an olm man" in text
+
+
 def test_a_multi_line_inscription_is_one_quotation():
     """DF may store the engraving across several lines. Quoting each one
     separately -- what the first draft did -- rendered a three-sentence

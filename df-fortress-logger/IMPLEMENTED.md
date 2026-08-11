@@ -1498,6 +1498,31 @@ what `description` actually contains.
 3. **Silence on `Secrets`.** No acknowledgement line; they simply are not
    tombstones. They get their own section when one is built.
 
+### VERIFIED IN-GAME 2026-08-10 — and reading it changed the render again
+
+All three checks PASS on the first playtest. **57 erected memorial slabs**,
+all 57 naming a historical figure, all 57 carrying text. Two things the real
+data settled, neither of which any test could have:
+
+- **`item_slabst.description` is a biography, and DF's line separator is
+  `" / "`, never a newline.** Zero newlines across 57 stones, up to 379
+  characters. The renderer split on newlines alone, so every epitaph came
+  out as one enormous line. See GOTCHAS for the measured format.
+- **The ledger line was echoing the stone.** DF already names the cause, the
+  killer, the *weapon* and the year — so "struck down, slain by a dwarf ·
+  autumn 113" underneath was a worse-worded repeat of the line above it. It
+  now adds only the season and the fact of being in the log. Both lines were
+  individually correct; the composition was not.
+
+**The `unit_id` bridge works: 39 of 57 graves join, 39 of 39 verified by
+name** (the stone's `topic_name` against the death's own `name`). Only 4
+join on `hist_figure_id` — the rest are dwarves who died long before that
+field existed, which is exactly the degradation case it was logged for, and
+it was an open question rather than an expectation.
+
+`use_mode` is `PERM` on all 57, confirming the decision to type-check the
+item rather than filter on the role.
+
 ### What reading the output changed, before anyone played
 
 Three things were wrong in the first render and none was visible to a test:
