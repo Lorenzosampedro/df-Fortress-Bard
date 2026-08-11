@@ -125,6 +125,50 @@ pipeline; add an entry here immediately whenever a new one turns up.
   the question spans sessions and cannot be answered inside one. Key it on
   ticks rather than row identity — `to_dict("records")` builds fresh dicts
   each call, so the same row is not the same object twice.
+- **"First reading wins" quietly becomes wrong the moment readings can
+  differ in quality — and every check will still pass.** The artifact sweep
+  re-reads a scene on every sitting it survives into (one real scene had
+  been read **seven** times), so consumers dedup by keeping the first. That
+  was harmless while re-reads were identical. Phase 15 made a later reading
+  strictly *richer* than an earlier one, and `build_museum` went on printing
+  the phase-14 version: the museum said "a death in the year 114" while the
+  log already held "the death of Urist Lòrònul \"Toolmirror\", Dwarven
+  Child". **Nothing caught it.** All three phase-15 `verify_playtest` checks
+  passed, because they grade the log and the log was correct. 403 unit tests
+  passed, because they render one payload and the payload was correct. Only
+  the composed view was wrong, and only reading it showed that. The rule is
+  now richest-first, earliest as tie-break (`ingest._better_reading`).
+  Anywhere else that dedups repeated observations needs the same question
+  asked: *can two observations of this thing differ in quality?*
+- **An art image's `elements` already name the people its history event is
+  about — so resolving the event is not worth doing "to get the names".**
+  The obvious pitch for phase 15 was that resolving the linked
+  `history_event` would let the line name the participants. Measured on the
+  real fort, that pitch is wrong: the death on *The Rhythm of Respect*
+  renders `['Geshud Relicecru', 'Tulon Lancedorgans']` from `elements`
+  alone, with no event resolution at all. Across all ten event-carrying
+  scenes the elements already carry the cast — victim and slayer, creator
+  and artifact, figure and civ. What the event genuinely adds is narrower:
+  **the roles** (an element list is unordered and cannot say who killed
+  whom), **the ids** (elements are display strings; the cemetery join needs
+  `event_subject_hf` against `topic_hf_id`), and **the site name** for
+  `CREATED_SITE`, whose three real scenes read `['the dwarves']` and nothing
+  else. Worth recording because the wrong version of this idea is the
+  intuitive one and will be re-proposed otherwise.
+- **`history_event` has no generic "describe this event" call, and this has
+  been checked twice.** It is a polymorphic base class whose subtypes each
+  carry their own fields; nothing in the DFHack Lua API renders one as
+  prose. Confirmed against the 53.15-r2 reference in August 2026, and
+  previously noted in `fortress-logger.lua`. Per-subtype field extraction is
+  the only route, which is why phase 15 maps five subtypes onto one shared
+  vocabulary rather than waiting for a general answer that does not exist.
+- **`history_event_masterpiece_created_itemst` declares almost nothing —
+  `maker`, `maker_entity` and `site` live on its PARENT.** The child
+  (`df.history_event.xml:1316`) declares only the item fields; the figure
+  who made the masterwork is on `history_event_masterpiece_createdst`
+  (:1302). DFHack flattens inheritance so `event.maker` works, but anyone
+  checking the xml for the child alone will conclude the field is missing.
+  Several masterpiece subtypes share that parent the same way.
 - **Old `artifact_image` rows carry no `improvement` key at all, so you
   cannot key anything on it and expect full coverage.** Before phase 11 the
   payload was per-item rather than per-scene, and a `-1` image id was

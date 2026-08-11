@@ -14,6 +14,7 @@ the identity existed must not be guessed into groups.
 """
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -381,3 +382,59 @@ def test_events_with_no_id_of_any_kind_pass_through():
     ]
 
     assert len(_drop_repeat_events(envelopes)) == 2
+
+
+# ------------------------------------------------- from a file back to a fort
+
+def test_the_default_log_is_the_newest_file_of_the_busiest_fort(tmp_path,
+                                                                monkeypatch):
+    """`find_default_log` returns a HANDLE on a fort, and it used to return
+    `files[0]` — the order the grouping loop happened to build, not anything
+    meaningful. On the real 8-file Dangledmines fort that was
+    `session_region4.jsonl`, a log untouched for weeks, so `python -m bard
+    --text` rendered an old file's sessions while every fort-wide view showed
+    the fort. Newest is the file a player would recognise as "the one I was
+    just playing".
+    """
+    import os
+    from bard import app as app_module
+
+    old = write_log(tmp_path, "region4", FORT, events=3, first_unit=0)
+    new = write_log(tmp_path, "Silverhalls_425", FORT, events=3, first_unit=50)
+    os.utime(old, (1_000_000, 1_000_000))
+    os.utime(new, (2_000_000, 2_000_000))
+
+    monkeypatch.setattr(app_module, "DEFAULT_LOG_DIR", tmp_path)
+    assert app_module.find_default_log() == new
+
+
+def test_a_member_file_resolves_back_to_the_whole_fort(tmp_path):
+    """The fix for the other half: `--text` loaded only the file it was
+    handed while `--fort` loaded the group, so one command line gave two
+    different answers about the same fort. Both now resolve through here."""
+    from bard.__main__ import _source_for
+
+    first = write_log(tmp_path, "region4", FORT, events=3, first_unit=0)
+    write_log(tmp_path, "dig", FORT, events=3, first_unit=50)
+    write_log(tmp_path, "autosave_1", FORT, events=3, first_unit=100)
+
+    label, files = _source_for(first)
+    assert len(files) == 3, "one member must resolve to every file of its fort"
+    assert "Silverhalls" in label
+
+
+def test_an_ungrouped_file_resolves_to_itself(tmp_path):
+    """Logs written before sessions carried a fort identity cannot be
+    grouped, and must still be readable on their own rather than raising."""
+    from bard.__main__ import _source_for
+
+    lone = tmp_path / "session_ancient.jsonl"
+    lone.write_text('{"tick": 1, "year": 100, "season": "spring", '
+                    '"event_type": "unit_death", "payload": {"unit_id": 1}}\n',
+                    encoding="utf-8")
+    label, files = _source_for(lone)
+    assert [Path(f) for f in files] == [lone]
+    # `list_log_sources` still lists it, as a source of one, with the
+    # `session_` prefix stripped -- so the literal-stem fallback inside
+    # `_source_for` is only reached for a path outside the log directory.
+    assert label == "ancient"

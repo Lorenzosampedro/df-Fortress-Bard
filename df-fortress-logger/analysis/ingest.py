@@ -841,6 +841,48 @@ def build_artifact_scene_reads(events):
     return first
 
 
+def build_artifact_commemoration_reads(events):
+    """`(item_id, improvement)` -> the tick a scene's COMMEMORATION first
+    resolved, for scenes whose depiction had already been read earlier.
+
+    The companion to `build_artifact_scene_reads`, and it exists because a
+    scene can be read twice with the second reading knowing strictly more.
+    Phase 15 taught the sweep to resolve the linked history event, so a
+    scene first read under an older logger gets its depiction in one sitting
+    and *what it commemorates* in a later one — eight of them on the first
+    fort to run both.
+
+    Which leaves the account with a question the museum does not have. The
+    museum is a state view and simply shows the best reading (see
+    `_better_reading`). The account is a chronological record of what each
+    sitting learned, so rewriting an old session's entry would quietly
+    change notes the player has already read. Instead the later sitting gets
+    its own line: *the engraving was read then, and understood now.*
+
+    Deliberately EXCLUDES scenes whose commemoration arrived in the same
+    sitting that first read them — those render inline in the normal path,
+    and announcing them twice would be the back-catalogue bug in miniature.
+    """
+    first, first_enriched = {}, {}
+    if events is None or getattr(events, "empty", True):
+        return {}
+    for row in events.to_dict("records"):
+        if row.get("event_type") != "artifact_image":
+            continue
+        payload = row.get("payload")
+        if not isinstance(payload, dict) or not payload.get("resolved"):
+            continue
+        key = (payload.get("item_id"), payload.get("improvement"))
+        tick = row.get("absolute_tick")
+        if key not in first or tick < first[key]:
+            first[key] = tick
+        if _is_enriched(payload) and (key not in first_enriched
+                                      or tick < first_enriched[key]):
+            first_enriched[key] = tick
+    return {key: tick for key, tick in first_enriched.items()
+            if first.get(key) != tick}
+
+
 def build_cemetery(events):
     """The fort's erected memorial slabs, each joined to the death it names.
 
@@ -976,6 +1018,40 @@ def build_cemetery(events):
     }
 
 
+# The commemoration vocabulary phase 15 added. Presence of any one of these
+# marks a reading as enriched -- a strictly better version of the same scene.
+_COMMEMORATION_FIELDS = (
+    "event_subject_hf", "event_subject_name", "event_actor_hf",
+    "event_actor_name", "event_object_name", "event_site_name",
+    "event_entity_name", "event_slayer_race", "event_link_type",
+)
+
+
+def _is_enriched(payload):
+    return any(schema._present(payload.get(field))
+               for field in _COMMEMORATION_FIELDS)
+
+
+def _better_reading(candidate, incumbent):
+    """Is `candidate` a better reading of the same scene than `incumbent`?
+
+    Quality first, recency never, age last. A reading that resolved the
+    history event dominates one that did not, because it is the same
+    engraving described with strictly more of what DF knows about it. Among
+    two equally rich readings the earliest wins, preserving the old rule and
+    keeping the choice deterministic rather than dependent on sweep order.
+
+    Deliberately NOT "newest wins". A later sitting is not better informed by
+    virtue of being later -- it is better informed when it resolved more, and
+    that is what gets tested.
+    """
+    candidate_rich = _is_enriched(candidate["payload"])
+    incumbent_rich = _is_enriched(incumbent["payload"])
+    if candidate_rich != incumbent_rich:
+        return candidate_rich
+    return candidate["absolute_tick"] < incumbent["absolute_tick"]
+
+
 def build_museum(events):
     """Every artifact this fort has been seen to hold, one row per object.
 
@@ -1010,7 +1086,7 @@ def build_museum(events):
     rendering says so in those words.
     """
     empty = {"pieces": [], "as_of": None, "made_here": 0, "acquired": 0,
-             "unread": 0}
+             "unread": 0, "remembered_hfs": frozenset()}
     if events is None or getattr(events, "empty", True):
         return empty
 
@@ -1022,6 +1098,16 @@ def build_museum(events):
     # rare, and exactly the piece worth naming when it happens. Missing is
     # the normal case and renders as no maker rather than as an id.
     hf_names = {}
+    # Every historical figure with a slab standing in this fort. The museum's
+    # link to the cemetery: an engraving that commemorates a death whose
+    # subject is in here is depicting someone the fort also buried.
+    #
+    # Joined on ids, never on the depicted names. The art image's `elements`
+    # already read "Geshud Relicecru" and the slab already reads "Geshud
+    # Zanegutal \"Relicecru\"" -- close enough to tempt a string match and
+    # different enough to prove why not. `event_subject_hf` against
+    # `topic_hf_id` is exact or it does not fire.
+    remembered_hfs = set()
     for row in rows:
         payload = row.get("payload")
         if not isinstance(payload, dict):
@@ -1030,8 +1116,11 @@ def build_museum(events):
             if schema._present(payload.get("hist_figure_id")) and payload.get("name"):
                 hf_names.setdefault(payload["hist_figure_id"], payload["name"])
         elif row.get("event_type") == "memorial_slab":
-            if schema._present(payload.get("topic_hf_id")) and payload.get("topic_name"):
-                hf_names.setdefault(payload["topic_hf_id"], payload["topic_name"])
+            if schema._present(payload.get("topic_hf_id")):
+                remembered_hfs.add(payload["topic_hf_id"])
+                if payload.get("topic_name"):
+                    hf_names.setdefault(payload["topic_hf_id"],
+                                        payload["topic_name"])
 
     pieces, newest = {}, None
 
@@ -1069,13 +1158,30 @@ def build_museum(events):
             if not entry["name"] and payload.get("name"):
                 entry["name"] = payload["name"]
             if payload.get("resolved"):
-                # Earliest resolved reading per improvement wins, the same
-                # rule curate._index_artifact_scenes applies: every sitting
+                # **Richest reading per improvement wins, then earliest.**
+                #
+                # Earliest-wins alone was right for as long as every re-read
+                # of a scene produced identical data -- every sitting
                 # re-sweeps from scratch, so one scene is read again in every
-                # session it survives into.
+                # session it survives into, and picking the first was
+                # arbitrary but harmless.
+                #
+                # Phase 15 broke that assumption and the first playtest
+                # proved it: scene (133739, 2) had been read seven times, and
+                # only the seventh -- the first sitting under the new logger
+                # -- carried the commemoration. Earliest-wins kept a
+                # phase-14 reading, so the museum still said "a death in the
+                # year 114" while the log held "the death of Urist Lòrònul
+                # \"Toolmirror\", Dwarven Child". Every verify check passed
+                # and the whole feature was invisible where it mattered.
+                #
+                # A museum is a STATE view: it should show the best the fort
+                # currently knows, not the first thing it happened to learn.
+                # Earliest survives only as the tie-break between equally
+                # rich readings.
                 key = payload.get("improvement")
                 current = entry["_scenes"].get(key)
-                if current is None or row["absolute_tick"] < current["absolute_tick"]:
+                if current is None or _better_reading(row, current):
                     entry["_scenes"][key] = row
                 if payload.get("image_year") is not None:
                     entry["_image_years"].append(payload["image_year"])
@@ -1138,6 +1244,7 @@ def build_museum(events):
         "made_here": made_here,
         "acquired": len(collection) - made_here,
         "unread": sum(1 for p in collection if p["unread"]),
+        "remembered_hfs": frozenset(remembered_hfs),
     }
 
 

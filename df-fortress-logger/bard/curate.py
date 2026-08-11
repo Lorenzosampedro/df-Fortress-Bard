@@ -719,6 +719,14 @@ _HISTORY_EVENT_PHRASES = {
     "WAR_DESTROYED_SITE": "the destruction of a settlement",
     "ITEM_STOLEN": "a theft",
     "PERFORMANCE": "a performance",
+    # Added with phase 15, and they improve OLD logs too: these three types
+    # account for 6 of the 10 event-carrying scenes on the real fort and had
+    # no entry here, so every one of them rendered as the bare "an event of
+    # the year 110". They are the unnamed fallbacks now -- a log written by
+    # a phase-15 logger names the artifact and the maker instead.
+    "ARTIFACT_CREATED": "the making of an artifact",
+    "MASTERPIECE_CREATED_ITEM": "the making of a masterwork",
+    "ADD_HF_ENTITY_LINK": "a figure joining a civilization",
 }
 
 
@@ -753,6 +761,96 @@ def _tidy_df_text(text):
     return tidied.strip(" .")
 
 
+def _named(value):
+    """A payload string that is actually a string.
+
+    Missing keys give None, but a payload read back through pandas can give
+    the float NaN, whose truthiness is True -- the bug that once misfiled 91
+    of 550 deaths with nothing raised (GOTCHAS). Every commemoration field
+    below is optional by design, so they all come through here.
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text if text and text != "nan" else None
+
+
+def _commemoration_phrase(payload):
+    """What the engraving commemorates, named wherever the log can name it.
+
+    **This is not primarily about naming people, and measuring it is what
+    showed that.** The art image's own `elements` already carry the names --
+    the death below renders `['Geshud Relicecru', 'Tulon Lancedorgans']`
+    without any of these fields. What the history event adds is the thing an
+    unordered cast list cannot express: *who did what to whom*.
+
+    Which is a real reversal for this module. `_fmt_artifact_image` joins
+    elements and properties with an em-dash precisely BECAUSE properties
+    relate elements by index and this project refuses to guess which acts on
+    which. `event_subject_hf`/`event_actor_hf` is the first thing that lets
+    it stop guessing -- for the one event type that states the roles.
+
+    Falls through to `_HISTORY_EVENT_PHRASES` whenever a name is missing, so
+    the 334 `artifact_image` rows written before phase 15 -- which carry no
+    commemoration fields and never can -- render exactly as they did.
+    """
+    event_type = str(payload.get("event_type") or "").upper()
+    subject = _named(payload.get("event_subject_name"))
+    actor = _named(payload.get("event_actor_name"))
+    obj = _named(payload.get("event_object_name"))
+    site = _named(payload.get("event_site_name"))
+    entity = _named(payload.get("event_entity_name"))
+
+    if event_type == "HIST_FIGURE_DIED" and subject:
+        phrase = f"the death of {subject}"
+        if actor:
+            return f"{phrase} at the hands of {actor}"
+        # A killer who is no historical figure -- a wild beast, an unnamed
+        # goblin -- has no name to give but still has a race. Saying "at the
+        # hands of a giant cave spider" is the same degradation the death
+        # formatter already makes for `killer_race_name`.
+        slayer_race = _named(payload.get("event_slayer_race"))
+        if slayer_race:
+            return (f"{phrase} at the hands of "
+                    f"{_article(slayer_race)} {slayer_race}")
+        return phrase
+    if event_type == "CREATED_SITE" and site:
+        return f"the founding of {site}"
+    if event_type == "ARTIFACT_CREATED" and obj:
+        return f"the making of {obj}" + (f" by {subject}" if subject else "")
+    if event_type == "MASTERPIECE_CREATED_ITEM" and subject:
+        return f"a masterwork by {subject}"
+    if event_type == "ADD_HF_ENTITY_LINK" and subject and entity:
+        return f"{subject} joining {entity}"
+
+    return _HISTORY_EVENT_PHRASES.get(event_type)
+
+
+def _fmt_commemoration(payload):
+    """The "It commemorates ..." sentence, or None.
+
+    Split out from `_fmt_artifact_image` so the Museum can give it its own
+    line while the liner notes keep it inline -- one place builds the
+    sentence, two places choose how to lay it out. Composing it twice is how
+    a classifier and a formatter come to disagree.
+    """
+    year = payload.get("event_year")
+    dated = year not in (None, -1) and str(year) != "nan"
+    phrase = _commemoration_phrase(payload)
+    if phrase:
+        line = f"It commemorates {phrase}"
+        if dated:
+            line += f" in the year {year}"
+        return line + "."
+    if dated:
+        # The type is in the JSONL for anyone who wants it; a raw enum name
+        # lowercased reads as "it commemorates hist figure died", which is
+        # worse than saying less. Wording is a presentation choice, and the
+        # facts aren't lost by choosing not to print this one.
+        return f"It commemorates an event of the year {year}."
+    return None
+
+
 def _fmt_artifact_image(payload):
     """The engraved scene an artifact carries -- often the richest lore in
     the whole log, which is why it's logged as its own event rather than
@@ -782,21 +880,24 @@ def _fmt_artifact_image(payload):
         line = f"   It depicts {_join(properties)}"
     line = line.rstrip(".") + "."
 
-    event_year = payload.get("event_year")
-    commemorates = _HISTORY_EVENT_PHRASES.get(
-        str(payload.get("event_type") or "").upper())
-    if commemorates:
-        line += f" It commemorates {commemorates}"
-        if event_year not in (None, -1):
-            line += f" in the year {event_year}"
-        line += "."
-    elif event_year not in (None, -1):
-        # The type is in the JSONL for anyone who wants it; a raw enum name
-        # lowercased reads as "it commemorates hist figure died", which is
-        # worse than saying less. Wording is a presentation choice, and the
-        # facts aren't lost by choosing not to print this one.
-        line += f" It commemorates an event of the year {event_year}."
-    return line
+    commemoration = _fmt_commemoration(payload)
+    return f"{line} {commemoration}" if commemoration else line
+
+
+def _fmt_artifact_scene(payload):
+    """The depiction alone, without the commemoration sentence.
+
+    What the Museum renders, because it gives the commemoration its own
+    line. `_fmt_artifact_image` is this plus that sentence, and remains the
+    liner notes' single call.
+    """
+    full = _fmt_artifact_image(payload)
+    if full is None:
+        return None
+    commemoration = _fmt_commemoration(payload)
+    if commemoration and full.endswith(commemoration):
+        return full[: -len(commemoration)].rstrip()
+    return full
 
 
 def _artifact_label(payload):
@@ -939,6 +1040,65 @@ def _aggregate_artifacts(creation_rows, image_rows, first_read=None):
             entries.append(Entry(first["absolute_tick"], first["year"],
                                  first["season"], text, "artifact_image"))
 
+    return entries
+
+
+def _aggregate_later_commemorations(image_rows, later_reads):
+    """Engravings this sitting did not read, but did finally *understand*.
+
+    A scene can be read twice with the second reading knowing strictly more:
+    phase 15 taught the sweep to resolve the history event an art image
+    links, so a scene first read under an older logger gets its depiction in
+    one sitting and what it commemorates in a later one.
+
+    The account gets a new line in the sitting that *learned* it rather than
+    a rewrite of the older sitting's entry. Two reasons. Rewriting silently
+    changes notes the player has already read, and "we read this months ago
+    and only now know what it means" is itself a thing that happened to the
+    fort — which is the only kind of thing this file is supposed to report.
+    The museum makes the opposite choice for the opposite reason: it is a
+    state view and shows the best reading outright (`_better_reading`).
+
+    The depiction is NOT reprinted. It was told in the session that read it,
+    and repeating it here would be the back-catalogue bug phase 11 fixed.
+    Only the newly-resolved sentence is new information.
+    """
+    if not later_reads:
+        return []
+
+    by_item = {}
+    for row in image_rows:
+        payload = row["payload"]
+        if not isinstance(payload, dict) or not payload.get("resolved"):
+            continue
+        key = (payload.get("item_id"), payload.get("improvement"))
+        if later_reads.get(key) != row["absolute_tick"]:
+            continue
+        text = _fmt_commemoration(payload)
+        if text:
+            by_item.setdefault(payload.get("item_id"), []).append((row, text))
+
+    entries = []
+    for rows in by_item.values():
+        # One heading per ARTIFACT, not per scene: a coat carrying five
+        # engravings had two of them resolve on the same day, and a heading
+        # each read as two unrelated discoveries about the same object.
+        first, _ = rows[0]
+        entries.append(Entry(
+            first["absolute_tick"], first["year"], first["season"],
+            "✦ More was read of the engraving on "
+            f"{_artifact_label(first['payload'])}.",
+            "artifact_image"))
+        seen = []
+        for _row, text in rows:
+            if text in seen:
+                continue
+            seen.append(text)
+            # At the heading's tick, and carrying the same 3-space inset the
+            # other scene lines use, so the block hangs together.
+            entries.append(Entry(first["absolute_tick"], first["year"],
+                                 first["season"], f"   {text}",
+                                 "artifact_image"))
     return entries
 
 
@@ -1769,7 +1929,8 @@ def _chain_group(rows, window):
 # Public API
 # ------------------------------------------------------------------
 
-def curate(events, attribution=None, unit_names=None, first_read=None):
+def curate(events, attribution=None, unit_names=None, first_read=None,
+           later_reads=None):
     """Turn a session's timeline dataframe into ordered Entry objects.
 
     `attribution` and `unit_names` should be built from the WHOLE fort, not
@@ -1804,17 +1965,20 @@ def curate(events, attribution=None, unit_names=None, first_read=None):
         if not lost.empty:
             entries = _curate_events(
                 events[events["branch"] != BRANCH_ABANDONED],
-                attribution, unit_names, first_read)
-            for entry in _curate_events(lost, attribution, unit_names, first_read):
+                attribution, unit_names, first_read, later_reads)
+            for entry in _curate_events(lost, attribution, unit_names,
+                                        first_read, later_reads):
                 entry.text = f"{UNREMEMBERED_MARKER} {entry.text}"
                 entries.append(entry)
             entries.sort(key=lambda e: e.absolute_tick)
             return entries
 
-    return _curate_events(events, attribution, unit_names, first_read)
+    return _curate_events(events, attribution, unit_names, first_read,
+                          later_reads)
 
 
-def _curate_events(events, attribution=None, unit_names=None, first_read=None):
+def _curate_events(events, attribution=None, unit_names=None,
+                   first_read=None, later_reads=None):
     """curate() for one history -- see there. Split out so that a timeline
     holding both a kept and an abandoned branch can run this once per
     branch without recursing forever."""
@@ -1847,6 +2011,8 @@ def _curate_events(events, attribution=None, unit_names=None, first_read=None):
 
     entries += _aggregate_population(by_type.get("population_change", []))
     entries += _aggregate_stress(by_type.get("stressed_citizen", []))
+    entries += _aggregate_later_commemorations(
+        by_type.get("artifact_image", []), later_reads)
     entries += _aggregate_artifacts(by_type.get("artifact_creation", []),
                                     by_type.get("artifact_image", []),
                                     first_read)

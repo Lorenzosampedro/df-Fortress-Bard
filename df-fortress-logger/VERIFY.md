@@ -663,6 +663,60 @@ tab in the TUI.
       already said; and does *"N dwarves have died here; M are named in
       stone"* look right against the fort you remember.
 
+## Phase 15 — what the engraving commemorates (NEW, unrun)
+
+**This is the phase most in need of a playtest, because none of it has ever
+executed.** Phase 14 (the museum) was pure Python over logs already on disk,
+so every number in it was measured. This one adds Lua, and nothing on the
+dev machine runs Lua — `pytest` passing proves only that Python renders the
+shape it was *told* to expect. If `commemoration_into` writes a different
+shape, all 403 tests still pass and the feature is silently dead.
+
+**What it does.** An art image can link a `history_event`, and until now only
+the type name and year were logged — "It commemorates a death in the year
+100". The sweep now also resolves *who*, mapped onto one shared vocabulary
+(`event_subject_*`, `event_actor_*`, `event_object_name`, `event_site_name`,
+`event_entity_name`, `event_slayer_race`) across five subtypes.
+
+**Note it is NOT about naming the participants.** The art image's `elements`
+already name them — that death renders `['Geshud Relicecru', 'Tulon
+Lancedorgans']` today. What the event adds is the *roles* (who killed whom),
+the *ids* (for the cemetery join), and the site name for `CREATED_SITE`,
+whose elements say only `['the dwarves']`. See GOTCHAS.
+
+- [ ] **`LOGGER_VERSION` now reads 15.** First thing to confirm — the
+      verifier's vintage line prints it, and every phase-15 check SKIPs as
+      "predates phase 15" if the running build is stale. This is how you
+      know DFHack loaded the new file rather than a cached old one.
+- [ ] `Phase 15 — commemoration resolved` **PASS.** Graded on scenes that
+      carry an event, not all scenes: 47 of 57 on the real fort link no
+      event and correctly get nothing. A FAIL here means either
+      `commemoration_into` never ran or every subtype present is unmapped —
+      and **check the DFHack console for `commemoration resolve failed`**,
+      which is printed there and deliberately silent in the payload.
+- [ ] `Phase 15 — enrichment is additive` **PASS.** Guards the one
+      regression that is invisible in the Bard: if `event_type`/`event_year`
+      were displaced, a scene would simply print one sentence less, reading
+      as "this engraving commemorates nothing" rather than as a bug.
+- [ ] `Phase 15 — engraving joins a grave` — **a SKIP here is expected and
+      fine.** It needs a fort that both memorialised a dwarf in stone *and*
+      holds an artifact whose engraving commemorates that same dwarf's
+      death. Rare, which is exactly why it is worth printing when it lands.
+      The Dangledmines log already contains the pairing this was built for
+      (the engraving on *The Rhythm of Respect* against Geshud
+      Zanegutal's slab), so re-reading that fort with the new script is the
+      fastest way to exercise it.
+- [ ] **The riskiest single call is `translateName` on a `world_site`.**
+      Every other resolver is a call this project already makes daily:
+      `getReadableName` on a histfig is what the slab sweep uses, and
+      `translateName` on the *fort's own* site is what `fort_identity` uses.
+      A site pulled from a history event is the one untested combination.
+      If `event_site_name` comes back empty or raises, that is where.
+- [ ] **Read a plaque, don't just grade it.** Specifically: does the
+      commemoration line hang clearly under the engraving it belongs to on a
+      work with SEVERAL engravings (the Boredommiles coat has five), or does
+      it read as floating between them?
+
 ## Phase 7 — announcements
 
 **Verified**, kept for regression. Re-confirmed at real scale on the third

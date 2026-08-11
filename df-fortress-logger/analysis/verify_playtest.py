@@ -141,6 +141,7 @@ def vintage(rows):
         return {"phase8": version >= 8, "phase9": version >= 9,
                 "phase10": version >= 10, "phase11": version >= 11,
                 "phase12": version >= 12, "phase13": version >= 13,
+                "phase15": version >= 15,
                 "version": version}
 
     deaths = of_type(rows, "unit_death")
@@ -161,6 +162,7 @@ def vintage(rows):
     # Pre-stamp logs are by definition older than phase 10.
     return {"phase8": phase8, "phase9": phase9, "phase10": False,
             "phase11": False, "phase12": False, "phase13": False,
+            "phase15": False,
             "version": None}
 
 
@@ -740,6 +742,124 @@ def check_grave_joins_a_death(rows, ctx):
                   f"historical_figure.unit_id bridge")
 
 
+def check_commemoration_resolved(rows, ctx):
+    """Phase 15 — did the commemoration vocabulary get written at all?
+
+    The whole phase is unverifiable from here: nothing on this machine runs
+    Lua, so `pytest` passing says only that Python renders the shape it was
+    told to expect. This check is the other half of that contract.
+
+    Graded on scenes that CARRY an event, not on all scenes — 47 of 57 on
+    the real fort link no event and correctly get nothing. Reporting those
+    as failures would bury the signal under expected silence.
+
+    A SKIP is the honest common outcome: the fort must contain an artifact
+    whose engraving commemorates something, and whose art_image chunk the
+    sweep could reach.
+    """
+    stale = _stale(ctx.get("phase15"), "phase 15")
+    if stale:
+        return stale
+
+    images = [p for p in of_type(rows, "artifact_image") if p.get("resolved")]
+    if not images:
+        return SKIP, "no scene resolved this session"
+
+    with_event = [p for p in images if p.get("event_type")]
+    if not with_event:
+        return SKIP, (f"{len(images)} scenes read, none commemorating an "
+                      "event — nothing for the resolvers to act on")
+
+    named = [p for p in with_event
+             if p.get("event_subject_name") or p.get("event_site_name")
+             or p.get("event_object_name") or p.get("event_entity_name")]
+    if not named:
+        return FAIL, (
+            f"{len(with_event)} scenes commemorate an event and NONE carries "
+            "a resolved name. Either commemoration_into never ran, or every "
+            "subtype present is unmapped. Check the console for "
+            "'commemoration resolve failed' — a raise there is quiet in the "
+            f"payload by design. Types seen: "
+            f"{sorted({p['event_type'] for p in with_event})}"
+        )
+
+    kinds = sorted({p["event_type"] for p in named})
+    return PASS, (f"{len(named)}/{len(with_event)} commemorations resolved a "
+                  f"name; types: {', '.join(kinds)}")
+
+
+def check_commemoration_joins_a_grave(rows, ctx):
+    """Phase 15's payoff: an engraving commemorating someone the fort buried.
+
+    Whole-file like `check_grave_joins_a_death`, and for the same reason —
+    slabs re-emit every sitting, engravings are read once, and the two can
+    easily land in different sessions. `event_subject_hf` and `topic_hf_id`
+    are both world-global so any pairing in the file is legitimate.
+
+    This is the check most likely to SKIP for a long time, and that is not a
+    failure: it needs a fort that both memorialised a dwarf in stone AND
+    holds an artifact whose engraving commemorates that same dwarf's death.
+    Rare — and precisely why it is worth printing when it happens.
+    """
+    stale = _stale(ctx.get("phase15"), "phase 15")
+    if stale:
+        return stale
+
+    everything = ctx.get("all_rows") or rows
+    slab_hfs = {p["topic_hf_id"] for p in of_type(everything, "memorial_slab")
+                if isinstance(p.get("topic_hf_id"), int)}
+    if not slab_hfs:
+        return SKIP, "no memorial slab seen standing in this log"
+
+    subjects = [p for p in of_type(everything, "artifact_image")
+                if isinstance(p.get("event_subject_hf"), int)]
+    if not subjects:
+        return SKIP, (f"{len(slab_hfs)} graves, but no engraving has recorded "
+                      "the figure it commemorates yet")
+
+    joined = [p for p in subjects if p["event_subject_hf"] in slab_hfs]
+    if not joined:
+        return SKIP, (
+            f"{len(subjects)} engravings name the figure they commemorate and "
+            f"{len(slab_hfs)} graves stand, but none is the same figure — "
+            "expected until an artifact commemorates a dwarf this fort buried"
+        )
+    example = joined[0].get("event_subject_name") or joined[0]["event_subject_hf"]
+    return PASS, (f"{len(joined)} engraving(s) commemorate a figure with a "
+                  f"slab in this fort, e.g. {example!r}")
+
+
+def check_commemoration_is_additive(rows, ctx):
+    """The guarantee that old rows keep rendering: phase 15 must not have
+    displaced `event_type`/`event_year`.
+
+    Cheap, and it guards the one regression that would be invisible in the
+    Bard — a scene whose commemoration vanished would simply print one
+    sentence less, which reads as "this engraving commemorates nothing"
+    rather than as a bug.
+    """
+    images = [p for p in of_type(rows, "artifact_image") if p.get("resolved")]
+    if not images:
+        return SKIP, "no scene resolved this session"
+
+    # A row carrying any vocabulary field must also carry the two base
+    # fields, since the vocabulary is only ever written inside the branch
+    # that wrote them.
+    enriched = [p for p in images if p.get("event_subject_name")
+                or p.get("event_site_name") or p.get("event_object_name")]
+    if not enriched:
+        return SKIP, f"{len(images)} scenes, none enriched — nothing to check"
+
+    broken = [p for p in enriched
+              if not p.get("event_type") or p.get("event_year") is None]
+    if broken:
+        return FAIL, (f"{len(broken)}/{len(enriched)} enriched scenes lost "
+                      "event_type or event_year — the additive guarantee "
+                      "broke and every pre-phase-15 renderer is now wrong")
+    return PASS, (f"{len(enriched)} enriched scenes all kept event_type and "
+                  "event_year")
+
+
 def check_slaughter_flag(rows, ctx):
     """The one genuinely in doubt: flags2.slaughter is BUTCHERABLE, 'marked
     FOR slaughter'. DF may clear it once the animal is actually killed, in
@@ -789,6 +909,9 @@ CHECKS = [
     ("Phase 13 — memorial slabs found",   check_memorial_slabs),
     ("Phase 13 — the engraving has text", check_engraving_has_text),
     ("Phase 13 — a grave joins a death",  check_grave_joins_a_death),
+    ("Phase 15 — commemoration resolved", check_commemoration_resolved),
+    ("Phase 15 — engraving joins a grave", check_commemoration_joins_a_grave),
+    ("Phase 15 — enrichment is additive", check_commemoration_is_additive),
     ("Phase 9 — slaughter mark at death", check_slaughter_flag),
     ("Phase 9 — incident cause fallback", check_cause_source),
 ]

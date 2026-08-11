@@ -23,8 +23,8 @@ never disagree about how one object reads.
 """
 
 from bard.curate import (
-    _fmt_unit_death, _improvement_clauses, _join, _pluralize, _scene_lines,
-    _who,
+    _fmt_artifact_scene, _fmt_commemoration, _fmt_unit_death,
+    _improvement_clauses, _join, _pluralize, _who,
 )
 
 
@@ -285,22 +285,67 @@ def render_museum(museum):
         body = _object_line(work)
         if body:
             lines.append(f"    {body}")
-        # curate's own renderer, on rows shaped the way it expects. It also
-        # drops repeats: two ART_IMAGE improvements can be different images
-        # that depict the same subject, and printed twice they read as a bug.
-        #
-        # Re-indented to 4, because curate's lines carry the 3-space inset
-        # that hangs them under an artifact's line in the liner notes. Left
-        # alone, the scene sat one column left of the object and the ledger
-        # above and below it, which reads as a broken list rather than as
-        # three registers of one plaque.
-        for scene in _scene_lines([{"payload": payload}
-                                   for payload in work.get("scenes") or []]):
-            lines.append(" " + scene)
+        lines += _scene_block(work, museum.get("remembered_hfs") or frozenset())
         ledger = _ledger(work)
         if ledger:
             lines.append(f"    {ledger}")
 
+    return lines
+
+
+def _scene_block(work, remembered_hfs):
+    """One work's engravings: the depiction, what it commemorates, and
+    whether the fort also buried the figure it commemorates.
+
+    Three lines where the liner notes use one, because a plaque has room and
+    a paragraph does not. `curate._fmt_artifact_image` still composes the
+    single-line form for the account; this calls its two halves separately.
+
+    Does NOT call `_scene_lines`, and that is the one place this file
+    duplicates rather than reuses. It needs the payload that produced each
+    line in order to hang the cemetery cross-reference off it, and
+    `_scene_lines` returns finished strings with the payloads discarded. The
+    dedup rule is copied deliberately and must stay identical: two ART_IMAGE
+    improvements can be different images depicting the same subject, and
+    printed twice they read as a bug rather than as two engravings.
+
+    Re-indented to 4, because curate's lines carry the 3-space inset that
+    hangs them under an artifact's line in the liner notes. Left alone, the
+    scene sat one column left of the object and the ledger around it, which
+    reads as a broken list rather than as registers of one plaque.
+    """
+    lines, seen = [], []
+    for payload in work.get("scenes") or []:
+        depiction = _fmt_artifact_scene(payload)
+        if not depiction or depiction in seen:
+            continue
+        seen.append(depiction)
+        lines.append(" " + depiction)
+
+        # Indented one step DEEPER than the depiction, so it reads as
+        # belonging to the scene above it rather than to the work. Only
+        # visible on a piece with several engravings, which is why the
+        # agreed sample -- a single-scene death -- could not show it:
+        #
+        #     It bears the dwarves — The dwarves are traveling.
+        #     It commemorates the founding of Boatmurdered in the year 100.
+        #     It bears the forgotten beast.        <- reads as one flat list,
+        #     It bears the guineafowls.               commemoration floating
+        #
+        # Inline (the liner notes' layout) has no such ambiguity, which is
+        # exactly why splitting the line needed a second look.
+        commemoration = _fmt_commemoration(payload)
+        if commemoration:
+            lines.append(f"      {commemoration}")
+
+        # The join the whole of phase 15 exists for. Only ever on ids: the
+        # depicted element string and the slab's name for one figure are
+        # close enough to tempt a match and different enough to burn you --
+        # "Geshud Relicecru" against "Geshud Zanegutal \"Relicecru\"".
+        subject = payload.get("event_subject_hf")
+        if subject is not None and subject in remembered_hfs:
+            lines.append("      a slab in this fort's cemetery names the "
+                         "same figure")
     return lines
 
 

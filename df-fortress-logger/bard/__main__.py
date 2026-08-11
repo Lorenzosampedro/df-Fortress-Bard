@@ -84,6 +84,29 @@ def main(argv=None):
     return 0
 
 
+def _source_for(log_path):
+    """The fort `log_path` belongs to, as `(label, files)`.
+
+    A path names a FILE; every view here wants a FORT. Those differ because
+    a fort's history is routinely spread over several logs -- the logger used
+    to name each file after the save folder, which DF changes on every
+    save-as and autosave, so one fort reached eight files. `list_log_sources`
+    regroups them; this is the lookup from one member back to the group.
+
+    Shared by both printers because they were drifting apart: `--fort`
+    resolved the group and `--text` did not, so the same command line read
+    the whole fort in one view and a single arbitrary file in the other.
+    """
+    from analysis.ingest import list_log_sources
+    from pathlib import Path
+
+    log_path = Path(log_path)
+    for source in list_log_sources(log_path.parent):
+        if any(Path(f) == log_path for f in source["files"]):
+            return source["label"], source["files"]
+    return log_path.stem, [log_path]
+
+
 def _print_fort_state(log_path, unremembered=False):
     """The State of the fort view, fort-wide — every section.
 
@@ -97,19 +120,10 @@ def _print_fort_state(log_path, unremembered=False):
     so the split would cost the reader a section rather than saving them a
     scroll.
     """
-    from analysis.ingest import (
-        build_cemetery, build_museum, list_log_sources, load_timeline,
-    )
+    from analysis.ingest import build_cemetery, build_museum, load_timeline
     from bard import fort_state
-    from pathlib import Path
 
-    log_path = Path(log_path)
-    label, files = log_path.stem, [log_path]
-    for source in list_log_sources(log_path.parent):
-        if any(Path(f) == log_path for f in source["files"]):
-            label, files = source["label"], source["files"]
-            break
-
+    label, files = _source_for(log_path)
     timeline = load_timeline(files, include_abandoned=unremembered)
     print(fort_state.render(build_cemetery(timeline), label,
                             build_museum(timeline)))
@@ -118,13 +132,20 @@ def _print_fort_state(log_path, unremembered=False):
 
 def _print_text(log_path, session_index, wrap_in_prompt, unremembered=False):
     from analysis.ingest import (
-        build_artifact_scene_reads, build_report_attribution, build_unit_names,
+        build_artifact_commemoration_reads, build_artifact_scene_reads,
+        build_report_attribution, build_unit_names,
         load_timeline, split_sessions,
     )
     from bard import curate
     from bard.prompt import build_prompt
 
-    timeline = load_timeline(log_path, include_abandoned=unremembered)
+    # The whole fort, not the one file named. Previously this loaded only
+    # `log_path`, so `python -m bard --text` rendered whichever file the
+    # default picker happened to hand it -- on a real 8-file fort, an old
+    # `session_region4.jsonl` -- while `--fort` on the same command line
+    # showed the fort. Same fort, same invocation, two different answers.
+    label, files = _source_for(log_path)
+    timeline = load_timeline(files, include_abandoned=unremembered)
     sessions = split_sessions(timeline)
     # Whole-fort indexes, not per-session -- see curate.curate() for why
     # a session-scoped index drops most of the joins the log contains.
@@ -134,21 +155,23 @@ def _print_text(log_path, session_index, wrap_in_prompt, unremembered=False):
     # so without this each session reprints the fort's entire back catalogue
     # of engravings.
     first_read = build_artifact_scene_reads(timeline)
+    later_reads = build_artifact_commemoration_reads(timeline)
     if not sessions:
-        print(f"No events found in {log_path}.", file=sys.stderr)
+        print(f"No events found in {label}.", file=sys.stderr)
         return 1
 
     try:
         session = sessions[session_index]
     except IndexError:
         print(
-            f"No session {session_index}; this log has {len(sessions)}.",
+            f"No session {session_index}; {label} has {len(sessions)}.",
             file=sys.stderr,
         )
         return 1
 
     text = curate.render(
-        curate.curate(session["events"], attribution, unit_names, first_read),
+        curate.curate(session["events"], attribution, unit_names,
+                      first_read, later_reads),
         f"The Bard sings of {session['label']}",
     )
     print(build_prompt(text) if wrap_in_prompt else text)

@@ -246,6 +246,26 @@ entries where `imp:getType() == ART_IMAGE` → `art_image_chunk`/`art_image`
 via `.improvements` (weapons, armor, crowns, etc.) — statues/figurines
 carry an `.image` field directly instead, not yet handled.
 
+**What it commemorates, and who was in it** (phase 15, `logger_version` 15).
+An art image can link a `history_event`. Until phase 15 only the cheap
+base-class fields were logged — the type name and the year — which yields
+*"It commemorates a death in the year 100"* and says nothing about whose.
+The sweep now also resolves the participants, mapped onto **one shared
+vocabulary** across five subtypes rather than five bespoke payload shapes:
+`event_subject_hf`/`_name` (who it is about), `event_actor_hf`/`_name` (who
+did it), `event_object_name`, `event_site_name`, `event_entity_name`,
+`event_slayer_race`. Ids *and* names are both written, mirroring the slab
+payload's `topic_hf_id` + `topic_name`: the name makes it readable, the id
+makes it joinable.
+
+This is **not** primarily about naming people, and measuring it is what
+showed that — the `elements` already name them. What the event adds is the
+**roles** (an element list is unordered and cannot say who killed whom), the
+**ids** (for the join below), and the **site name** for `CREATED_SITE`,
+whose real scenes read `['the dwarves']` and nothing else. Purely additive:
+`event_type` and `event_year` keep their names and meanings, so the 334
+rows written before phase 15 render exactly as they always did.
+
 **One event per ART_IMAGE improvement, not one per artifact** (phase 11).
 One real coat carries five distinct engravings, and they do not become
 readable at the same time, so a single event holding a list of scenes would
@@ -823,6 +843,40 @@ made before the logger existed — but knows only the engraving. A work is
 whatever the union of the two knows. On the first fort: **29 works, 6 the
 fort was seen to make**, and the oldest engraved in year 102, well before the
 embark.
+
+**An engraving read in one sitting can be *understood* in a later one**, and
+the two views handle that differently on purpose. The Museum shows the best
+reading it has, because it answers "what does the fort hold now". The liner
+notes instead gain a new entry in the sitting that resolved it, because they
+answer "what did this sitting learn" — and rewriting an old session's notes
+would silently change something already read:
+
+```
+✦ More was read of the engraving on Irid Rirnöl, The Rhythm of Respect (Otel).
+   It commemorates the death of Geshud Zanegutal "Relicecru", Peasant at the
+   hands of Tulon Kûbukinash "Lancedorgans", Dwarven Child in the year 100.
+```
+
+The depiction is not reprinted — it was told in the session that read it.
+
+**The two sections are joined** (phase 15). When an engraving commemorates a
+death, the Museum checks whether that historical figure also has a slab
+standing in the Cemetery, and says so under the scene:
+
+```
+✦ Irid Rirnöl, The Rhythm of Respect (Otel)
+    It bears Geshud Relicecru and Tulon Lancedorgans — Geshud Relicecru is
+    making a plaintive gesture and Tulon Lancedorgans is striking a menacing pose.
+      It commemorates the death of Geshud Zanegutal "Relicecru" at the hands
+      of Tulon Lancedorgans in the year 100.
+      a slab in this fort's cemetery names the same figure
+    engraved in year 109
+```
+
+Joined on `event_subject_hf` against `topic_hf_id` — **never on the names**.
+The depicted element reads "Geshud Relicecru" and the slab reads `Geshud
+Zanegutal "Relicecru"`: close enough to tempt a string match and different
+enough to prove why not.
 
 One claim it deliberately refuses to make is *"currently held"*. A slab
 census gets "still standing" for free, because every sweep re-emits every

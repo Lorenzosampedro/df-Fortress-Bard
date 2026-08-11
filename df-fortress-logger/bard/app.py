@@ -28,6 +28,7 @@ from textual_plotext import PlotextPlot
 from textual.screen import ModalScreen
 
 from analysis.ingest import (
+    build_artifact_commemoration_reads,
     build_artifact_scene_reads,
     build_cemetery,
     build_museum,
@@ -254,6 +255,7 @@ class BardApp(App):
         self.survival = None
         self.cemetery = {}
         self.museum = {}
+        self.later_reads = {}
         self.current_text = ""
 
     def _source_for(self, log_path):
@@ -356,6 +358,10 @@ class BardApp(App):
             # scenes it can still reach, so per session the account would
             # reprint the fort's whole back catalogue of engravings.
             self.first_read = build_artifact_scene_reads(timeline)
+            # Scenes whose commemoration resolved in a LATER sitting than
+            # the one that read them -- the account reports those where
+            # they were learned, not where they were first read.
+            self.later_reads = build_artifact_commemoration_reads(timeline)
             # Whole-fort for a stronger reason than the indexes above: a
             # census describes the fort's CURRENT state, and the sweeps that
             # establish it are spread across every sitting that ever ran.
@@ -453,7 +459,7 @@ class BardApp(App):
         session = self.sessions[index]
         entries = curate_module.curate(
             session["events"], self.attribution, self.unit_names,
-            self.first_read)
+            self.first_read, self.later_reads)
         summary = curate_module.summarize(session["events"])
 
         header = (
@@ -597,7 +603,16 @@ def find_default_log():
         # inside one play session and well outside two different forts.
         recent = [s for s in sources if newest - s["modified"] < 3600]
         best = max(recent, key=lambda s: s["events"])
-        return best["files"][0]
+        # The most recently written file in that fort, NOT files[0]. The
+        # list is in the order the grouping happened to build it, so
+        # files[0] was effectively arbitrary -- on a real 8-file fort it
+        # returned `session_region4.jsonl`, a log the player had not touched
+        # in weeks, and `--text` then rendered that file's sessions while
+        # every fort-wide view showed the fort. The file returned here is a
+        # HANDLE on a fort, and callers resolve it back to the whole group
+        # (see __main__._source_for), so this only has to be a member the
+        # player would recognise. Newest is that.
+        return max(best["files"], key=lambda f: Path(f).stat().st_mtime)
 
     logs = sorted(
         DEFAULT_LOG_DIR.glob("session_*.jsonl"),

@@ -1728,3 +1728,383 @@ the fort later buried, linking the museum to the cemetery.
 **No Lua, no VERIFY entry.** The phase read events already on disk, which is
 why every number quoted here is measured rather than projected — and why,
 unusually for this project, there is nothing to check next playtest.
+
+---
+
+## Phase 15 — What the engraving commemorates (SHIPPED 2026-08-11, UNVERIFIED in-game)
+
+**Question it answers:** an engraving says it commemorates "a death in the
+year 100". Whose death, and at whose hands?
+
+### The finding that reshaped this phase
+
+The obvious pitch is "resolve the history event so the line can name the
+people". **That pitch is wrong, and reading the real data is what showed
+it** — the names are already there. All ten event-carrying scenes on
+Dangledmines, with the elements DF already gives us:
+
+```
+HIST_FIGURE_DIED   100  ['Geshud Relicecru', 'Tulon Lancedorgans']
+HIST_FIGURE_DIED   114  ['Urist Toolmirror']
+ARTIFACT_CREATED   110  ['Cilob Scorchringed', 'Suitorwiped']
+MASTERPIECE_ITEM   114  ['Nomal Bustshrines the Evaporated Fortification',
+                         'the horse bone scepter']
+ADD_HF_ENTITY_LINK  97  ['Rakust Treatybrim', 'the dwarves']
+ADD_HF_ENTITY_LINK   1  ['Melbil Strappingcloisters', 'the dwarves']
+ADD_HF_ENTITY_LINK  52  ['èzum Pageswallowed', 'the dwarves']
+CREATED_SITE       100  ['the dwarves']
+CREATED_SITE        47  ['the dwarves']
+CREATED_SITE       100  ['the dwarves']
+```
+
+The depiction already names the victim and the slayer, the creator and the
+artifact, the figure and the civ. So the phase is **not** worth building for
+the names. It is worth building for three things the elements genuinely
+cannot give:
+
+1. **Roles.** "It bears Geshud Relicecru and Tulon Lancedorgans" does not
+   say who killed whom. `victim_hf`/`slayer_hf` does. Note what this
+   changes: `curate` deliberately joins elements and properties with an
+   em-dash *because* properties relate elements by index and the project
+   refuses to guess which acts on which. This phase is the first thing that
+   can stop guessing and actually **know** — for one event type.
+2. **Ids, for the join.** Elements are display strings; `victim_hf` is a
+   key. The Cemetery already stores `topic_hf_id`. An exact id join between
+   the two sections is only possible with the id.
+3. **The site name.** `CREATED_SITE` is the one case where the elements say
+   nothing useful — all three read `['the dwarves']`. The settlement's name
+   exists only on the event.
+
+**Honest payoff, measured:** 10 of 57 scenes, on 9 of 29 works. Of those,
+**2 are transformed** (the deaths), **1 gains a real name** (a settlement
+×3), and the rest gain role clarity of modest value. It grows with the fort.
+See "Scoping decision" below — a two-subtype version captures most of this.
+
+### The normalized event vocabulary (the main design decision)
+
+Five subtypes with five bespoke payload shapes would mean five renderers in
+Python and a Python change every time a sixth appears. Instead the Lua maps
+each subtype onto **one small common vocabulary**, so Python has one
+renderer and a new subtype is a Lua-side mapping addition only:
+
+| slot | meaning | per-subtype source |
+| --- | --- | --- |
+| `event_subject_hf` / `_name` | who it is *about* | `victim_hf` / `builder_hf` / `creator_hfid` / `maker` / `histfig` |
+| `event_actor_hf` / `_name` | who *did* it, where distinct | `slayer_hf` / `appointer_hfid` |
+| `event_object_name` | the thing made or used | `artifact_id` / `item_id` |
+| `event_site_name` | the settlement | `site` |
+| `event_entity_name` | the civ or group | `civ` / `entity` / `maker_entity` |
+| `event_slayer_race` | for a killer who is no histfig | `slayer_race` |
+
+Ids **and** names are both logged, mirroring the slab payload's existing
+`topic_hf_id` + `topic_name` idiom: the name is what makes it readable, the
+id is what makes it joinable. Resolving to a name in Lua at capture is
+non-negotiable — Python only ever sees the JSONL (GOTCHAS, `race_name`).
+
+### What the log will hold
+
+Additive only. `event_type` and `event_year` keep their current flat names
+and meanings, so **every one of the 334 existing `artifact_image` rows keeps
+rendering exactly as it does today**:
+
+```json
+{"event_type": "artifact_image",
+ "payload": {"item_id": 105832, "improvement": 2, "resolved": true,
+             "elements": ["Geshud Relicecru", "Tulon Lancedorgans"],
+             "event_type": "HIST_FIGURE_DIED", "event_year": 100,
+             "event_subject_hf": 3488, "event_subject_name": "Geshud Zanegutal \"Relicecru\"",
+             "event_actor_hf": 3502,   "event_actor_name": "Tulon Lancedorgans",
+             "event_site_name": "Dangledmines"}}
+```
+
+### What the reader will see
+
+Real "before" from `session_Dangledmines_425.jsonl`; **"after" is projected,
+not measured** — these fields do not exist in any log yet, and cannot until
+the logger runs in-game. That is the honest difference between this phase
+and phase 14, where every line was rendered from data already on disk.
+
+```
+BEFORE  ✦ Irid Rirnöl, The Rhythm of Respect (Otel)
+          It bears Geshud Relicecru and Tulon Lancedorgans — Geshud
+          Relicecru is making a plaintive gesture and Tulon Lancedorgans is
+          striking a menacing pose. It commemorates a death in the year 100.
+
+AFTER   ✦ Irid Rirnöl, The Rhythm of Respect (Otel)
+          It bears Geshud Relicecru and Tulon Lancedorgans — Geshud
+          Relicecru is making a plaintive gesture and Tulon Lancedorgans is
+          striking a menacing pose.
+          It commemorates the death of Geshud Relicecru at the hands of
+          Tulon Lancedorgans, in the year 100.
+          a slab in this fort's cemetery names the same figure
+```
+
+```
+BEFORE    It bears the dwarves — The dwarves are traveling. It commemorates
+          the founding of a settlement in the year 100.
+
+AFTER     It bears the dwarves — The dwarves are traveling.
+          It commemorates the founding of Dangledmines in the year 100.
+```
+
+The cemetery cross-reference is the payoff line and is **pure Python** —
+`build_museum` already has the graves available. Verified today that the
+join has a real target: the Cemetery holds a slab reading *"In memory of
+Geshud Zanegutal / Born 42 / Suffocated, slain by the dwarf Tulon
+Lancedorgans in the year 100"*. Same event, two sections, currently
+unconnected.
+
+### API sources (CLAUDE.md rule) — all verified against the pinned commit
+
+Read from the local `df-structures` clone at `4955a6488713…`, the commit
+DFHack 53.15-r2 pins. `df.history_event.xml:742` matches the citation
+already in GOTCHAS, so the clone is version-correct.
+
+- `history_event_hist_figure_diedst` :742 — `victim_hf`, `slayer_hf`,
+  `slayer_race`, `slayer_caste`, `weapon` (compound: `item`, `item_type`,
+  `shooter_item`), `site`
+- `history_event_created_sitest` :482 — `civ`, `site_civ`,
+  `resident_civ_id`, `site`, `builder_hf`
+- `history_event_artifact_createdst` :1139 — `artifact_id`,
+  `creator_unit_id`, `creator_hfid`, `entity`, `site`, plus `circumstance`
+  (`unit_thought_type`) and `reason` (`history_event_reason`) — richer than
+  first reported, and deliberately **not** in scope below
+- `history_event_masterpiece_created_itemst` :1316, inheriting
+  `history_event_masterpiece_createdst` :1302 — `maker`, `maker_entity`,
+  `site`, `skill_at_time`, `item_id`
+- `history_event_add_hf_entity_linkst` :830 — `civ`, `histfig`, `link_type`
+  (`histfig_entity_link_type`), `position_id`, `appointer_hfid`
+- `world_site` df.site.xml:306 — `key-field='id'`, instance-vector
+  `$global.world.world_data.sites`, so `df.world_site.find(id)` resolves;
+  `name` is a `language_name` compound :309
+- `historical_entity` df.entity.xml:1406 — same shape; `name` :1419
+
+**This phase introduces no new DFHack API calls.** Both resolvers are
+already proven in this codebase:
+
+- `dfhack.units.getReadableName(hf)` — `Lua API.rst:1854`, already used by
+  `unit_arrival`, `unit_death` and the slab sweep
+- `dfhack.translation.translateName(name, true)` — `Lua API.rst:1057`,
+  already used by `fortress_logger_common.lua:130,144` for the fort's site
+  and group names
+
+That matters more than it sounds: a phase whose Lua cannot be executed here
+normally carries API risk, and this one carries almost none. The residual
+risk is **field reads on subtypes**, since reading a field a DF class does
+not declare *raises* (the phase-8 lesson) — so each subtype resolver sits
+behind its own `pcall` and a raise costs one scene's enrichment, not the
+sweep.
+
+### Cost
+
+Near zero, and naturally lazy. The sweep already calls
+`df.history_event.find(art_image.event)` and throws away everything but
+`getType()` and `year`. Enrichment adds a handful of `find` +
+`getReadableName` calls **only on scenes that carry an event** — 10 of 57
+here — and only on first read, since `artifact_image_seen` means each scene
+resolves once per session. This is exactly the shape phase 11's memoization
+lesson demanded: never pay `getReadableName` for artifacts you will not emit.
+
+### Refuses to say
+
+- **Which element a property acts on**, still — except for the one event
+  type that states it outright. `HIST_FIGURE_DIED` gives victim and slayer
+  authoritatively; nothing here starts inferring roles from element order.
+- **That the commemorated figure is the same as a depicted element.** The
+  elements are display strings and the event gives ids; matching them by
+  name is the fuzzy join this project distrusts. The cemetery cross-
+  reference uses `event_subject_hf` against `topic_hf_id`, or it is not made.
+- **`circumstance` / `reason` on `ARTIFACT_CREATED`.** Genuinely richer
+  (why the artifact was made) but a second vocabulary of its own, and one
+  real scene to test it on. Deferred deliberately.
+- **The weapon on a death.** `weapon.item` is an item id whose item may be
+  long gone; resolving it is a separate question from the roles this phase
+  is about.
+- **Anything for the 47 scenes with no event.** They render exactly as today.
+
+### Scoping decision — AGREED: all five subtypes
+
+The vocabulary is designed for all five, but the measured value is
+concentrated. Two options:
+
+- **(a) Deaths + sites only** (`HIST_FIGURE_DIED`, `CREATED_SITE`) — 5 of
+  the 10 scenes, and captures both transformed lines *and* the cemetery
+  join. Roughly half the Lua, one fewer vocabulary slot needed.
+- **(b) All five subtypes** — the other 5 scenes gain role clarity of
+  modest value, but the mapping table is written once and a sixth subtype
+  later costs nothing.
+
+**Chosen: (b), all five.** Only because the per-subtype cost after the
+first two is a few lines each — not because the extra scenes are valuable.
+If the Lua grows awkward, (a) is the honest stopping point.
+
+### Unverifiable until playtest
+
+Everything Lua-side. Per CLAUDE.md this ships with a `VERIFY.md` entry and a
+matching `analysis/verify_playtest.py` assertion **in the same pass**. The
+specific claims to grade:
+
+1. `artifact_image` rows carrying an event now also carry
+   `event_subject_name` (the phase did anything at all).
+2. `event_subject_hf` is present and joins to a `memorial_slab`'s
+   `topic_hf_id` for at least one scene (the payoff line is reachable).
+3. `event_site_name` is a readable string, not empty — i.e.
+   `translateName` on a `world_site` behaves as it does on the fort's own.
+4. No `artifact_image` row *lost* its `event_type`/`event_year` (the
+   additive guarantee held).
+
+Python-side is testable here as usual, including old-log degradation.
+
+### What building it changed
+
+**The pitch was wrong, and one query showed it.** The phase was proposed as
+"resolve the event so the line can name the people". Listing all ten
+event-carrying scenes with their `elements` killed that immediately — the
+names were already there. The phase survived because the *real* value is
+narrower and better: roles, ids, and the one field the elements lack. Worth
+noting how cheap the correction was (a ten-row print) against how much it
+would have cost to discover after implementation, when the enriched line
+would have read as a redundant restatement of the depiction.
+
+**A defect the agreed sample structurally could not show.** The spec's
+sample was a single-scene work, so putting the commemoration on its own line
+looked fine. Rendered against a work with *five* engravings (the Boredommiles
+coat), a commemoration at the same indent as the depictions floats between
+them and reads as belonging to all of them:
+
+```
+It bears the dwarves — The dwarves are traveling.
+It commemorates the founding of Boatmurdered in the year 100.
+It bears the forgotten beast.        <- one flat list; which scene was
+It bears the guineafowls.               founded in year 100?
+```
+
+Fixed by subordinating the commemoration and the join line two columns.
+Note the inline form the liner notes use never had this ambiguity — the bug
+was *created* by splitting the line, and only in the multi-scene case. This
+is the second phase running where the agreed sample was right and incomplete.
+
+**A wrong call caught by reading the helper, not by a test.**
+`_commemoration_phrase` first called `_article(slayer_race)` on the
+assumption that `_article` returns "a giant cave spider". It returns only the
+article, so the line read "at the hands of a" with the race dropped. Every
+test still passed because the test was written after the code and asserted
+the same wrong shape — caught by checking the helper's existing call site
+(`f", slain by {_article(killer)} {killer}"`), not by the suite.
+
+**A free improvement to old logs.** Three of the five subtypes
+(`ARTIFACT_CREATED`, `MASTERPIECE_CREATED_ITEM`, `ADD_HF_ENTITY_LINK`) had no
+entry in `_HISTORY_EVENT_PHRASES` at all, so 6 of the 10 real scenes rendered
+as the bare "an event of the year 110". Adding fallback phrases improves
+every log already on disk with no Lua involved — which is the payoff for
+keeping wording in Python, exactly as phase 8 argued.
+
+**The split, and why it is not duplication.** `_fmt_artifact_image` still
+composes the single line the liner notes use; it is now `_fmt_artifact_scene`
++ `_fmt_commemoration`. One place builds each sentence and two places choose
+the layout. `fort_state._scene_block` is the one place that deliberately does
+NOT reuse `curate._scene_lines`: it needs the payload that produced each line
+in order to hang the cemetery join off it, and `_scene_lines` returns
+finished strings with the payloads discarded. The dedup rule is copied and
+commented as needing to stay identical.
+
+### Verification status
+
+**Nothing Lua-side has executed.** No Lua interpreter exists on the dev
+machine, so `pytest` (403 passing) proves only that Python renders the shape
+it was told to expect — if `commemoration_into` writes a different shape,
+every test still passes and the feature is silently dead. What *was* done
+short of a playtest:
+
+1. **A block-balance check on the edited Lua**, validated by running it
+   against the known-good file at HEAD as a control. Both balance. It cannot
+   find a bad expression, only a missing `end` — which is the common
+   hand-editing error in a 1,900-line file.
+2. **A simulated phase-15 log**, built by enriching the real Dangledmines
+   rows with the payload shape the Lua is written to produce (using the real
+   slab id 2821), then rendered end to end. This is what confirmed the
+   cemetery join fires and the five subtypes read correctly.
+3. **The three new `verify_playtest` checks run against that simulated log**
+   — all three PASS — and the additive check's FAIL arm exercised by
+   deliberately stripping `event_type` from enriched rows. A check that can
+   only PASS or SKIP is not a check.
+
+### Playtested 2026-08-11 — all three checks PASS, and one real bug
+
+```
+[PASS] Phase 15 — commemoration resolved   4/4 commemorations resolved a name;
+       types: ARTIFACT_CREATED, CREATED_SITE, HIST_FIGURE_DIED, MASTERPIECE_CREATED_ITEM
+[PASS] Phase 15 — engraving joins a grave  1 engraving(s) commemorate a figure with
+       a slab in this fort, e.g. 'Cilob Othlestathel "Scorchringed", Bone Carver'
+[PASS] Phase 15 — enrichment is additive   4 enriched scenes all kept event_type/year
+```
+
+The riskiest call held: `translateName` on a `world_site` from a history
+event resolved cleanly. `ADD_HF_ENTITY_LINK` was the one subtype the session
+never exercised — still unproven.
+
+**The join fired on a case neither of us anticipated, and the wording
+survived it by luck.** It matched `Cilob Othlestathel "Scorchringed"` — the
+*creator* on an `ARTIFACT_CREATED` engraving, not a death victim. The
+engraving commemorates the making of Suitorwiped; Cilob has since died and
+been memorialised. The agreed line, *"a slab in this fort's cemetery names
+the same figure"*, is exactly right for that. The rejected alternative —
+*"commemorates a death also marked in the cemetery"* — would have been
+flatly **wrong**, since no death is commemorated here at all. Worth
+recording as an argument for wording a cross-reference around what was
+actually joined (a figure) rather than around the case that motivated it
+(a death).
+
+**And the bug the PASSes hid.** The museum went on rendering the
+*unenriched* text: scene (133739, 2) had been read seven times and
+`build_museum` kept the earliest, so the plaque said "a death in the year
+114" while the log held "the death of Urist Lòrònul \"Toolmirror\", Dwarven
+Child". Every phase-15 check passed (they grade the log, which was correct);
+405 unit tests passed (they render one payload, which was correct). Only the
+composed view was wrong. Fixed by ranking readings — richest first, earliest
+as tie-break (`_better_reading`) — on the principle that a museum is a STATE
+view and should show the best the fort currently knows, not the first thing
+it happened to learn. See GOTCHAS.
+
+**Follow-up shipped in the same pass:** `event_site_id` / `event_entity_id`
+now ride alongside the names, which the spec called for and the first
+implementation only did for historical figures. The playtest showed why it
+matters — all four events returned `event_site_name = 'Dangledmines'`, which
+is either true or a resolver always returning the fort's own site, and with
+no id in the log there is no way to tell. Needs one more sitting to read.
+
+**Resolved: the liner notes report it where it was LEARNED.** Lorenzo's
+call, and it is the better answer — the account gains a new entry in the
+sitting that resolved the commemoration, and older sessions keep exactly the
+text they had:
+
+```
+  ✦ More was read of the engraving on Irid Rirnöl, The Rhythm of Respect (Otel).
+     It commemorates the death of Geshud Zanegutal "Relicecru", Peasant at the
+     hands of Tulon Kûbukinash "Lancedorgans", Dwarven Child in the year 100.
+```
+
+Note this is the **opposite** of what the museum does, for the opposite
+reason, and the pair is worth keeping straight:
+
+| view | question it answers | rule |
+| --- | --- | --- |
+| The Museum | what does the fort hold *now* | best reading wins (`_better_reading`) |
+| Liner notes | what did this sitting learn | reading appears where it landed |
+
+Rewriting an old session's entry would silently change notes the player has
+already read, and "we read this engraving months ago and only now know what
+it means" is itself a thing that happened to the fort — which is the only
+kind of thing the account is supposed to report. The depiction is not
+reprinted: it was told in the session that read it, and repeating it would
+be the phase-11 back-catalogue bug in miniature. New index:
+`ingest.build_artifact_commemoration_reads`, which deliberately excludes
+scenes enriched in the same sitting that first read them (those render
+inline in the normal path). Eight such entries on the real fort.
+
+**Still open:** nothing from this phase.
+
+`VERIFY.md` carries the in-game list. The single riskiest call is
+`translateName` on a `world_site` from a history event: every other resolver
+is one this project already makes daily, and that combination is the only
+untested one.

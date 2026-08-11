@@ -21,7 +21,12 @@ local common = reqscript('fortress_logger_common')
 -- contains, so a reader can tell which build wrote a given sitting rather
 -- than guessing from which fields happen to be present. Numbered by the
 -- phase that last changed the payloads (see IMPLEMENTED.md).
-LOGGER_VERSION = 13
+-- 15: artifact_image gained the commemoration vocabulary (event_subject_*,
+-- event_actor_*, event_object_name, event_site_name, event_entity_name,
+-- event_slayer_race, event_link_type). Skips 14, which was Python-only --
+-- the numbering follows the phase that last changed a PAYLOAD, so a gap
+-- here is a phase that touched no capture code.
+LOGGER_VERSION = 15
 
 -- ============================================================
 -- Envelope
@@ -1220,6 +1225,238 @@ local function render_art_name(obj, ...)
     end)
 end
 
+-- ============================================================
+-- What the engraving commemorates (phase 15)
+-- ============================================================
+--
+-- An art image can link a history_event, and until now only the cheap
+-- base-class fields were logged: the type name and the year. That yields
+-- "It commemorates a death in the year 100" -- true, and silent about
+-- whose death.
+--
+-- WHY THIS IS NOT ABOUT NAMING PEOPLE. The obvious pitch is that resolving
+-- the event lets the line name the participants. Measured on the real fort,
+-- that pitch is wrong: the art image's own `elements` ALREADY name them --
+-- ['Geshud Relicecru', 'Tulon Lancedorgans'] for that very death. What the
+-- event adds is three things the elements genuinely cannot:
+--
+--   1. ROLES. The elements are an unordered cast list; nothing in them says
+--      who killed whom. Note what this changes -- `_fmt_artifact_image`
+--      joins elements and properties with an em-dash precisely BECAUSE
+--      properties relate elements by index and this project refuses to
+--      guess which acts on which. victim_hf/slayer_hf is the first thing
+--      that can stop guessing and know, for one event type.
+--   2. IDS. Elements are display strings. The cemetery stores topic_hf_id.
+--      An exact join between the museum and the cemetery needs the id.
+--   3. THE SITE NAME. The one case the elements say nothing useful about:
+--      all three CREATED_SITE scenes on the real fort read ['the dwarves'].
+--
+-- WHY ONE VOCABULARY RATHER THAN FIVE SHAPES. Five subtypes with five
+-- bespoke payloads would mean five renderers in Python and a Python change
+-- every time a sixth turns up. Each subtype is instead mapped onto a small
+-- shared vocabulary -- subject / actor / object / site / entity -- so
+-- Python has ONE renderer and a new subtype is a Lua-side addition only.
+-- Both the id and the resolved name are written, mirroring the slab
+-- payload's topic_hf_id + topic_name: the name is what makes it readable,
+-- the id is what makes it joinable.
+--
+-- Sources, all read from df-structures at the commit DFHack 53.15-r2 pins:
+--   history_event_hist_figure_diedst          df.history_event.xml:742
+--   history_event_created_sitest              :482
+--   history_event_artifact_createdst          :1139
+--   history_event_masterpiece_created_itemst  :1316
+--     (inherits history_event_masterpiece_createdst :1302 -- maker,
+--      maker_entity, site live on the PARENT, not the child)
+--   history_event_add_hf_entity_linkst        :830
+--   world_site         df.site.xml:306, key-field id, instance-vector
+--                      $global.world.world_data.sites; .name :309
+--   historical_entity  df.entity.xml:1406, same shape; .name :1419
+--
+-- NO NEW DFHACK CALLS. Both resolvers are already proven in this file:
+--   dfhack.units.getReadableName(hf)      Lua API.rst:1854 -- the same call
+--     unit_arrival, unit_death and the slab sweep use.
+--   dfhack.translation.translateName(nm)  Lua API.rst:1057 -- the same call
+--     fortress_logger_common uses for the fort's own site and group names.
+
+-- A historical figure's readable name, or nil.
+--
+-- pcall for the same reason the slab sweep pcalls it: a raise here should
+-- cost one label, not the scene it sits on.
+local function hf_name_of(hf_id)
+    if not hf_id or hf_id == -1 then return nil end
+    local hf = df.historical_figure.find(hf_id)
+    if not hf then return nil end
+    local ok, name = pcall(dfhack.units.getReadableName, hf)
+    if ok and name and name ~= '' then return name end
+    return nil
+end
+
+-- A world site's name. `translateName` on a language_name -- the same call
+-- and the same `true` (English) argument fort_identity uses, so a
+-- settlement here reads the way the fort's own name does in the envelope.
+local function site_name_of(site_id)
+    if not site_id or site_id == -1 then return nil end
+    local site = df.world_site.find(site_id)
+    if not site then return nil end
+    local ok, name = pcall(dfhack.translation.translateName, site.name, true)
+    if ok and name and name ~= '' then return name end
+    return nil
+end
+
+local function entity_name_of(entity_id)
+    if not entity_id or entity_id == -1 then return nil end
+    local entity = df.historical_entity.find(entity_id)
+    if not entity then return nil end
+    local ok, name = pcall(dfhack.translation.translateName, entity.name, true)
+    if ok and name and name ~= '' then return name end
+    return nil
+end
+
+-- An artifact record's name, for ARTIFACT_CREATED. Distinct from the item
+-- name the sweep already builds: this is the artifact the engraving is
+-- ABOUT, which is generally not the artifact the engraving is ON.
+-- df.item.xml:2425 -- artifact_record, key-field id, instance-vector
+-- $global.world.artifacts.all (the same vector the sweep walks), .name :2433.
+local function artifact_record_name(artifact_id)
+    if not artifact_id or artifact_id == -1 then return nil end
+    local record = df.artifact_record.find(artifact_id)
+    if not record then return nil end
+    local ok, name = pcall(dfhack.translation.translateName, record.name, true)
+    if ok and name and name ~= '' then return name end
+    return nil
+end
+
+-- One resolver per subtype, each returning the shared vocabulary. Keyed by
+-- the df class rather than by the enum name, so a rename in the enum cannot
+-- silently disable a resolver -- the class either exists or the file fails
+-- loudly at load.
+--
+-- Every one of these reads fields that only exist on its own subtype, and
+-- reading a field a DF class does not declare RAISES (the phase-8 lesson,
+-- which cost 6 artifact_creation events and 0 artifact_image). Hence the
+-- pcall in commemoration_into below: a raise costs this scene's enrichment,
+-- never the sweep.
+local COMMEMORATION_RESOLVERS = {
+    {   -- Whose death, and at whose hands. The one subtype that states the
+        -- roles outright, and the reason this phase exists.
+        class = df.history_event_hist_figure_diedst,
+        resolve = function(event)
+            return {
+                subject_hf = event.victim_hf,
+                actor_hf = event.slayer_hf,
+                -- A killer that is no historical figure -- a wild beast, an
+                -- unnamed goblin -- has slayer_hf == -1 but still has a
+                -- race. Logged separately so the renderer can say "slain by
+                -- a dwarf" where it cannot say who.
+                slayer_race = race_name_of(event.slayer_race),
+                site_id = event.site,
+            }
+        end,
+    },
+    {   -- The founding of a settlement. The elements never name it.
+        class = df.history_event_created_sitest,
+        resolve = function(event)
+            return {
+                subject_hf = event.builder_hf,
+                site_id = event.site,
+                entity_id = event.civ,
+            }
+        end,
+    },
+    {   -- An artifact's making. `circumstance` and `reason` are richer
+        -- still (WHY it was made) and deliberately out of scope: they are a
+        -- second vocabulary of their own with one real scene to test on.
+        class = df.history_event_artifact_createdst,
+        resolve = function(event)
+            return {
+                subject_hf = event.creator_hfid,
+                object_name = artifact_record_name(event.artifact_id),
+                site_id = event.site,
+                entity_id = event.entity,
+            }
+        end,
+    },
+    {   -- A masterwork. NOTE maker/maker_entity/site are declared on the
+        -- PARENT class (history_event_masterpiece_createdst :1302), not on
+        -- the _itemst child -- they are still reachable as plain fields
+        -- because DFHack flattens inheritance, but the citation matters for
+        -- anyone checking the xml.
+        class = df.history_event_masterpiece_created_itemst,
+        resolve = function(event)
+            return {
+                subject_hf = event.maker,
+                site_id = event.site,
+                entity_id = event.maker_entity,
+            }
+        end,
+    },
+    {   -- A figure joining a civ, or taking a position in one.
+        class = df.history_event_add_hf_entity_linkst,
+        resolve = function(event)
+            return {
+                subject_hf = event.histfig,
+                actor_hf = event.appointer_hfid,
+                entity_id = event.civ,
+                link_type = df.histfig_entity_link_type[event.link_type],
+            }
+        end,
+    },
+}
+
+-- Map whatever subtype this event is onto the shared vocabulary and write
+-- it into `payload`. Writes nothing at all for a subtype with no resolver,
+-- which is the common case -- 47 of 57 real scenes carry no event, and
+-- plenty of the rest will be types nobody has mapped. Silence is correct
+-- there: the existing event_type/event_year still render as they always did.
+local function commemoration_into(payload, event)
+    for _, entry in ipairs(COMMEMORATION_RESOLVERS) do
+        if entry.class:is_instance(event) then
+            local ok, fields = pcall(entry.resolve, event)
+            if not ok or not fields then
+                -- Deliberately quiet in the payload, loud in the console:
+                -- an unreadable field is a bug worth seeing, but it must not
+                -- cost the scene, which is already rendered by this point.
+                dfhack.printerr(
+                    'fortress-logger: commemoration resolve failed for '
+                    .. tostring(payload.event_type) .. ': ' .. tostring(fields))
+                return
+            end
+            -- nil rather than -1 throughout, so an absent participant is
+            -- absent rather than a join key every unidentified event shares
+            -- -- the same rule slab topic_hf_id follows.
+            local subject_hf = fields.subject_hf
+            if subject_hf == -1 then subject_hf = nil end
+            local actor_hf = fields.actor_hf
+            if actor_hf == -1 then actor_hf = nil end
+
+            payload.event_subject_hf = subject_hf
+            payload.event_subject_name = hf_name_of(subject_hf)
+            payload.event_actor_hf = actor_hf
+            payload.event_actor_name = hf_name_of(actor_hf)
+            payload.event_object_name = fields.object_name
+            -- The ids alongside the names, which the phase spec called for
+            -- and the first implementation only did for historical figures.
+            -- The first playtest showed why it matters: all four resolved
+            -- events came back with event_site_name = 'Dangledmines', which
+            -- is either true (they all happened at this site) or a resolver
+            -- always returning the fort's own -- and with no id in the log
+            -- there is no way to tell those apart. A name is for reading; an
+            -- id is what makes a claim falsifiable.
+            local site_id = fields.site_id
+            if site_id == -1 then site_id = nil end
+            local entity_id = fields.entity_id
+            if entity_id == -1 then entity_id = nil end
+            payload.event_site_id = site_id
+            payload.event_entity_id = entity_id
+            payload.event_site_name = site_name_of(site_id)
+            payload.event_entity_name = entity_name_of(entity_id)
+            payload.event_slayer_race = fields.slayer_race
+            payload.event_link_type = fields.link_type
+            return
+        end
+    end
+end
+
 -- One payload per ART_IMAGE improvement on the item -- never one payload
 -- with a list of scenes.
 --
@@ -1328,6 +1565,10 @@ local function artifact_image_payloads(item, captured, skip)
                             payload.event_type =
                                 df.history_event_type[event:getType()]
                             payload.event_year = event.year
+                            -- Phase 15. Additive: the two fields above keep
+                            -- their names and meanings, so every row ever
+                            -- written still reads the same.
+                            commemoration_into(payload, event)
                         end
                     end
                     return true
