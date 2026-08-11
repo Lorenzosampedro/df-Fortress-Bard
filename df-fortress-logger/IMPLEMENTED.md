@@ -1258,3 +1258,269 @@ nothing has parsed the file. `VERIFY.md` has the phase 11 checklist and
 `verify_playtest.py` has two new checks (`-1 id is no_image_id`, `deferred
 scene retry`), both currently SKIPping the version-10 log as predating the
 code — which is itself the signal that the script has not been reloaded yet.
+
+---
+
+## Phase 13 — The Cemetery (SHIPPED 2026-08-10, unverified in-game)
+
+The first concrete piece of "State of the fort". Narrow on purpose: it
+validates the census idea cheaply, and it creates the tab with exactly one
+occupant, which teaches more about the container than designing the
+container in the abstract would.
+
+**Question it answers:** which of this fort's dead are remembered in stone,
+and what does the stone say?
+
+**Why slabs and not something bigger.** A slab is engraved once and its text
+never changes, so *"have I seen this building id"* is the entire delta
+logic. The churn that sank `unit_roster` — ~540 units per snapshot, names
+that change on promotion, so once-only emission freezes a stale name while
+emit-on-change needs per-unit string comparison — does not apply at all. A
+fort has tens of slabs, not hundreds.
+
+### Decisions taken as given (not reopened)
+
+a) **Erected only.** Not slabs in a stockpile, not one in a hauler's arms.
+b) A tombstone must reference the death it commemorates.
+c) It lives as a **subsection of a new "State of the fort" tab** — not a
+   session entry, not its own top-level tab.
+d) **`Secrets` slabs are out of scope.** A slab from the gods teaching the
+   secrets of life and death is not a tombstone; it gets its own section
+   later.
+
+Two findings sharpen (a) and (d) beyond what was assumed:
+
+- **The SLAB building vector includes slabs that were merely *ordered*.**
+  `building_flags.exists` (`df.building.xml:287`, original-name
+  `DONEFIRSTBUILD`, comment *"actually built, not just ordered"*) is the
+  field that separates them. Choosing the building vector over the item
+  vector rules out the stockpile; it does **not** rule out "a slab
+  placement is queued here". This flag does.
+- **Excluding `Secrets` is type safety, not only taste.** `item_slabst.topic`
+  is documented as *"or interaction id for secrets"* (`df.item.xml:1551`).
+  On a `Secrets` slab the field is not a historical figure at all, so
+  joining it to deaths would silently produce garbage rather than nothing.
+
+### What the log will hold
+
+One event per erected memorial slab, per sitting. A real line (line breaks
+added here for reading; it is one line in the file):
+
+```json
+{"tick": 118800, "year": 425, "season": "autumn",
+ "event_type": "memorial_slab",
+ "payload": {"building_id": 4127, "item_id": 140892,
+   "engraving_type": "Memorial", "use_mode": "PERM",
+   "description": "<DF's engraved text — see the note below>",
+   "topic_hf_id": 3497,
+   "topic_name": "Kadol Rimtar \"Boltcairns\", Fisherdwarf",
+   "topic_unit_id": 2211, "topic_race_name": "dwarf",
+   "topic_died_year": 425, "topic_born_year": 402,
+   "x": 114, "y": 97, "z": 132}}
+```
+
+Sources, all read from the pinned df-structures and confirmed rather than
+assumed:
+
+| field | source |
+|---|---|
+| the census vector | `world.buildings.other.SLAB` → `building_slabst` (`df.building.xml:2700`) |
+| erected test | `building.flags.exists` (`:287`) |
+| the item | `building_actual.contained_items[j]` (`:1103`) → `buildingitemst` (`:1093-1096`), a **wrapper** with `.item` and `.use_mode` — not the item |
+| text / topic / type | `item_slabst.description`, `.topic`, `.engraving_type` (`df.item.xml:1548-1552`) |
+| the filter | `slab_engraving_type.Memorial` (`df.g_src.graphics.xml:155`) |
+| the person | `df.historical_figure.find(topic)` (`df.history_figure.xml:1021`) → `.race` `:1025`, `.born_year` `:1032`, `.died_year` `:1042`, `.name` `:1045`, `.unit_id` `:1063` |
+| the name | `dfhack.units.getReadableName(unit **or historical_figure**)` — `Lua API.rst:1854` says so explicitly |
+
+Note `contained_items[j]` is the same wrapper shape as
+`art_image_chunk.images[i].art_image`, which this project got wrong once.
+
+**`topic_unit_id` is the degradation bridge.** A historical figure carries
+`unit_id` (`:1063`), so the slab can be joined to `unit_death.unit_id` —
+which *every* death in the log has ever had — as well as to
+`hist_figure_id`, which only deaths from `logger_version 12` onward carry.
+Whether it survives for a long-dead figure is unknown and is exactly the
+kind of thing to log and find out rather than reason about. Step 1 is not
+made redundant by it: this resolves only while the game is running, which is
+the same reason step 1 had to be capture-side.
+
+**`getReadableName` on a histfig can name a different profession** than the
+same dwarf's death line — the docs say so (*"the profession may be different
+(e.g., 'Monk') from what is displayed in fort mode"*). Expect the odd
+tombstone reading `Monk` where the death read `Fisherdwarf`. That is DF's
+answer to two different questions, not a bug to chase.
+
+### What the reader will see
+
+A new third tab, fort-wide like Data, with one section in it:
+
+```
+State of the fort — Dangledmines
+Fort-wide, every session in this log.  Census taken autumn 425.
+
+── The Cemetery ──────────────────────────────────────────────────
+
+  9 slabs stand. 81 dwarves have died here; 7 are named in stone.
+
+  ⚰ Kadol Rimtar "Boltcairns", Fisherdwarf
+    ❝ Engraved on the slab is a memorial to Kadol Rimtar, Fisherdwarf,
+      who died in the winter of 425. ❞
+    drowned · winter 425 · lived 3 years in the fort
+
+  ⚰ Litast Ishendîshmab "Ringmartyred", Peasant
+    ❝ … ❞
+    bled to death, slain by an olm man · autumn 425 · 220 days in the fort
+
+  ⚰ Aban Gusilolon "Coppergear", Clothier
+    ❝ … ❞
+    no death in this log — the stone remembers someone the logger never
+    saw die
+
+  2 stones name a figure this fort never recorded dying.
+  1 slab bears the secrets of life and death; it is not a tombstone and
+  is not shown here.
+```
+
+Three lines per grave, in three registers that never compete: **who** (ours,
+always correct), **the engraving** (DF's voice, verbatim), **the ledger**
+(what the log knows and the stone cannot).
+
+Ordering: by year of death, oldest first — a cemetery read as the fort's
+history. (The alternative, newest first, is the more usual "state" ordering;
+say if you'd rather have that.)
+
+### The one thing that is genuinely unknown
+
+**No memorial slab has ever been captured by this project, so nobody has
+seen what `item_slabst.description` actually contains.** `art_description_of`
+already reads that exact field, but only from `onItemCreated` behind
+`item.flags.artifact` — and ordinary memorial slabs are not artifacts, so
+that path has never once fired on one. (The stale VERIFY.md box waiting on
+an artifact slab is superseded by this: it was waiting on a rarity while
+every real tombstone went unlogged.) There is no DFHack script that reads or
+writes it either — the scripts repo has nothing touching slabs at all, so
+there is no precedent to copy.
+
+The `❝ … ❞` above is therefore honest, not lazy. Rather than invent a string
+and design around a guess, the renderer is **shape-agnostic** and handles
+all three possibilities:
+
+| what DF turns out to hold | how it renders |
+|---|---|
+| one short line | as shown above |
+| several lines (DF may store the engraving with newlines) | each line inside the quotes, indented alike |
+| empty | the quote block is dropped entirely; the who-line and ledger line carry the grave on their own |
+
+Whitespace is collapsed per line and the ends stripped, but the **text is
+otherwise used verbatim** — the `_tidy_df_text` treatment for art elements is
+deliberately *not* applied, since that exists for `getName` output glued from
+clauses, and this is a stored string DF wrote as prose. Same call the project
+already makes for `payload["text"]` announcements.
+
+If the real string reads badly, fixing it costs a Python edit against logs
+already on disk. That is the whole reason to get the *payload* right now and
+the prose later.
+
+### What it refuses to say
+
+- **Nothing about who is buried where.** `COFFIN` sits one line from `SLAB`
+  in the same vector (`df.building.xml:2701`), and pairing a coffin's
+  occupant with a slab is a different feature. A memorial slab is often
+  raised precisely *because* there is no body.
+- **No inference from a missing stone.** "6 dwarves lie unmourned" is a
+  count of dwarf deaths without a matching slab, printed as that count and
+  not as a judgement — a dwarf may be memorialised on a slab engraved before
+  the logger existed and never re-swept, or buried in a coffin instead.
+- **Nothing about `Secrets` slabs beyond that one exists.** Its `topic` is
+  an interaction id and this section will not pretend otherwise.
+- **No claim a slab still stands after the last sweep that saw it.** The
+  census is dated (*"as of autumn 425"*), because a deconstructed slab
+  simply stops being emitted and the panel would otherwise quietly age.
+
+### How it is built
+
+**Lua** (`LOGGER_VERSION` 12 → 13): `sweep_memorial_slabs()` on the existing
+once-per-in-game-day timer, beside `sweep_artifact_images`, in its own
+`pcall` for the same reason — a raise there would kill the timer loop and
+take combat attribution and save-watching with it. `memorial_seen`
+(building id → true) cleared on world load, like `artifact_image_seen`; item
+and building ids are per-world. The existing first-sweep console line gains
+the slab counts rather than a second line being added.
+
+Cost is not a concern and does not need measuring first: the artifact sweep
+walks 135 artifacts in under 1 ms, and a fort has tens of slabs.
+
+**No whole-fort first-read index is needed** — unlike `artifact_image`. That
+index exists because re-emitting a scene every sitting made the *account*
+reprint the fort's back catalogue, and decision (c) keeps the cemetery out of
+the account entirely. A state view just takes the newest row per building id,
+and the re-emission becomes useful: it is what makes "still standing" and the
+census date real.
+
+**Python:** `ingest.build_cemetery(timeline)` (whole-fort, newest row per
+building id, joined to deaths on `hist_figure_id` then `unit_id`), a new
+`bard/fort_state.py` for the tab's sections, a third `TabPane` in `app.py`,
+and `python -m bard --fort` for the text path so the rendering is testable
+without driving the TUI — the same reason `--text` exists.
+
+**Verification** (VERIFY.md + `verify_playtest.py`, same pass, per the rule):
+
+- `Phase 13 — memorial slabs captured` — FAIL if a captured slab is not
+  `Memorial` (the filter leaked) or carries no `topic_hf_id`.
+- `Phase 13 — the engraving has text` — **the check that matters.** FAIL if
+  slabs are captured and not one carries a non-empty `description`, because
+  then the reading experience has no source and the feature needs a
+  different one. This is the unknown above, made falsifiable.
+- `Phase 13 — a grave joins its death` — PASS when a slab's `topic_hf_id`
+  matches a logged death. Scoped to the **whole file**, not the last
+  session: slabs re-emit every sitting but deaths do not, so a
+  session-scoped join would report SKIP almost always. `hist_figure_id` is
+  world-global, so any death in the file is a valid candidate.
+
+### Unverifiable until playtest
+
+Everything Lua, as always — there is no interpreter here. Specifically: that
+`flags.exists` behaves as its comment says, that `contained_items` holds the
+slab item at all (a slab building might reference its item another way),
+that `getReadableName` accepts a histfig in this DFHack build, and above all
+what `description` actually contains.
+
+### Decisions taken, 2026-08-10
+
+1. **Ordering: oldest death first** — the cemetery read as a chronicle
+   rather than as a status panel. Undated graves sort last, not to year
+   zero: unknown is not ancient.
+2. **The unmourned count stays.** *"81 dwarves have died here; 7 are named
+   in stone"* is the line with the most force in the panel and the one most
+   able to mislead — slabs raised before the logger existed are invisible
+   until a sweep sees them. It self-corrects after one sitting, because the
+   sweep walks every standing slab rather than only new ones.
+3. **Silence on `Secrets`.** No acknowledgement line; they simply are not
+   tombstones. They get their own section when one is built.
+
+### What reading the output changed, before anyone played
+
+Three things were wrong in the first render and none was visible to a test:
+
+- **A multi-line inscription was quoted line by line**, turning one
+  three-sentence memorial into three unrelated utterances. `_quoted` now
+  opens on the first line and closes on the last. `_engraving_lines` was
+  correct throughout; the composition was not.
+- **The date read `year 424`**, a database field where a date belonged.
+  Fixed by carrying the death's *envelope* season — the payload has no death
+  season and never did.
+- **The census counted any joined grave as a dwarf remembered**, so a
+  beloved cat's stone would have been counted inside the sentence *"N
+  dwarves have died here; M are named in stone"*, making the two halves
+  measure different populations. `remembered` is now per-race.
+
+### The correction that came with it
+
+Grounding the sample's numbers in the real log turned up that
+**`dfhack.units.isCitizen()` is `False` on every death ever logged** — 624
+of 624, all 81 dwarves included. The phase-12 check written an hour earlier
+keyed its FAIL arm on exactly that, so it was an arm no data could reach.
+Re-keyed on DF giving the unit a personal name, which splits the real data
+cleanly (3 of 3 named carried an id, 6 of 6 anonymous did not). See GOTCHAS.
+
+---

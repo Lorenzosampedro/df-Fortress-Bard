@@ -50,6 +50,11 @@ def main(argv=None):
         help="with --text, which session to render (default: -1, the latest)",
     )
     parser.add_argument(
+        "--fort", action="store_true",
+        help="print the State of the fort view (the cemetery) instead of "
+             "the session's liner notes",
+    )
+    parser.add_argument(
         "--unremembered", action="store_true",
         help="also tell the playthroughs a later reload discarded, marked "
              "with ✧ (in the UI this is the 'u' key)",
@@ -63,12 +68,43 @@ def main(argv=None):
             "script running first, or pass a path explicitly"
         )
 
+    if args.fort:
+        # Same reason --text exists: it makes the rendering testable without
+        # driving a TUI, and a cemetery is pure reading experience -- no test
+        # tells you whether a tombstone lands, only reading one does.
+        _force_utf8_stdout()
+        return _print_fort_state(log_path, args.unremembered)
+
     if args.text:
         _force_utf8_stdout()
         return _print_text(log_path, args.session, args.prompt,
                            args.unremembered)
 
     BardApp(log_path).run()
+    return 0
+
+
+def _print_fort_state(log_path, unremembered=False):
+    """The State of the fort view, fort-wide.
+
+    Loads every file belonging to this fort rather than the one path given:
+    a census spans sittings, and a fort's history is routinely spread over
+    several files (see list_log_sources). Scoping it to one file would show
+    whichever graves that file's sweeps happened to see first.
+    """
+    from analysis.ingest import build_cemetery, list_log_sources, load_timeline
+    from bard import fort_state
+    from pathlib import Path
+
+    log_path = Path(log_path)
+    label, files = log_path.stem, [log_path]
+    for source in list_log_sources(log_path.parent):
+        if any(Path(f) == log_path for f in source["files"]):
+            label, files = source["label"], source["files"]
+            break
+
+    timeline = load_timeline(files, include_abandoned=unremembered)
+    print(fort_state.render(build_cemetery(timeline), label))
     return 0
 
 

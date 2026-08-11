@@ -207,7 +207,39 @@ in phase 6 that has never been tested.
 
 ---
 
-## Next — "State of the fort" (intent recorded, not started)
+## Next — "State of the fort" (tab exists, one section in it)
+
+**The cemetery shipped 2026-08-10** as its first and only occupant — see
+`IMPLEMENTED.md` for the spec, the decisions and what reading the output
+changed. The tab is real now: fort-wide, fed by census sweeps rather than
+events, reachable as the third TUI tab or `python -m bard --fort`.
+
+That was the point of building it narrow. What the one occupant has already
+taught, worth applying to whatever goes in next:
+
+- **A census section has to be dated.** "As of autumn 425" is not a nicety;
+  a state panel that hides when it was taken quietly ages into a lie.
+- **Re-emitting the whole census every sitting is right**, and needs none of
+  the machinery `artifact_image` needed, because nothing narrates it
+  chronologically. Newest row per id, and "still standing" comes free.
+- **Resolve every id to a readable string in Lua**, at capture. A section
+  that degrades to "historical figure #3497" has not degraded, it has
+  broken.
+- **The line worth building a section around is the one that joins two
+  streams** — *"81 dwarves have died here; 7 are named in stone"* is the
+  cemetery, and it needed a field on `unit_death` to exist at all.
+
+Still open for the tab: what else belongs in it. Candidates worth costing
+before choosing — the fort's rooms and their quality, the stockpile/food
+situation, standing military and their equipment, current nobles and
+mandates. Each is a census of a `world.buildings.other.*` or an entity
+vector, so each is the same shape of work as the cemetery. **Coffins
+(`world.buildings.other.COFFIN`, one line from SLAB in the same vector) are
+the obvious neighbour** and were deliberately left out: pairing a coffin's
+occupant to a slab is a second feature, and a memorial slab is often raised
+precisely *because* there is no body.
+
+### Original intent, kept
 
 Lorenzo's stated goal, 2026-08-07: an overview of the fort's *current*
 condition, displayed transversally to the per-session liner notes rather

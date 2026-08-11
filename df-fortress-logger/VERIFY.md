@@ -527,6 +527,91 @@ every time a mood completes.
    elements, where only properties take it. The probe now copies the
    logger's `render` helper verbatim so it tests what will actually ship.
 
+## Phase 12 — `hist_figure_id` on `unit_death` (NEW, unrun)
+
+Needs **a dwarf to die**. Any citizen will do; an animal will not.
+
+One field: `unit.hist_figure_id` (`df.unit.xml:3002`, `ref-target=
+'historical_figure'`, top level inside struct-type `unit` opened at `:2607`)
+on the `unit_death` payload, `nil` when it is `-1`. `LOGGER_VERSION` 11 → 12.
+
+**Why this one is urgent rather than merely useful.** A memorial slab
+records a *historical figure* (`item_slabst.topic`), and `unit_death`
+records a *unit*. With no shared key a tombstone cannot be joined to the
+death it commemorates — and unlike a bare `race` id, which
+`dump-creature-raws` can still resolve afterwards, **this cannot be
+backfilled at all**: turning a unit into a histfig needs the running game,
+and a finished log holds only an integer. Every dwarf who dies before this
+field ships is permanently unjoinable, so the cost of not having it is
+measured in graves per session played.
+
+- [ ] `Phase 12 — death carries a histfig` **PASS.** At least one death
+      carries a real id, and every citizen death does.
+- [ ] A **FAIL naming personal names** is the serious one: DF names
+      historical figures, so a named unit dying with no id means the field is
+      not being read — and those deaths are already lost.
+      *(Corrected before it ever ran. This arm first keyed on `is_citizen`,
+      which is `False` on every death this project has logged — 624 of 624,
+      all 81 dwarves included — because a dead unit is no longer a member of
+      the fort. It was an arm no data could reach. See GOTCHAS.)*
+- [ ] A **FAIL naming `-1`** means the sentinel is being written instead of
+      omitted. That is worse than absence: a `-1` join key matches every
+      anonymous animal to every other one.
+- [ ] A **SKIP** here means only animals died. Not a pass — the field is
+      genuinely absent for wildlife and livestock, so the check has seen
+      nothing.
+
+## Phase 13 — the cemetery (NEW, unrun)
+
+Needs **a memorial slab engraved AND built**. Engrave one at a craftsdwarf's
+workshop (`Engrave memorial slab`, pick a dead dwarf), then place and build
+it. An engraved slab sitting in a stockpile is not a grave and will not be
+captured — that is decision (a), enforced by sweeping
+`world.buildings.other.SLAB` and requiring `building_flags.exists`.
+
+Read the result with `python -m bard --fort`, or the new **State of the fort**
+tab in the TUI.
+
+- [ ] `Phase 13 — memorial slabs found` **PASS.** FAILs if a captured slab
+      is not `Memorial` (the filter leaked and the cemetery is filling with
+      `Bone Carver Shop` signs — most of `slab_engraving_type` is shop
+      signage) or carries no `topic_hf_id`.
+- [ ] `Phase 13 — the engraving has text` **— the one that matters.**
+      **Nobody has ever seen what `item_slabst.description` contains.**
+      `art_description_of` reads that exact field but only from
+      `onItemCreated` behind `item.flags.artifact`, and ordinary memorial
+      slabs are not artifacts, so that path has never once fired on a real
+      tombstone. There is no DFHack script that touches slabs either.
+      A FAIL is a **finding, not a bug**: it means the engraved text is not
+      a usable source and the cemetery must compose its lines from
+      `topic_name`/`topic_died_year`, which are already on the payload.
+      The PASS line prints the string and its line count — **read it**, and
+      if it reads badly say so. Fixing the prose is a Python edit against
+      logs already on disk; only the capture had to be right first.
+      *(This supersedes the stale phase-8 box about `art_description` on a
+      slab artifact, which was waiting on a rarity while every real
+      tombstone went unlogged.)*
+- [ ] `Phase 13 — a grave joins a death` **PASS.** Graded over the whole
+      file, not the last session: slabs re-emit every sitting but the dead
+      are spread over the fort's whole history. A SKIP is expected until
+      somebody dies *and* is memorialised under `logger_version 12+`.
+      The detail line separates the two join keys — `hist_figure_id` (the
+      real one) and the `historical_figure.unit_id` bridge, whose survival
+      for a long-dead figure is unknown and is being measured here.
+- [ ] **The first-sweep console line changed shape** and now covers both
+      sweeps. Seeing it is still how you know the running build is current:
+      ```
+      fortress-logger: first sweep 3 ms (135 artifacts, 17 scenes read; 9 slabs, 4 memorials logged)
+      ```
+      `9 slabs` counts every erected slab walked, `4 memorials` the ones
+      actually written — the gap is shop signs and `Secrets`.
+- [ ] **Read the cemetery, don't just grade it.** The panel is the whole
+      point and no check can tell you it lands. Specifically worth looking
+      at: does a tombstone read as one inscription or as disconnected
+      fragments; does the ledger line beneath it repeat what the stone
+      already said; and does *"N dwarves have died here; M are named in
+      stone"* look right against the fort you remember.
+
 ## Phase 7 — announcements
 
 **Verified**, kept for regression. Re-confirmed at real scale on the third

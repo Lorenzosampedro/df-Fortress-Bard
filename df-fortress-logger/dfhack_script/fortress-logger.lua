@@ -21,7 +21,7 @@ local common = reqscript('fortress_logger_common')
 -- contains, so a reader can tell which build wrote a given sitting rather
 -- than guessing from which fields happen to be present. Numbered by the
 -- phase that last changed the payloads (see IMPLEMENTED.md).
-LOGGER_VERSION = 11
+LOGGER_VERSION = 13
 
 -- ============================================================
 -- Envelope
@@ -82,6 +82,23 @@ local report_log_seen = {}
 -- residency is transient, so "not now" is never "not ever".
 local artifact_image_seen = {}
 
+-- [building_id] = true for erected slabs already examined.
+--
+-- Declared up here for the same reason as the two above: the daily sweep
+-- that owns it is far below and start_new_session_log() has to clear it on a
+-- world change, since building ids are per-world.
+--
+-- A slab is engraved once and its text never changes, so "have I seen this
+-- building id" IS the whole delta logic -- which is why the cemetery is the
+-- right first census subject and `unit_roster` was not (see plan.md: ~540
+-- units per snapshot, and a readable name embeds the profession, so it
+-- changes on promotion).
+--
+-- Only slabs whose ITEM was reachable go in. A building with no slab item
+-- yet stays absent so the next sweep tries again, the same "not now is never
+-- not ever" rule the artifact sweep uses for chunk residency.
+local memorial_seen = {}
+
 -- Has this session already printed its one artifact-sweep timing line?
 --
 -- The line is unconditional rather than threshold-gated, once per session,
@@ -135,6 +152,8 @@ local check_world_saved
 -- the rest of the artifact-image code, which needs df.art_image_chunk and
 -- the improvement traversal.
 local sweep_artifact_images
+-- Same again for the memorial-slab census, which rides the same timer.
+local sweep_memorial_slabs
 
 -- What the save folder looked like the last time we looked at it.
 -- `path` is cached because dfhack.getSavePath() returns nil once the world
@@ -204,6 +223,11 @@ function start_new_session_log()
         -- Item ids are per-world too, so a previous fort's captured scenes
         -- would mark this fort's artifacts as already read.
         artifact_image_seen = {}
+        -- And building ids, for the cemetery census. Re-emitting every
+        -- sitting is not waste here: it is what makes "this slab is still
+        -- standing as of <date>" a fact rather than an assumption, since a
+        -- deconstructed slab simply stops appearing.
+        memorial_seen = {}
         -- So each session announces its sweep cost once, which is also how
         -- you know the running build has the timing in it at all.
         sweep_reported = false
@@ -614,22 +638,42 @@ local function schedule_report_snapshot(generation)
         -- steady-state are different measurements and only the second is
         -- what you live with.
         local started = dfhack.getTickCount()
-        local ok, walked, written = pcall(sweep_artifact_images)
+        local art_ok, artifacts, scenes = pcall(sweep_artifact_images)
+        -- The cemetery census (phase 13), on this same timer and behind its
+        -- own pcall for the same reason -- a raise in either must not take
+        -- down the other, nor the combat attribution and save-watching that
+        -- share this loop.
+        local slab_ok, slabs, memorials = pcall(sweep_memorial_slabs)
         local elapsed = dfhack.getTickCount() - started
-        if not ok then
-            -- `walked` holds the error message when pcall failed.
+
+        -- Each failure is reported on its own and then zeroed, so one broken
+        -- sweep cannot suppress the other's numbers or feed an error STRING
+        -- into the %d below. (The previous shape chained these as
+        -- if/elseif, which silently skipped the timing line whenever the
+        -- sweep failed -- fine with one sweep, wrong with two.)
+        if not art_ok then
+            -- `artifacts` holds the error message when pcall failed.
             dfhack.printerr('fortress-logger: artifact image sweep failed: '
-                            .. tostring(walked))
-        elseif not sweep_reported then
-            -- One line per session, whatever the number. This is the FIRST
-            -- sweep, i.e. the worst case -- it resolves every scene it can
-            -- reach and later sweeps skip them.
+                            .. tostring(artifacts))
+            artifacts, scenes = 0, 0
+        end
+        if not slab_ok then
+            dfhack.printerr('fortress-logger: memorial slab sweep failed: '
+                            .. tostring(slabs))
+            slabs, memorials = 0, 0
+        end
+
+        if not sweep_reported then
+            -- One line per session, whatever the numbers. This is the FIRST
+            -- sweep, i.e. the worst case -- it reads every scene it can
+            -- reach and examines every slab, and later sweeps skip them.
             sweep_reported = true
-            dfhack.println(('fortress-logger: first artifact sweep %d ms '
-                            .. '(%d artifacts, %d scenes read)')
-                           :format(elapsed, walked or 0, written or 0))
+            dfhack.println(('fortress-logger: first sweep %d ms (%d artifacts, '
+                            .. '%d scenes read; %d slabs, %d memorials logged)')
+                           :format(elapsed, artifacts or 0, scenes or 0,
+                                   slabs or 0, memorials or 0))
         elseif elapsed > SWEEP_SLOW_MS then
-            dfhack.printerr(('fortress-logger: artifact sweep took %d ms '
+            dfhack.printerr(('fortress-logger: daily sweep took %d ms '
                              .. '(frame budget is ~10)'):format(elapsed))
         end
         schedule_report_snapshot(generation)
@@ -915,6 +959,30 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
 
     write_event('unit_death', {
         unit_id = unit_id,
+        -- The id the WORLD knows this creature by, as opposed to the id this
+        -- map does. Source: df.unit.xml:3002 -- `hist_figure_id`, an int32_t
+        -- with ref-target='historical_figure', declared at top level inside
+        -- struct-type 'unit' (opened at :2607), not nested in a compound.
+        --
+        -- Logged because a memorial slab records a historical figure, never a
+        -- unit: item_slabst.topic is a historical_figure ref. Without this,
+        -- a tombstone and the death it commemorates have no shared key and
+        -- the fort's graves can never be joined to the survival table.
+        --
+        -- **This cannot be backfilled.** Resolving a unit to its histfig
+        -- needs the running game, and a unit id in a finished log is just an
+        -- integer -- so every dwarf who dies before this field exists is
+        -- permanently unjoinable. Same class of loss as `race` before
+        -- `race_name` (GOTCHAS), except no later dump can rescue it.
+        --
+        -- nil rather than -1 when the world does not remember the creature,
+        -- which is most animals -- matching killer_unit_id and last_wound's
+        -- attacker ids above. Writing the sentinel would be worse than
+        -- useless here: a join key of -1 would match every anonymous animal
+        -- to every other one. `logger_version >= 12` is what distinguishes
+        -- "not a historical figure" from "this log predates the field".
+        hist_figure_id = (unit.hist_figure_id ~= -1)
+            and unit.hist_figure_id or nil,
         name = dfhack.units.getReadableName(unit),
         race = unit.race,
         race_name = race_name_of(unit.race),
@@ -1319,6 +1387,172 @@ function sweep_artifact_images()
                     seen = seen or {}
                     seen[payload.improvement] = true
                     artifact_image_seen[item.id] = seen
+                end
+            end
+        end
+    end
+    return walked, written
+end
+
+-- ============================================================
+-- The cemetery (phase 13) -- erected memorial slabs
+-- ============================================================
+--
+-- A memorial slab is the fort's own record of a death, written in stone by
+-- the dwarves rather than by this logger. Capturing it is what lets the
+-- Bard show which of the dead are remembered -- and joining a tombstone to
+-- the death it commemorates is what `hist_figure_id` on unit_death (phase
+-- 12) exists for.
+--
+-- WHY THE BUILDING VECTOR AND NOT THE ITEM VECTOR. `world.items.other.SLAB`
+-- (df.item.xml:2341) is every slab in the fort, including ones sitting in a
+-- stockpile or in a hauler's arms. Only an ERECTED slab is a grave, and
+-- `world.buildings.other.SLAB` (df.building.xml:2700) is exactly the erected
+-- ones -- with one catch below.
+--
+-- WHY `flags.exists` IS STILL NEEDED. The building vector also holds slabs
+-- that have merely been ORDERED: `building_flags.exists`
+-- (df.building.xml:287) has original-name `DONEFIRSTBUILD` and the comment
+-- "actually built, not just ordered". Choosing the building vector rules out
+-- the stockpile; this flag rules out "a slab placement is queued here".
+--
+-- WHY THE TEXT IS NOT ON THE BUILDING. `building_slabst`
+-- (df.building.xml:1524) carries nothing but an unused flag. The engraving
+-- lives on the contained ITEM: building -> contained_items[j] -> .item ->
+-- item_slabst (df.item.xml:1548-1552), whose `description` (original-name
+-- `memorial`) is the text DF already wrote.
+--
+-- `contained_items` holds `buildingitemst` (df.building.xml:1093-1096), a
+-- WRAPPER with `.item` and `.use_mode` -- not the item itself. Same shape as
+-- art_image_chunk.images[i].art_image, which this project got wrong once.
+--
+-- WHY onItemCreated IS NO HELP. Engraving and erecting are different
+-- moments, and only the second makes a grave. A once-per-in-game-day sweep
+-- is the only route, and it costs nothing: the artifact sweep on this same
+-- timer walks 135 artifacts in under 1 ms, and a fort has tens of slabs.
+--
+-- Also note `art_description_of` above reads this very field, but only from
+-- onItemCreated behind `item.flags.artifact` -- and ordinary memorial slabs
+-- are not artifacts. That path has therefore never once fired on a real
+-- tombstone, which is why nothing in this project has ever seen what
+-- `item_slabst.description` actually contains.
+
+-- The slab item installed in this slab building, plus how it is held.
+--
+-- Type-checked with is_instance rather than filtered on `use_mode == PERM`:
+-- the permanent role is what a built slab's item ought to have, but guessing
+-- wrong there silently yields an empty cemetery, while the type check cannot
+-- exclude a real slab. `use_mode` is logged instead so the real value can be
+-- read off the data rather than assumed.
+local function slab_item_of(building)
+    for _, contained in ipairs(building.contained_items) do
+        local item = contained.item
+        if item and df.item_slabst:is_instance(item) then
+            return item, df.building_item_role_type[contained.use_mode]
+        end
+    end
+    return nil, nil
+end
+
+-- Everything the stone says, plus who it says it about.
+--
+-- The historical figure is resolved to a NAME here, in Lua, not left as an
+-- id: an id is meaningless without the world that produced it, and Python
+-- only ever sees the JSONL (the same lesson `race_name` taught -- GOTCHAS).
+-- A grave whose join fails still reads correctly because of this.
+--
+-- Sources (df.history_figure.xml:1021, historical_figure, instance-vector
+-- $global.world.history.figures, key-field id -- so df.historical_figure
+-- .find works): .race :1025, .born_year :1032, .died_year :1042, .name
+-- :1045, .unit_id :1063.
+--
+-- `dfhack.units.getReadableName(unit OR historical_figure[, skip_english])`
+-- -- Lua API.rst:1854 documents the histfig overload explicitly. It is the
+-- same call unit_arrival/unit_death use, so a tombstone name reads in the
+-- same format as every other name in the account. The docs do warn that for
+-- a histfig "the profession may be different (e.g. 'Monk') from what is
+-- displayed in fort mode" -- so a stone may name a different profession than
+-- the death line did. That is DF answering two questions, not a defect.
+--
+-- pcall around the name only: a raise there should cost a label, not the
+-- whole grave. Same reasoning as fort_identity's `try` helper, which exists
+-- because one unreadable metadata field once stopped the logger writing
+-- anything at all for a day of play.
+local function memorial_payload(building, slab, use_mode)
+    local payload = {
+        building_id = building.id,
+        item_id = slab.id,
+        engraving_type = df.slab_engraving_type[slab.engraving_type],
+        use_mode = use_mode,
+        -- Verbatim. DF wrote this as prose and stored it; unlike the
+        -- getName-rendered art text, it is not glued together from clauses,
+        -- so it gets no tidying here or in Python beyond whitespace.
+        description = (slab.description ~= '') and slab.description or nil,
+        -- nil rather than -1, so an absent topic is absent rather than a
+        -- join key every unidentified slab would share.
+        topic_hf_id = (slab.topic ~= -1) and slab.topic or nil,
+        -- Where the fort keeps its dead. Not rendered yet -- logged because
+        -- "is there a cemetery, or are the graves scattered" is a
+        -- state-of-the-fort question the tab will want, and because it costs
+        -- three field reads. df.building.xml: centerx/centery/z.
+        x = building.centerx,
+        y = building.centery,
+        z = building.z,
+    }
+
+    local hf = payload.topic_hf_id
+        and df.historical_figure.find(payload.topic_hf_id) or nil
+    if hf then
+        local ok, name = pcall(dfhack.units.getReadableName, hf)
+        if ok and name and name ~= '' then
+            payload.topic_name = name
+        end
+        payload.topic_race_name = race_name_of(hf.race)
+        -- The bridge for graves whose death predates phase 12. A histfig
+        -- carries the unit id it belongs to, and EVERY death this project
+        -- has ever logged has a unit_id -- so this is a second join key that
+        -- can reach back further than hist_figure_id can. Whether it
+        -- survives for a long-dead figure is unknown; logging it is how we
+        -- find out, and it costs one field.
+        payload.topic_unit_id = (hf.unit_id ~= -1) and hf.unit_id or nil
+        payload.topic_born_year = (hf.born_year ~= -1) and hf.born_year or nil
+        payload.topic_died_year = (hf.died_year ~= -1) and hf.died_year or nil
+    end
+
+    return payload
+end
+
+-- Walks every erected slab once per in-game day and writes the ones this
+-- session has not yet examined.
+--
+-- Returns (slabs walked, memorials written) so the sweep timing line can say
+-- what the milliseconds bought.
+--
+-- `Secrets` slabs are deliberately NOT written. A slab from the gods
+-- teaching the secrets of life and death is not a tombstone, and excluding
+-- it is type safety rather than taste: `item_slabst.topic` is documented as
+-- "or interaction id for secrets" (df.item.xml:1551), so on those slabs the
+-- field is not a historical figure at all and joining it to deaths would
+-- produce confident nonsense rather than nothing. Shop signs -- the long
+-- tail of slab_engraving_type, df.g_src.graphics.xml:162-181, everything
+-- from BoneCarverShopSign to TavernSign -- are excluded by the same test;
+-- without it a fort's cemetery fills up with signage.
+function sweep_memorial_slabs()
+    local walked, written = 0, 0
+    for _, building in ipairs(df.global.world.buildings.other.SLAB) do
+        walked = walked + 1
+        if not memorial_seen[building.id] and building.flags.exists then
+            local slab, use_mode = slab_item_of(building)
+            if slab then
+                -- Marked seen once the item was reachable, whatever it turns
+                -- out to be engraved with: a shop sign is a settled answer,
+                -- not a retry. A building with no reachable slab item stays
+                -- unmarked so a later sweep tries again.
+                memorial_seen[building.id] = true
+                if slab.engraving_type == df.slab_engraving_type.Memorial then
+                    write_event('memorial_slab',
+                                memorial_payload(building, slab, use_mode))
+                    written = written + 1
                 end
             end
         end

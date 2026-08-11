@@ -5,6 +5,33 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **`dfhack.units.isCitizen()` is `False` at `onUnitDeath` — for every unit,
+  including the fort's own dwarves.** Measured across the whole Dangledmines
+  log: **624 of 624 deaths carry `is_citizen: false`**, among them all 81
+  dwarf deaths, while `unit_arrival` records `true` for 79 units in the same
+  fort. The function asks whether a unit is a living member of the fort
+  (`Units::isOwnGroup` plus sanity and exclusion flags), and by the time
+  `manageUnitDeathEvent` fires it no longer is. So `unit_death.is_citizen` is
+  a constant, and the README's claim that it "separates a dwarf died from a
+  vulture died" was only ever true of `is_animal`, which is a caste-flags
+  test and does vary (157 of 624).
+  - It shipped a check that could not fail. The phase-12 verifier keyed its
+    FAIL arm on "citizens died carrying no `hist_figure_id`" — an arm no data
+    can ever reach. Same shape as the art_image residency census and the
+    `missing` flag, one file away from the discrimination check written to
+    catch exactly this, and about an hour after writing it.
+  - **The discriminator that works on a corpse is a personal name.** DF names
+    historical figures and leaves wildlife as bare species labels, and the
+    real split is clean: 3 of 3 named individuals carried a `hist_figure_id`
+    and 6 of 6 anonymous creatures did not. One-directional only — two tame
+    rabbits logged as `Bunny (tame)` carried ids as well, so *named implies
+    histfig* while *anonymous implies nothing*.
+  - Generalise: a flag describing **membership** (citizen, resident, active)
+    is a statement about a living unit and may be cleared before a death
+    handler sees it, while a flag describing **kind** (`is_animal`, caste
+    flags, race) survives. Before joining or filtering deaths on a flag,
+    count its values across real deaths — a boolean that is never true is
+    indistinguishable from one nobody wrote.
 - **A change that alters no payload cannot bump `LOGGER_VERSION`, so nothing
   can tell you which build is running — and a threshold-gated console print
   then makes silence unfalsifiable.** The artifact sweep was instrumented to

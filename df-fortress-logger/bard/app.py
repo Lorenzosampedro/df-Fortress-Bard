@@ -29,6 +29,7 @@ from textual.screen import ModalScreen
 
 from analysis.ingest import (
     build_artifact_scene_reads,
+    build_cemetery,
     build_report_attribution,
     build_survival_table,
     build_unit_names,
@@ -38,6 +39,7 @@ from analysis.ingest import (
 )
 from bard import charts as charts_module
 from bard import curate as curate_module
+from bard import fort_state as fort_state_module
 from bard.prompt import build_prompt
 
 DEFAULT_LOG_DIR = Path(__file__).resolve().parent.parent / "logs" / "raw"
@@ -187,7 +189,7 @@ class BardApp(App):
         border: round #7a6a4f;
     }
 
-    #liner-notes {
+    #liner-notes, #fort-state {
         padding: 1 2;
         color: #d8c9a3;
     }
@@ -244,6 +246,7 @@ class BardApp(App):
         self.unit_names = {}
         self.dataframes = {}
         self.survival = None
+        self.cemetery = {}
         self.current_text = ""
 
     def _source_for(self, log_path):
@@ -274,6 +277,15 @@ class BardApp(App):
                     # ScrollableContainer, not VerticalScroll: the latter is
                     # overflow-x: hidden, which is exactly what we need here.
                     yield ScrollableContainer(id="charts")
+                # The third view: what the fortress IS, rather than what
+                # happened to it. Fort-wide like Data, since a census of the
+                # current state is not a property of one sitting. Built from
+                # the Lua's sweep events rather than from things that
+                # happened, because the logger is event-driven by design and
+                # therefore captures change well and state not at all.
+                with TabPane("State of the fort", id="tab-state"):
+                    with VerticalScroll(id="state-scroll"):
+                        yield Static(id="fort-state")
         yield Footer()
 
     # -- data ------------------------------------------------------
@@ -325,6 +337,10 @@ class BardApp(App):
             # scenes it can still reach, so per session the account would
             # reprint the fort's whole back catalogue of engravings.
             self.first_read = build_artifact_scene_reads(timeline)
+            # Whole-fort for a stronger reason than the indexes above: a
+            # census describes the fort's CURRENT state, and the sweeps that
+            # establish it are spread across every sitting that ever ran.
+            self.cemetery = build_cemetery(timeline)
             self.dataframes = load_sessions(
                 files, include_abandoned=self.unremembered)
             self.survival = build_survival_table(
@@ -347,6 +363,7 @@ class BardApp(App):
             listing.append(ListItem(Label(f"{session['label']}{marker}")))
 
         self._build_charts()
+        self._build_fort_state()
 
         if self.sessions:
             # Default to the most recent session -- the one you just played.
@@ -397,6 +414,14 @@ class BardApp(App):
             if chart.note:
                 container.mount(Static(Text(chart.note), classes="chart-note"))
 
+    def _build_fort_state(self):
+        # rich Text rather than markup, same as the liner notes: DF's own
+        # strings carry brackets Textual would try to parse -- and a
+        # tombstone's text is DF's, verbatim.
+        self.query_one("#fort-state", Static).update(
+            Text(fort_state_module.render(self.cemetery, self.source["label"]))
+        )
+
     def _show_session(self, index):
         if not (0 <= index < len(self.sessions)):
             return
@@ -436,7 +461,8 @@ class BardApp(App):
         moving around the charts. On the notes tab picking a session *is* the
         navigation, so focus goes back to the list there.
         """
-        target = "#charts" if event.pane.id == "tab-data" else "#sessions"
+        target = {"tab-data": "#charts",
+                  "tab-state": "#state-scroll"}.get(event.pane.id, "#sessions")
         self.query_one(target).focus()
 
     # -- actions ---------------------------------------------------

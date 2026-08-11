@@ -89,12 +89,32 @@ doesn't otherwise log (kidnapping, emigration) — asking DFHack directly
 sidesteps both. Payload: `population`, `previous`.
 
 **`unit_death`** (from `eventful.onUnitDeath`) — payload: `unit_id`,
-`name`, `race`, `race_name`, `caste`, `civ_id`, `birth_year`,
+`hist_figure_id` (when the world remembers this creature), `name`, `race`,
+`race_name`, `caste`, `civ_id`, `birth_year`,
 `death_year`, `cause_id`/`cause`/`cause_source`,
 `killer_unit_id`/`killer_race`/`killer_race_name` (if a killer was
 recorded), `marked_for_slaughter`, `was_killed`, `autopsy`, `is_citizen`,
 `is_animal`. All resolved at the time of death, since none of it can be
 looked up later from just the JSONL.
+
+`hist_figure_id` is the id the *world* knows the creature by, as opposed to
+the id this map does — absent for most animals, since DF only remembers
+historical figures. It is here because anything the world records about a
+dwarf, a memorial slab most of all, references the historical figure and
+never the unit; without it there is no shared key between a grave and the
+death it commemorates. Note it **cannot be backfilled**: resolving a unit to
+its histfig needs the running game, so a death logged without it is
+unjoinable for good.
+
+**`is_citizen` is always `false` here, and that is DF's answer, not a bug.**
+`dfhack.units.isCitizen()` asks whether a unit is a *living* member of the
+fort, and by the time the death hook fires it isn't — 624 of 624 real logged
+deaths say `false`, all 81 dwarf deaths among them, while `unit_arrival`
+records `true` for 79 units in the same fort. It is kept for symmetry with
+arrivals and because a constant that is *known* to be constant is harmless;
+what it cannot do is separate a dwarf from a vulture. Use `is_animal` for
+that (it tests caste flags, not membership, and does vary), or the personal
+name DF gives historical figures.
 
 **On `cause`, and why most deaths don't have one.** DF assigns a cause code
 only for *special* deaths — drowning, collision, cave-in, old age. **Death
@@ -270,6 +290,57 @@ here), `artist_hf_id`, `image_year`, `quality`, `event_type`/`event_year`
 history-event system has dozens of polymorphic subtypes with their own
 specific fields, so fully resolving "commemorating the death of X" is
 left as a known follow-up, not attempted here).
+
+**`memorial_slab`** (a census sweep, not an event hook) — one line per
+**erected** memorial slab, once per sitting. The fort's cemetery: the graves
+the dwarves themselves raised, as opposed to the deaths this logger noticed.
+
+The census source is `world.buildings.other.SLAB`, not the item vector,
+because only an erected slab is a grave — a slab in a stockpile or in a
+hauler's arms is not. The building vector also holds slabs that were merely
+*ordered*, so `building_flags.exists` (original-name `DONEFIRSTBUILD`,
+*"actually built, not just ordered"*) is required too.
+
+The text is **not on the building**. `building_slabst` carries one unused
+flag; the engraving lives on the contained item — `contained_items[j]` is a
+`buildingitemst` **wrapper** with `.item` and `.use_mode`, and `.item` is the
+`item_slabst` holding `description`, `topic` and `engraving_type`.
+
+Only `Memorial` slabs are logged. Most of `slab_engraving_type` is shop
+signage (`BoneCarverShopSign`, `TavernSign`, …), and without the filter a
+cemetery fills with signs. `Secrets` slabs are excluded too, and that is
+type safety rather than taste: `topic` is documented as *"or interaction id
+for secrets"*, so on those it is not a historical figure at all and joining
+it to deaths would produce confident nonsense.
+
+There is no creation hook for this — engraving and erecting are different
+moments, and only the second makes a grave — so the daily sweep is the only
+route. It costs nothing next to the artifact sweep already on that timer.
+
+Payload: `building_id`, `item_id`, `engraving_type`, `use_mode`,
+`description` (**DF's own engraved text, verbatim** — see below), the
+historical figure the stone is for as `topic_hf_id` plus everything needed
+to read it without a join (`topic_name`, `topic_race_name`,
+`topic_born_year`, `topic_died_year`) and `topic_unit_id`, and the slab's
+`x`/`y`/`z`.
+
+Names are resolved **in Lua, at capture**, via
+`dfhack.units.getReadableName`, which accepts a historical figure as well as
+a unit. An id is meaningless without the world that produced it, so a grave
+whose join fails still reads correctly — the join buys the link to the
+survival table, not the readable line.
+
+`topic_unit_id` is the bridge for old graves. Deaths logged before
+`logger_version 12` have no `hist_figure_id` and never can, but a historical
+figure carries the unit it belongs to, and every death ever logged has a
+`unit_id`.
+
+**Nothing in this project has ever seen what `description` contains.**
+`art_description_of` reads that exact field, but only from `onItemCreated`
+behind `item.flags.artifact`, and ordinary memorial slabs are not artifacts
+— so that path has never once fired on a real tombstone. The Bard's
+renderer therefore handles one line, several lines, and empty, and the
+verifier has a check whose FAIL says the engraving is not a usable source.
 
 **Fort reports** (from `eventful.onReport`) — DF generates a `report` for
 almost everything notable that happens, each with a `.type` category and
@@ -679,6 +750,7 @@ python -m bard logs/raw/session_myfort.jsonl
 python -m bard --text             # print the curated log, no UI
 python -m bard --text --prompt    # ...wrapped in the LLM prompt template
 python -m bard --text --unremembered   # include discarded playthroughs
+python -m bard --fort             # print the State of the fort view
 ```
 
 A terminal app (built with `textual`) that reads the logs and tells you
@@ -704,6 +776,23 @@ directory. Nothing infers this: guessing wrong splices two forts into one
 timeline, which is worse than leaving them apart. A missing or corrupt
 manifest is ignored rather than fatal, and files it doesn't mention are
 still listed on their own.
+
+**State of the fort** is the third tab, and the first view that describes
+what the fortress *is* rather than what happened to it. The logger is
+event-driven by design, so it captures change well and current state not at
+all; this tab is fed by census sweeps instead — the Lua walks the world once
+per in-game day and records what it finds standing.
+
+It holds one section so far, **the cemetery**: every erected memorial slab,
+oldest death first, each with DF's own engraved text and a line saying what
+the log knows about that death. Deliberately one occupant — a container
+designed in the abstract is a guess, and one real thing in it has already
+taught more than the guess would.
+
+The line worth watching is *"81 dwarves have died here; 7 are named in
+stone"*. That join is the entire reason `hist_figure_id` is logged on
+`unit_death`: a slab records a historical figure, a death records a unit,
+and without a shared key a grave and its death can never be the same event.
 
 Press `u` for **unremembered history**. Loading an older save throws away
 everything played after it, but the append-only log keeps both versions —

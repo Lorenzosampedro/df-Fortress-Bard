@@ -140,6 +140,7 @@ def vintage(rows):
     if version:
         return {"phase8": version >= 8, "phase9": version >= 9,
                 "phase10": version >= 10, "phase11": version >= 11,
+                "phase12": version >= 12, "phase13": version >= 13,
                 "version": version}
 
     deaths = of_type(rows, "unit_death")
@@ -159,7 +160,8 @@ def vintage(rows):
 
     # Pre-stamp logs are by definition older than phase 10.
     return {"phase8": phase8, "phase9": phase9, "phase10": False,
-            "phase11": False, "version": None}
+            "phase11": False, "phase12": False, "phase13": False,
+            "version": None}
 
 
 def _stale(phase_ok, phase_name):
@@ -522,6 +524,215 @@ def check_damage_discriminates(rows, ctx):
                   f"of the body. Constant: {known}")
 
 
+def _has_personal_name(payload):
+    """Did DF give this unit a name, or only a species label?
+
+    Duplicated from `curate._is_named_individual` rather than imported:
+    `analysis/` must not depend on `bard/` (the dependency runs one way), and
+    this file deliberately re-implements what it needs so it still works when
+    the pipeline is the broken thing.
+
+    DF writes a named unit as `Åleamena "Vigorsprings", Rodent Woman
+    Spearman` and an anonymous one as a bare `Ibex (tame)`, so the comma or
+    the quote is the marker.
+    """
+    name = payload.get("name")
+    if not name:
+        return False
+    return "," in str(name) or '"' in str(name)
+
+
+def check_hist_figure_id(rows, ctx):
+    """Phase 12: the id a memorial slab is engraved with.
+
+    A slab records a *historical figure* -- `item_slabst.topic` is a
+    historical_figure ref -- while `unit_death` records a unit id. With no
+    shared key, a tombstone can never be joined to the death it commemorates.
+
+    This check is the one that has to be watched, because the failure is
+    silent and unrecoverable. Resolving a unit to its histfig needs the
+    running game, so a death logged without this field is unjoinable forever;
+    no later pass over the log can rescue it, the way `dump-creature-raws`
+    could rescue a bare `race` id. The fort kills dwarves continuously, so
+    every session played with this broken is graves that never link.
+
+    The failure arm keys on units DF gave a PERSONAL NAME, not on
+    `is_citizen`. That is a correction, and worth recording: the first
+    version of this check asked whether citizens died carrying no id, and
+    **`is_citizen` is `False` on every death this project has ever logged** --
+    624 of 624, including all 81 dwarves (see GOTCHAS). `dfhack.units
+    .isCitizen()` describes a living member of the fort, and by `onUnitDeath`
+    the unit is not one. So that arm could never fire: a check that cannot
+    fail is not a check, which is the lesson this file's discrimination check
+    exists to enforce and this shipped in violation of an hour later.
+
+    A personal name is the discriminator that does work. DF names historical
+    figures and leaves wildlife as bare species labels, and the real data
+    splits cleanly on it: in the first session logged with this field, 3 of 3
+    named individuals carried an id and 6 of 6 anonymous creatures did not.
+    The claim is one-directional on purpose -- named implies histfig, while
+    anonymous proves nothing, since two tame rabbits carried ids too.
+
+    Anonymous animals are also exactly why the sentinel must not be written:
+    a `-1` join key would match every one of them to every other.
+    """
+    deaths = of_type(rows, "unit_death")
+    if not deaths:
+        return SKIP, "nothing died this session"
+    stale = _stale(ctx.get("phase12"), "phase 12's hist_figure_id")
+    if stale:
+        return stale
+
+    def hf(payload):
+        value = payload.get("hist_figure_id")
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    sentinels = [p for p in deaths if hf(p) == -1]
+    if sentinels:
+        return FAIL, (
+            f"{len(sentinels)}/{len(deaths)} deaths wrote hist_figure_id as -1 "
+            "rather than omitting it — DF's 'no historical figure' sentinel is "
+            "being logged as a join key, and it would match every anonymous "
+            "animal to every other one"
+        )
+
+    identified = [p for p in deaths if (hf(p) or -1) >= 0]
+    named = [p for p in deaths if _has_personal_name(p)]
+    named_with_id = [p for p in named if (hf(p) or -1) >= 0]
+
+    if named and not named_with_id:
+        return FAIL, (
+            f"{len(named)} deaths of units with a personal name and not one "
+            "carries a hist_figure_id — DF names historical figures, so the "
+            "field is not being read. Those graves can never be joined to "
+            f"their deaths, and it cannot be backfilled. e.g. "
+            f"{named[0].get('name')!r}"
+        )
+    if not identified:
+        return SKIP, (
+            f"{len(deaths)} deaths, all of them anonymous wildlife — nothing "
+            "that died was a historical figure, so this is untested. A dwarf "
+            "or a named beast has to die"
+        )
+
+    sample = identified[0]
+    return PASS, (f"{len(identified)}/{len(deaths)} deaths carry a "
+                  f"hist_figure_id ({len(named_with_id)}/{len(named)} of the "
+                  f"units DF gave a personal name); e.g. "
+                  f"{sample.get('name')!r} → hf {hf(sample)}")
+
+
+def check_memorial_slabs(rows, ctx):
+    """Phase 13: does the cemetery sweep find erected memorial slabs?
+
+    Two ways to get nothing, and they mean opposite things. A fort with no
+    slabs built yet is a SKIP -- go engrave one. A fort with slabs that come
+    back as shop signs or with no topic is a FAIL, because the filter is the
+    only thing standing between a cemetery and a list of `Bone Carver Shop`
+    signage: `slab_engraving_type` is mostly shop signs by count.
+    """
+    slabs = of_type(rows, "memorial_slab")
+    if not slabs:
+        stale = _stale(ctx.get("phase13"), "phase 13's cemetery sweep")
+        if stale:
+            return stale
+        return SKIP, ("no memorial slab seen standing — engrave one at a "
+                      "craftsdwarf's workshop and BUILD it (an engraved slab "
+                      "in a stockpile is not a grave)")
+
+    leaked = [p for p in slabs if p.get("engraving_type") != "Memorial"]
+    if leaked:
+        return FAIL, (
+            f"{len(leaked)}/{len(slabs)} captured slabs are not Memorial "
+            f"(e.g. {leaked[0].get('engraving_type')!r}) — the engraving_type "
+            "filter leaked, and the cemetery will fill with shop signs"
+        )
+    topicless = [p for p in slabs if not isinstance(p.get("topic_hf_id"), int)]
+    if topicless:
+        return FAIL, (
+            f"{len(topicless)}/{len(slabs)} memorial slabs carry no "
+            "topic_hf_id — the stone names nobody, so no grave can ever be "
+            "joined to a death"
+        )
+    named = [p for p in slabs if p.get("topic_name")]
+    return PASS, (f"{len(slabs)} memorial slabs, {len(named)} naming a "
+                  f"historical figure; e.g. {slabs[0].get('topic_name')!r}")
+
+
+def check_engraving_has_text(rows, ctx):
+    """Phase 13's genuine unknown: does `item_slabst.description` hold text?
+
+    **Nothing in this project has ever seen one of these strings.**
+    `art_description_of` reads that exact field, but only from
+    `onItemCreated` behind `item.flags.artifact`, and ordinary memorial slabs
+    are not artifacts -- so that path has never once fired on a real
+    tombstone. There is no DFHack script that reads or writes it either.
+
+    A FAIL here is not a bug in the traversal; it is the finding that the
+    reading experience has no source and the cemetery needs a different one
+    (composing a line from the histfig's name, race and death year, which
+    are already on the payload). That is why this is its own check rather
+    than folded into the one above: "the slab was captured" and "the slab
+    says something" are different claims, and phase 10 is the standing
+    lesson in what happens when a presence check stands in for a content
+    one.
+    """
+    slabs = of_type(rows, "memorial_slab")
+    if not slabs:
+        return SKIP, "no memorial slab seen standing this session"
+    with_text = [p for p in slabs if str(p.get("description") or "").strip()]
+    if not with_text:
+        return FAIL, (
+            f"{len(slabs)} memorial slabs and not one carries a description "
+            "— item_slabst.description is empty on erected slabs, so the "
+            "engraved text is not the source for a tombstone and the "
+            "cemetery must compose its lines from topic_name/died_year"
+        )
+    sample = str(with_text[0]["description"]).replace("\n", " ⏎ ")
+    lines = max(len(str(p["description"]).splitlines()) for p in with_text)
+    return PASS, (f"{len(with_text)}/{len(slabs)} stones carry text "
+                  f"(longest is {lines} line(s)): {sample[:110]!r}")
+
+
+def check_grave_joins_a_death(rows, ctx):
+    """Phase 13's payoff, and the whole reason phase 12 shipped separately.
+
+    Deliberately graded over the WHOLE FILE rather than the last session.
+    Slabs re-emit every sitting but deaths do not, so a session-scoped join
+    would report SKIP in nearly every real session -- the fort's dead are
+    spread over its whole history. `hist_figure_id` and `unit_id` are
+    world-global, so any death in the file is a legitimate candidate; this
+    is not the vintage mistake, which was reading old sittings to grade new
+    code. Here the old sittings ARE the population being joined to.
+    """
+    slabs = of_type(rows, "memorial_slab")
+    if not slabs:
+        return SKIP, "no memorial slab seen standing this session"
+
+    everything = ctx.get("all_rows") or rows
+    by_hf, by_unit = set(), set()
+    for payload in of_type(everything, "unit_death"):
+        if isinstance(payload.get("hist_figure_id"), int):
+            by_hf.add(payload["hist_figure_id"])
+        if isinstance(payload.get("unit_id"), int):
+            by_unit.add(payload["unit_id"])
+
+    strong = [p for p in slabs if p.get("topic_hf_id") in by_hf]
+    bridged = [p for p in slabs
+               if p not in strong and p.get("topic_unit_id") in by_unit]
+    if not strong and not bridged:
+        return SKIP, (
+            f"{len(slabs)} graves, none matching any of the "
+            f"{len(by_hf)} deaths that carry a histfig id — these stones "
+            "commemorate dwarves who died before the logger recorded one. "
+            "Expected until someone dies AND is memorialised under "
+            "logger_version 12+"
+        )
+    return PASS, (f"{len(strong)}/{len(slabs)} graves join their death on "
+                  f"hist_figure_id, {len(bridged)} more via the "
+                  f"historical_figure.unit_id bridge")
+
+
 def check_slaughter_flag(rows, ctx):
     """The one genuinely in doubt: flags2.slaughter is BUTCHERABLE, 'marked
     FOR slaughter'. DF may clear it once the animal is actually killed, in
@@ -567,6 +778,10 @@ CHECKS = [
     ("Phase 9 — autopsy present",        check_autopsy_present),
     ("Phase 9 — wounds + body part",     check_wounds_and_body_part),
     ("Phase 10 — damage discriminates",  check_damage_discriminates),
+    ("Phase 12 — death carries a histfig", check_hist_figure_id),
+    ("Phase 13 — memorial slabs found",   check_memorial_slabs),
+    ("Phase 13 — the engraving has text", check_engraving_has_text),
+    ("Phase 13 — a grave joins a death",  check_grave_joins_a_death),
     ("Phase 9 — slaughter mark at death", check_slaughter_flag),
     ("Phase 9 — incident cause fallback", check_cause_source),
 ]
@@ -586,8 +801,15 @@ def main(argv=None):
               "running, or pass a path.", file=sys.stderr)
         return 2
 
-    rows, clean_utf8, scope = load(path, whole_file="--whole-file" in argv)
+    whole_file = "--whole-file" in argv
+    rows, clean_utf8, scope = load(path, whole_file=whole_file)
     ctx = dict(vintage(rows), clean_utf8=clean_utf8)
+    # A few claims are about the fort rather than about the sitting -- the
+    # cemetery join is one, since slabs re-emit every sitting but the deaths
+    # they commemorate are spread over the fort's whole history. Those checks
+    # read `all_rows`; everything else stays scoped to the last session, which
+    # is what makes "does the code that just ran work" answerable at all.
+    ctx["all_rows"] = rows if whole_file else load(path, whole_file=True)[0]
     if ctx.get("version"):
         era = f"logger_version {ctx['version']}"
     elif ctx["phase9"] is True:

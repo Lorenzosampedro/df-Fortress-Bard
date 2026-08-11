@@ -841,6 +841,141 @@ def build_artifact_scene_reads(events):
     return first
 
 
+def build_cemetery(events):
+    """The fort's erected memorial slabs, each joined to the death it names.
+
+    Whole-fort, like the indexes around it, and for a stronger reason than
+    theirs: a cemetery is a statement about the fort's *current* state, and
+    the events that establish it are spread across every sitting that ever
+    swept. A session slice would show whichever graves that afternoon
+    happened to be the first to see.
+
+    The logger clears its seen-set on world load, so every sitting re-emits
+    every standing slab. Unlike `artifact_image` that needs no first-read
+    index, because the cemetery is a state view rather than a session
+    narrative -- nothing narrates these chronologically, so re-emission is
+    not noise. It is what makes the census *dated*: the newest row per
+    building is the last time that slab was observed standing, and a slab
+    that was deconstructed simply stops appearing.
+
+    Returns a dict:
+        graves      list, oldest death first -- the fort's history in stone
+        as_of       {"year", "season", "tick"} of the newest sweep, or None
+        fort_race   the race the fort is made of, derived not assumed
+        race_deaths how many of that race have died here
+        remembered  how many of those have a stone
+        unjoined    stones naming a figure no logged death matches
+
+    Two join keys are tried in order. `hist_figure_id` on `unit_death` is
+    the real one, but it only exists from `logger_version 12`, so every death
+    before that is unjoinable by it -- and cannot be backfilled. `unit_id`
+    is the bridge: a historical figure carries the unit it belongs to, every
+    death ever logged has a `unit_id`, and the slab resolves that side in
+    Lua while the game is running. Whether it survives for a long-dead
+    figure is exactly what the first playtest will say.
+    """
+    empty = {"graves": [], "as_of": None, "fort_race": None,
+             "race_deaths": 0, "remembered": 0, "unjoined": 0}
+    if events is None or getattr(events, "empty", True):
+        return empty
+
+    rows = events.to_dict("records")
+
+    # Newest row per building: the most recent sighting of that slab.
+    latest = {}
+    for row in rows:
+        if row.get("event_type") != "memorial_slab":
+            continue
+        payload = row.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        key = payload.get("building_id")
+        current = latest.get(key)
+        if current is None or row.get("absolute_tick") >= current.get("absolute_tick"):
+            latest[key] = row
+    if not latest:
+        return empty
+
+    deaths_by_hf, deaths_by_unit = {}, {}
+    fort_races, race_deaths = {}, {}
+    for row in rows:
+        payload = row.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        if row.get("event_type") == "unit_death":
+            # The envelope's season travels with the payload: `death_year` is
+            # DF's own incident year but there is no death *season* in the
+            # payload, and "winter 425" reads as a date where "year 425"
+            # reads as a field. The envelope has always known it.
+            record = {"payload": payload, "season": row.get("season"),
+                      "year": row.get("year")}
+            if schema._present(payload.get("hist_figure_id")):
+                deaths_by_hf.setdefault(payload["hist_figure_id"], record)
+            if schema._present(payload.get("unit_id")):
+                deaths_by_unit.setdefault(payload["unit_id"], record)
+            race = payload.get("race_name")
+            if race:
+                race_deaths[race] = race_deaths.get(race, 0) + 1
+        elif row.get("event_type") == "unit_arrival" and payload.get("is_citizen"):
+            # What race this fort is MADE of, read off the data rather than
+            # hardcoded to "dwarf" -- and read off arrivals specifically,
+            # because `is_citizen` is False on every death ever logged (a
+            # dead unit is no longer a member of the fort; see GOTCHAS).
+            race = payload.get("race_name")
+            if race:
+                fort_races[race] = fort_races.get(race, 0) + 1
+
+    fort_race = max(fort_races, key=fort_races.get) if fort_races else None
+
+    graves, unjoined, remembered = [], 0, 0
+    for row in latest.values():
+        payload = row["payload"]
+        record = None
+        if schema._present(payload.get("topic_hf_id")):
+            record = deaths_by_hf.get(payload["topic_hf_id"])
+        if record is None and schema._present(payload.get("topic_unit_id")):
+            record = deaths_by_unit.get(payload["topic_unit_id"])
+        if record is None:
+            unjoined += 1
+        elif fort_race and record["payload"].get("race_name") == fort_race:
+            # Counted per RACE, not per join: the sentence this feeds says
+            # "N dwarves have died here; M are named in stone", and a stone
+            # for a named forgotten beast or a beloved cat is a real grave
+            # that does not belong in M. Counting all joins there would make
+            # the two halves of one sentence measure different populations.
+            remembered += 1
+        graves.append({
+            "building_id": payload.get("building_id"),
+            "name": payload.get("topic_name"),
+            "race_name": payload.get("topic_race_name"),
+            "died_year": payload.get("topic_died_year"),
+            "born_year": payload.get("topic_born_year"),
+            "description": payload.get("description"),
+            "death": record["payload"] if record else None,
+            "death_season": record["season"] if record else None,
+            "seen_year": row.get("year"),
+            "seen_season": row.get("season"),
+        })
+
+    # Oldest death first: a cemetery walked as the fort's own history. A
+    # grave with no year sorts last rather than to year zero -- unknown is
+    # not ancient.
+    graves.sort(key=lambda g: (g["died_year"] is None,
+                               g["died_year"] or 0,
+                               str(g["name"] or "")))
+
+    newest = max(latest.values(), key=lambda r: r.get("absolute_tick"))
+    return {
+        "graves": graves,
+        "as_of": {"year": newest.get("year"), "season": newest.get("season"),
+                  "tick": newest.get("absolute_tick")},
+        "fort_race": fort_race,
+        "race_deaths": race_deaths.get(fort_race, 0) if fort_race else 0,
+        "remembered": remembered,
+        "unjoined": unjoined,
+    }
+
+
 def build_unit_names(events):
     """`unit_id` -> readable name, from whatever events carry both.
 
