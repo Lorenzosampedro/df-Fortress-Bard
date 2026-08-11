@@ -5,6 +5,100 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **`unit.pos.z` is a raw map index, NOT the elevation DF's UI shows.** The
+  conversion is `elevation = z + world.map.region_z - 100`, where the 100 is
+  DF v50's reported-elevation offset. Both halves are cited in DFHack's own
+  source, in the two plugins that report elevations to players:
+  ```cpp
+  // plugins/prospector.cpp:654-655
+  // the '- 100' is because DF v50 and later have a 100 offset in reported elevation
+  int global_z = world->map.region_z + z - 100;
+  // plugins/aquifer.cpp:178-184
+  int elev_off = world->map.region_z - 100;
+  out.print("z-level {} (elevation {}) has ...", z, z+elev_off, ...);
+  ```
+  - **Measured: the offset was -129 on the first real fort.** The Depths
+    section reported the busiest level as **142** where the player's own screen
+    called it **13**. Every total was correct, nothing raised, and the only
+    conclusion available to the reader was *"my fort is missing from this
+    table"* — they went looking for elevation 13 among numbers that ran 23 to
+    170. A whole-table constant offset is close to invisible: the shape, the
+    ranking and the percentages all look right.
+  - **`region_z` must therefore be logged**, not derived. Nothing else in a
+    JSONL can recover it, so the fix was one field on `fort_terrain` — and a
+    log written before it cannot be converted at all, which is why the Depths
+    now says outright when its numbers are raw indices rather than elevations.
+  - Generalise: **when a value is shown to the player by the game, log
+    whatever is needed to render it in the game's own units.** A coordinate
+    that is internally correct and externally unrecognisable fails silently,
+    and no assertion about the pipeline can catch it — only a player looking
+    at their own fort can.
+- **`region_map_entry.temperature` is a 0-100 worldgen slider, and the
+  field's own df-structures comment says it is in Urists.** The comment
+  ("Urists. 10000 Urists=0 Celsius. Urist steps equals Fahrenheit steps") is a
+  true statement about what a Urist is — Urists are what DF uses for tile and
+  item temperatures — and it is not what this field holds. The decisive line is
+  one *above* the block (`df.region.xml:284`): *"bay12: actually an int16 array
+  indexed by worldgen_range_type"*, and that enum
+  (`df.d_basics.xml:4718`) runs ELEVATION, RAINFALL, VEGETATION,
+  **TEMPERATURE**, EVIL, DRAINAGE, VOLCANISM, SAVAGERY. Same scale as its
+  neighbours.
+  - **Caught by reading one line of output, not by any test.** The first real
+    survey returned `temperature: 49` beside rainfall 69, vegetation 69,
+    drainage 58, salinity 66. Converted as Urists it rendered
+    **"-5528 °C on average"** — printed under a biome DF itself calls
+    *Temperate*, in a fort whose dwarves were outdoors gathering plants. A unit
+    test would have asserted the same wrong arithmetic; a chart would have
+    plotted it.
+  - Generalise: **a citation is not a verification.** When a field sits in a
+    run of identically-scaled siblings, the sibling scale outranks the
+    field's own comment, and the only real check on a unit conversion is
+    reading the number it produces.
+- **Lua exposes `dfhack.maps.getTileFlags`, NOT `getTileDesignation`** — the
+  C++ header has both (`Maps.h:342`) and only the first is bound
+  (`LuaApi.cpp`'s `dfhack_maps_funcs` lists `getTileFlags` and no designation
+  entry). `getTileDesignation` is the obvious name, it is in the module you
+  are reading, and it fails at runtime. `getTileFlags(x,y,z)` returns
+  *designation, occupancy* — two values, so taking only the first is correct.
+- **`dfhack.units.getStressCutoffs()` returns a 0-BASED table**, because
+  `LuaApi.cpp:2407` inserts with `TableInsert(L, i, ...)` counting from 0.
+  Combined with the json.lua rule below (numeric keys encode as a JSON array),
+  logging it as returned would shift every cutoff by one on the way into
+  Python — and a shifted stress scale misfiles every dwarf by one band while
+  raising nothing anywhere. Re-index into a dense 1-based array before
+  encoding. The general form: **any DFHack call that hands back a table may
+  hand back a 0-based one**, and 0-based plus json.lua is silent corruption.
+- **`dfhack.units.getStressCategory(unit)` returns the MIDDLE category for a
+  unit with no soul** (`Units.cpp:2119-2123` returns `stress_cutoffs.size()/2`
+  when `current_soul` is null). So the convenience function cannot distinguish
+  "genuinely content" from "has no mind to read", and a census built on it
+  reports soulless units as Content. Log raw
+  `unit.status.current_soul.personality.stress` with the cutoffs beside it and
+  bin in Python, where absence stays absence. Same family as the
+  `isCitizen`-at-death gotcha below: **a function that must return something
+  will return something.**
+- **`Lua::PushPosXY`/`PushPosXYZ` push nil for an invalid coord, not zeros**
+  (`LuaTools.cpp:191-219`), and `coord`/`coord2d` default-construct to
+  -30000 (`df.dfhack.xml:578-580,606-609`), which is invalid. So
+  `getTileBiomeRgn` returning nil is unambiguous — there is no confusing it
+  with the world's real (0,0) corner. Worth knowing before writing a sentinel
+  check that cannot fire.
+- **`region_map_entry.region_id` is an INDEX into
+  `$global.world.world_data.regions`, not a findable id.** `world_region`
+  declares no key-field (`df.region.xml:328`), so `df.world_region.find()` is
+  not the accessor; the vector position is. It carries its own `index` field,
+  which is what makes the assumption checkable rather than assumed — verify
+  `regions[id].index == id` and fall back to a linear search.
+- **`analysis/verify_playtest.py` was silently truncating its own report on
+  Windows.** The phase-12 check's PASS detail contains a `→`, cp1252 cannot
+  encode it, and `print` raised UnicodeEncodeError partway down the list — so
+  **every check after phase 10 never printed**, and the traceback landed
+  above the report in the scrollback where it read as unrelated noise. The
+  tool whose entire job is "did this actually run" was itself not running,
+  and looked fine. Fixed with the same `sys.stdout.reconfigure` call
+  `bard/__main__` already had. Generalise: **a reporting tool needs its
+  output path hardened before its checks**, because a report that stops
+  halfway is indistinguishable from a report that passed.
 - **A memorial slab's engraved text separates its lines with `" / "`, never
   a newline — and it is a whole biography, not a label.** Measured across 57
   real erected slabs on the first fort ever swept: **zero newlines**, 1 to 6

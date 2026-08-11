@@ -88,7 +88,16 @@ SCOPING_EVENTS = ("session_started", "session_ended", "bard_requested")
 # Skipped explicitly rather than by falling through FORMATTERS, so it reads
 # as a decision instead of an oversight -- and excluded from the event count
 # in summarize(), since "1,400 events happened" shouldn't count bookkeeping.
-DATA_EVENTS = ("report_attribution",)
+#
+# The censuses belong here for the same reason and one extra: they describe
+# what the fort IS rather than what happened in it, so they are not story at
+# any scale, and they fire on a timer -- two a day for citizen_census and
+# level_activity together. Counted, a six-year fort would report ~4,400 extra
+# "events" that are the logger looking at itself. `memorial_slab` was already
+# being counted that way (it was skipped for lack of a formatter, which is a
+# different thing from being excluded on purpose) and is corrected here.
+DATA_EVENTS = ("report_attribution", "memorial_slab", "fort_terrain",
+               "citizen_census", "level_activity")
 
 # Stress warnings recur for the same unhappy dwarf, so they're collapsed
 # into runs rather than printed one per warning. A week, because stress

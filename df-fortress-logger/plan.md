@@ -265,3 +265,48 @@ census-style hooks that sweep world state on load rather than reacting to
 events — the artifact census above is the natural first piece. The logger
 is event-driven by design, so it captures *change* well and *current
 state* not at all.
+
+---
+
+---
+
+## Phase 16 — VERIFIED IN-GAME 2026-08-11
+
+Spec, sample output and decisions are in `IMPLEMENTED.md`. All four checks
+PASS on the first sitting; both genuinely uncertain calls resolved
+(`df.biome_type.attrs[id].caption` and the `region_id` vector index), and the
+sampler measured **0.27 ms per pass** — ~3.2 ms per in-game day, against the
+2 ms/pass budget and the report snapshot's existing 5.17 ms/day.
+
+Reading the output found one bug the checks could not: temperature rendered as
+**"-5528 °C on average"**, because `region_map_entry.temperature` is a 0-100
+worldgen slider and its own df-structures comment claims Urists. Fixed; see
+GOTCHAS.
+
+### The level-numbering bug, and what it retired
+
+**Playtest reported the fort's busiest level as 142; the player's own screen
+calls it 13.** `unit.pos.z` is a raw map index and DF's UI shows
+`z + region_z - 100` (DFHack prospector.cpp:654-655, aquifer.cpp:178-184).
+Fixed by logging `region_x`/`region_y`/`region_z` on `fort_terrain`
+(`LOGGER_VERSION` 17) and labelling every level with DF's own elevation. See
+GOTCHAS — a whole-table constant offset is close to invisible, because the
+shape, the ranking and the percentages all stay right.
+
+**This retired the surface-datum question rather than answering it.** The
+Depths no longer prints depth-below-a-derived-surface at all: DF's own numbers
+carry it (13 against -106 needs no annotation), and the derived surface was
+chosen by *where dwarves happened to walk outdoors*, so it could move between
+sittings and silently renumber every row. What replaced it is a fact rather
+than a datum — *"Open sky was seen at elevation 10 up to 13."*
+
+`surface_z` and `depth` remain in `build_depths` and are still used, but only
+on the fallback path for logs written before `region_z`, where a raw index
+needs something beside it to mean anything.
+
+### Next playtest needs
+
+- **`LOGGER_VERSION` 17** and one `fort_terrain` carrying `region_z`, after
+  which the Depths prints elevations. `verify_playtest` grades this.
+- Save, autosave and save-as, to exercise `world_saved` — still outstanding
+  from phase 6.

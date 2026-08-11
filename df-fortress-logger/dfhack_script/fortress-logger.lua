@@ -26,7 +26,14 @@ local common = reqscript('fortress_logger_common')
 -- event_slayer_race, event_link_type). Skips 14, which was Python-only --
 -- the numbering follows the phase that last changed a PAYLOAD, so a gap
 -- here is a phase that touched no capture code.
-LOGGER_VERSION = 15
+-- 16: three new census events -- fort_terrain (once per session),
+-- citizen_census and level_activity (both recurring). See the census
+-- section near the bottom of this file.
+-- 17: fort_terrain gained region_x/region_y/region_z. Without region_z a log
+-- cannot be converted to the elevations DF's own UI shows, so every level in
+-- the Depths section was labelled with a raw map index -- correct data under
+-- a number the player has never seen. See the note at survey_terrain.
+LOGGER_VERSION = 17
 
 -- ============================================================
 -- Envelope
@@ -104,6 +111,38 @@ local artifact_image_seen = {}
 -- not ever" rule the artifact sweep uses for chunk residency.
 local memorial_seen = {}
 
+-- ------------------------------------------------------------
+-- Phase 16 census state. All of it lives up here for the same reason as
+-- the three tables above: start_new_session_log() has to clear it on a
+-- world change, and a `local` at its natural home further down would be a
+-- second local in the same chunk scope -- the reset would write to one and
+-- the census would read the other.
+-- ------------------------------------------------------------
+
+-- Has this session already surveyed the map's terrain? Terrain does not
+-- change, so one survey per session is the whole delta logic -- the same
+-- shape as memorial_seen, one step simpler because the subject is the map
+-- rather than a set of buildings.
+--
+-- Per SESSION rather than once ever, because a DFHack reload is how a fix
+-- to the survey reaches a fort that has already been played: a log written
+-- by a build whose region lookup was wrong is re-surveyed by the next
+-- sitting rather than being stuck with the first answer forever.
+local terrain_surveyed = false
+
+-- Where citizens have been seen this in-game day, accumulated across the
+-- sub-day samples and flushed as one level_activity event.
+--   level_seen[z] = {present = n, working = n, outside = n}
+local level_seen = {}
+local level_sample_count = 0
+-- Total ms spent sampling since the last flush, so the cost of the new
+-- timer is a measurement rather than the estimate in plan.md.
+local level_sample_ms = 0
+-- Has this session printed its one level-sampling timing line? Same
+-- reasoning as sweep_reported below: an unconditional positive reading is
+-- the only thing that makes a later silence mean anything.
+local level_reported = false
+
 -- Has this session already printed its one artifact-sweep timing line?
 --
 -- The line is unconditional rather than threshold-gated, once per session,
@@ -159,6 +198,14 @@ local check_world_saved
 local sweep_artifact_images
 -- Same again for the memorial-slab census, which rides the same timer.
 local sweep_memorial_slabs
+-- And again for phase 16's three censuses. The first two ride the daily
+-- timer beside the sweeps above; the level sampler has its own faster timer
+-- (see LEVEL_SAMPLE_TICKS) and flush_level_activity is also called from
+-- stop_session_log, so a sitting that ends mid-day does not lose its
+-- accumulated sightings.
+local survey_terrain
+local take_citizen_census
+local flush_level_activity
 
 -- What the save folder looked like the last time we looked at it.
 -- `path` is cached because dfhack.getSavePath() returns nil once the world
@@ -236,6 +283,13 @@ function start_new_session_log()
         -- So each session announces its sweep cost once, which is also how
         -- you know the running build has the timing in it at all.
         sweep_reported = false
+        -- Phase 16. The map is per-world, so a survey must not carry over;
+        -- z levels are per-world too, so accumulated sightings must not
+        -- either -- level 108 of one fort is nothing to do with level 108
+        -- of the next.
+        terrain_surveyed = false
+        level_seen, level_sample_count, level_sample_ms = {}, 0, 0
+        level_reported = false
         -- Baseline the save watch against the world we just loaded, so the
         -- next change to the save folder reads as a NEW save rather than as
         -- the one this session was loaded from.
@@ -246,6 +300,18 @@ end
 
 function stop_session_log()
     if log_file then
+        -- Whatever this sitting had accumulated but not yet flushed. A
+        -- session almost never ends on a flush boundary, so without this
+        -- every sitting silently discards up to a day of sightings -- and
+        -- the last day of a fort's life is the one most likely to be
+        -- interesting. pcall because a raise here would skip the
+        -- session_ended marker below, and a lost marker breaks
+        -- split_sessions for the whole file, not just this census.
+        local flush_ok, flush_err = pcall(flush_level_activity, 'session_end')
+        if not flush_ok then
+            dfhack.printerr('fortress-logger: final level flush failed: '
+                            .. tostring(flush_err))
+        end
         -- Before session_ended, because DF writes the save and THEN unloads
         -- -- so at this point a save-and-quit is already on disk. There is
         -- no earlier hook available: SC_BEGIN_UNLOAD exists in DFHack's C++
@@ -416,6 +482,29 @@ local REPORT_SNAPSHOT_TICKS = 1200
 -- fort's artifact count. Set deliberately above the 5.17 ms the report
 -- snapshot on this same timer already costs, so a healthy sweep stays quiet.
 local SWEEP_SLOW_MS = 20
+
+-- How often citizens' levels are counted, and how many counts make one
+-- level_activity event.
+--
+-- 100 ticks divides the in-game day into twelve even parts, and the evenness
+-- is the whole point rather than a detail. The daily timer above fires every
+-- 1200 ticks, i.e. at the SAME time of day forever, so a once-a-day sample
+-- is not merely noisy -- it is systematically biased, and invisibly: a fort
+-- whose sample happens to land at night reports its bedrooms as the centre
+-- of the fortress, every day, consistently, with nothing in the output to
+-- show the error. Twelve samples cover day and night both.
+--
+-- Flushing on a count rather than on the daily timer keeps this census
+-- self-contained: `samples` is then a property of the event rather than of
+-- how two independent timers happened to drift against each other.
+local LEVEL_SAMPLE_TICKS = 100
+local LEVEL_SAMPLES_PER_FLUSH = 12
+
+-- Complain about the level sampler above this many milliseconds per sample.
+-- One order of magnitude below the ~10 ms frame budget, because unlike the
+-- daily sweep this fires twelve times a day: a cost that is forgivable once
+-- per day is not forgivable twelve times.
+local LEVEL_SAMPLE_SLOW_MS = 1
 
 local REPORT_CATEGORIES = {
     {name = 'Combat', slot = df.unit_report_type.Combat},
@@ -649,6 +738,21 @@ local function schedule_report_snapshot(generation)
         -- down the other, nor the combat attribution and save-watching that
         -- share this loop.
         local slab_ok, slabs, memorials = pcall(sweep_memorial_slabs)
+        -- Phase 16, both behind their own pcall for the same reason: a raise
+        -- in one census must not take down the others, nor the combat
+        -- attribution and save-watching that share this loop.
+        --
+        -- The terrain survey is once per session and returns 0 without
+        -- writing anything once done, so calling it every day costs one
+        -- boolean test. It is NOT run at session start: a world being loaded
+        -- and its map being populated are different moments, and a survey
+        -- that runs too early would write an empty answer the
+        -- once-per-session guard then makes permanent.
+        local terrain_ok, regions = true, 0
+        if not terrain_surveyed then
+            terrain_ok, regions = pcall(survey_terrain)
+        end
+        local census_ok, censused = pcall(take_citizen_census)
         local elapsed = dfhack.getTickCount() - started
 
         -- Each failure is reported on its own and then zeroed, so one broken
@@ -667,6 +771,16 @@ local function schedule_report_snapshot(generation)
                             .. tostring(slabs))
             slabs, memorials = 0, 0
         end
+        if not terrain_ok then
+            dfhack.printerr('fortress-logger: terrain survey failed: '
+                            .. tostring(regions))
+            regions = 0
+        end
+        if not census_ok then
+            dfhack.printerr('fortress-logger: citizen census failed: '
+                            .. tostring(censused))
+            censused = 0
+        end
 
         if not sweep_reported then
             -- One line per session, whatever the numbers. This is the FIRST
@@ -674,9 +788,11 @@ local function schedule_report_snapshot(generation)
             -- reach and examines every slab, and later sweeps skip them.
             sweep_reported = true
             dfhack.println(('fortress-logger: first sweep %d ms (%d artifacts, '
-                            .. '%d scenes read; %d slabs, %d memorials logged)')
+                            .. '%d scenes read; %d slabs, %d memorials logged; '
+                            .. '%d regions surveyed, %d citizens censused)')
                            :format(elapsed, artifacts or 0, scenes or 0,
-                                   slabs or 0, memorials or 0))
+                                   slabs or 0, memorials or 0,
+                                   regions or 0, censused or 0))
         elseif elapsed > SWEEP_SLOW_MS then
             dfhack.printerr(('fortress-logger: daily sweep took %d ms '
                              .. '(frame budget is ~10)'):format(elapsed))
@@ -1801,6 +1917,476 @@ function sweep_memorial_slabs()
     return walked, written
 end
 
+-- ============================================================
+-- Phase 16 census: the ground, the living, and the levels
+-- ============================================================
+--
+-- Three censuses of things that are TRUE OF NOW rather than things that
+-- happened. The logger is event-driven by design, so it captures change
+-- well and current state not at all; the cemetery and the museum were the
+-- first two answers to that and these are the next three.
+--
+-- All three stay dumb in the sense this project means it: they read raw
+-- fields and resolve ids to readable strings (which can only be done here,
+-- while the world is loaded), and they classify nothing. No stress category
+-- is named, no biome is called pleasant, no level is called busy. Python
+-- does that, where it can be revised against logs already on disk.
+
+-- A language_name rendered, or nil. The same call and the same guarding as
+-- site_name_of/entity_name_of above; separate because those take an id and
+-- this takes the name struct itself (a world_region carries its name inline
+-- rather than through a findable record).
+local function translated_name(name, in_english)
+    if not name then
+        return nil
+    end
+    local ok, text = pcall(dfhack.translation.translateName, name, in_english)
+    if ok and text and text ~= '' then
+        return text
+    end
+    return nil
+end
+
+-- One biome sample per 16x16 map block. A block is the unit DF stores tile
+-- data in, and `getTileBiomeRgn` reads a per-TILE designation index into the
+-- containing block's `region_offset` table (Maps.cpp:956-971), so tiles in
+-- one block can belong to different world regions -- but sampling finer than
+-- a block buys resolution nobody reads, and the display only ever names the
+-- regions and their share.
+local BIOME_SAMPLE_STEP = 16
+
+-- Where in the z column to try a biome sample.
+--
+-- Any loaded tile carries a biome index, so in fortress mode almost any z
+-- works -- but "almost" is doing real work in that sentence, and a nil from
+-- an unlucky z would silently drop a region from the survey. So each column
+-- tries several depths before giving up. Ordered mid-map first because a
+-- mid-map z is solid rock or fort in every embark, where the top of the map
+-- is usually open sky and the bottom is sometimes hell.
+local function biome_sample_zs(map)
+    local mid = math.floor(map.z_count / 2)
+    return {mid, math.floor(map.z_count / 4), math.floor(map.z_count * 3 / 4),
+            map.z_count - 1, 0}
+end
+
+-- Everything DF knows about one world region, resolved to strings here.
+--
+-- Sources:
+--   Lua API.rst:2415 -- dfhack.maps.getRegionBiome(x,y) -> region_map_entry
+--   df.region.xml:278-313 -- region_map_entry fields: elevation (0-99 ocean,
+--     150+ mountain), rainfall/vegetation/drainage/volcanism/savagery/
+--     salinity all 0-100, evilness 0-32 good / 33-65 neutral / 66-100 evil,
+--     temperature in Urists (10000 = 0 C), region_id (ref-target
+--     world_region), geo_index.
+--   Lua API.rst:2419 -- dfhack.maps.getBiomeType(x,y) -> df.biome_type,
+--     whose `caption` attribute is the readable form. Both the enum KEY and
+--     the caption are logged: the key is the stable join value, the caption
+--     is the only thing fit to print. Phase 9 shipped prose that read as an
+--     enum name; logging one and not the other is how that happens.
+--   df.region.xml:328-338 -- world_region, instance-vector
+--     $global.world.world_data.regions, carrying a language_name `name` and
+--     a world_region_type `type` (Swamp/Desert/Forest/Mountains/Ocean/Lake/
+--     Glacier/Tundra/Grassland/Hills).
+--
+-- The region lookup is by INDEX, not by find(): world_region declares no
+-- key-field, so `region_id` is a position in that vector. Verified against
+-- the record's own `index` field, with a linear search as the fallback --
+-- this runs once per session, so the cost of being sure is nothing.
+local function region_biome_payload(rx, ry)
+    local entry = dfhack.maps.getRegionBiome(rx, ry)
+    if not entry then
+        return nil
+    end
+
+    local payload = {
+        region_x = rx,
+        region_y = ry,
+        elevation = entry.elevation,
+        rainfall = entry.rainfall,
+        vegetation = entry.vegetation,
+        temperature = entry.temperature,
+        evilness = entry.evilness,
+        drainage = entry.drainage,
+        volcanism = entry.volcanism,
+        savagery = entry.savagery,
+        salinity = entry.salinity,
+    }
+
+    -- Guarded twice, because this is the one lookup in the phase with no
+    -- precedent anywhere else in this project (the pattern is copied from
+    -- DFHack's own orders.lua:318, `df.skill_rating.attrs[i].caption`).
+    -- First the enum KEY: if getBiomeType hands back something outside the
+    -- enum, `df.biome_type[id]` is nil and there is nothing worth logging.
+    -- Then pcall around `.attrs`, since an out-of-range attribute index is
+    -- exactly the shape of thing that raises rather than returning nil -- and
+    -- a raise here would cost the whole region, not just its caption.
+    local biome_id = dfhack.maps.getBiomeType(rx, ry)
+    local biome_key = biome_id and df.biome_type[biome_id]
+    if biome_key then
+        payload.biome = biome_key
+        local ok, attrs = pcall(function() return df.biome_type.attrs[biome_id] end)
+        if ok and attrs and attrs.caption and attrs.caption ~= '' then
+            payload.biome_type = attrs.caption
+        end
+    end
+
+    local region_id = entry.region_id
+    if region_id and region_id ~= -1 then
+        payload.region_id = region_id
+        local regions = df.global.world.world_data.regions
+        local region = regions[region_id]
+        if not region or region.index ~= region_id then
+            region = nil
+            for _, candidate in ipairs(regions) do
+                if candidate.index == region_id then
+                    region = candidate
+                    break
+                end
+            end
+        end
+        if region then
+            payload.region_type = df.world_region_type[region.type]
+            -- Both forms, and the display uses English. DF shows a region
+            -- as "The Bogs of Whispering" in-game while the dwarves' own
+            -- word for it is "Ustuthkiwed"; the native form is the one that
+            -- makes a fort sound like it belongs somewhere, and neither is
+            -- recoverable later from the other. pcall on each for the same
+            -- reason site_name_of does it -- a raise should cost a label.
+            payload.region_english = translated_name(region.name, true)
+            payload.region_name = translated_name(region.name, false)
+        end
+    end
+
+    return payload
+end
+
+-- The map, and which world regions it sits across.
+--
+-- Runs once per session (terrain_surveyed), on the daily timer rather than
+-- at SC_WORLD_LOADED, because the world being loaded is not the same event
+-- as its map being populated -- and a survey that runs too early returns an
+-- empty answer that the once-per-session guard would then make permanent.
+--
+-- Returns the number of regions found, for the timing line.
+function survey_terrain()
+    local map = df.global.world.map
+    if not map or map.x_count == 0 or map.z_count == 0 then
+        -- Not an error, and deliberately not marked surveyed: the next
+        -- sweep tries again. Same "not now is never not ever" rule the
+        -- artifact and slab sweeps use.
+        return 0
+    end
+
+    local zs = biome_sample_zs(map)
+    local found, order, sampled = {}, {}, 0
+    for x = 0, map.x_count - 1, BIOME_SAMPLE_STEP do
+        for y = 0, map.y_count - 1, BIOME_SAMPLE_STEP do
+            local rx, ry
+            for _, z in ipairs(zs) do
+                -- Returns nil (not 0,0) when the tile has no resolvable
+                -- biome: PushPosXY pushes nil for an invalid coord2d
+                -- (LuaTools.cpp:207-213) and coord2d default-constructs to
+                -- -30000,-30000 (df.dfhack.xml:578-580). So there is no
+                -- ambiguity with the world's real (0,0) corner.
+                rx, ry = dfhack.maps.getTileBiomeRgn(x, y, z)
+                if rx then
+                    break
+                end
+            end
+            if rx then
+                sampled = sampled + 1
+                local key = rx .. ',' .. ry
+                if not found[key] then
+                    local payload = region_biome_payload(rx, ry)
+                    if payload then
+                        payload.samples = 0
+                        found[key] = payload
+                        order[#order + 1] = payload
+                    end
+                end
+                if found[key] then
+                    found[key].samples = found[key].samples + 1
+                end
+            end
+        end
+    end
+
+    if #order == 0 then
+        return 0
+    end
+
+    -- Biggest share first, so the display's "a temperate marsh, on the edge
+    -- of taiga forest" reads off the order rather than re-deriving it.
+    table.sort(order, function(a, b) return a.samples > b.samples end)
+
+    terrain_surveyed = true
+    write_event('fort_terrain', {
+        x_count = map.x_count,
+        y_count = map.y_count,
+        z_count = map.z_count,
+        -- WHERE THE MAP SITS IN THE WORLD, and the only reason the Depths
+        -- section can print numbers a player recognises.
+        --
+        -- `unit.pos.z` is a raw map block index counting up from the bottom of
+        -- the map; DF's UI shows an ELEVATION, and the two differ by a
+        -- constant. The conversion is `elevation = z + region_z - 100`, where
+        -- the 100 is DF v50's reported-elevation offset. Sourced from two
+        -- DFHack plugins that report elevations to the player, one of which
+        -- says so in a comment:
+        --   plugins/prospector.cpp:654-655 -- "the '- 100' is because DF v50
+        --     and later have a 100 offset in reported elevation";
+        --     int global_z = world->map.region_z + z - 100;
+        --   plugins/aquifer.cpp:178-184 -- int elev_off = region_z - 100,
+        --     printed as "z-level {} (elevation {})".
+        -- Fields: df.world.xml:595-597, region_x/region_y/region_z
+        -- (original-name mmcorner_x/y/z), read off the same struct as the
+        -- counts above.
+        --
+        -- Logged rather than converted here: this is a raw field, and the
+        -- arithmetic is presentation. Logging it also makes every level in
+        -- every past sitting convertible after the fact, which is the whole
+        -- point -- the first real playtest reported the fort's busiest level
+        -- as 142 when the player's own screen calls it 13.
+        region_x = map.region_x,
+        region_y = map.region_y,
+        region_z = map.region_z,
+        sample_step = BIOME_SAMPLE_STEP,
+        tiles_sampled = sampled,
+        regions = order,
+    })
+    return #order
+end
+
+-- DFHack's stress thresholds, as a dense 1-based array.
+--
+-- Source: library/modules/Units.cpp:2117 --
+-- stress_cutoffs {50000, 25000, 10000, -10000, -25000, -50000, -100000},
+-- read live via dfhack.units.getStressCutoffs() (Lua API.rst:2003) so a
+-- census is binned by the cutoffs of the DFHack that took it rather than by
+-- numbers copied into this file.
+--
+-- Re-indexed rather than logged as returned, because LuaApi.cpp:2407 inserts
+-- them with keys 0..6 and json.lua encodes a numeric-keyed table as a JSON
+-- ARRAY (GOTCHAS) -- so a 0-based table would arrive in Python shifted by
+-- one, which is exactly the sort of error that reads as "everyone is
+-- slightly happier than they are".
+local function stress_cutoffs()
+    local ok, raw = pcall(dfhack.units.getStressCutoffs)
+    if not ok or type(raw) ~= 'table' then
+        return nil
+    end
+    local first = (raw[0] ~= nil) and 0 or 1
+    local out = {}
+    for i = first, first + 63 do
+        if raw[i] == nil then
+            break
+        end
+        out[#out + 1] = raw[i]
+    end
+    return (#out > 0) and out or nil
+end
+
+-- Every citizen's stress, once per in-game day.
+--
+-- Raw stress, NOT dfhack.units.getStressCategory(unit). The function is the
+-- obvious call and it is the wrong one here: Units.cpp:2119-2123 returns the
+-- MIDDLE category for a unit with no soul, so a soulless citizen would be
+-- indistinguishable in the log from a genuinely content one. Raw stress with
+-- the cutoffs beside it lets Python bin exactly as DFHack does and count the
+-- soulless separately. (Source for the field: unit.status.current_soul,
+-- df.unit.xml:2973 -> unit_soul.personality, df.soul.xml:69 ->
+-- unit_personality.stress, df.personality.xml:1491.)
+--
+-- Parallel arrays rather than a list of objects: 60 citizens a day for a
+-- fort's whole life is the one payload here whose size is worth caring
+-- about, and two flat arrays cost about a third of what 60 two-key objects
+-- do. NOT a table keyed by unit id, for the json.lua reason above.
+--
+-- Citizens with no soul are simply absent from the arrays rather than
+-- present with a null: a Lua array cannot hold nil without ending early, so
+-- a "null" here would silently truncate everyone after the first soulless
+-- dwarf. `population` and `soulless` are what make the arrays' length
+-- explicable.
+function take_citizen_census()
+    local citizens = dfhack.units.getCitizens()
+    local unit_ids, stress, soulless = {}, {}, 0
+    for _, unit in ipairs(citizens) do
+        local soul = unit.status.current_soul
+        if soul then
+            unit_ids[#unit_ids + 1] = unit.id
+            stress[#stress + 1] = soul.personality.stress
+        else
+            soulless = soulless + 1
+        end
+    end
+
+    write_event('citizen_census', {
+        population = #citizens,
+        soulless = soulless,
+        stress_cutoffs = stress_cutoffs(),
+        unit_ids = unit_ids,
+        stress = stress,
+    })
+    return #citizens
+end
+
+-- One sighting pass: where every citizen is, right now.
+--
+-- Three counters per level, and the second is the reason this is not just a
+-- head count. A level holding twenty sleeping dwarves is the opposite of
+-- busy, so `working` (does this citizen hold a job) is counted separately
+-- and the display prints it beside presence rather than folding them into
+-- one invented score. `outside` is what lets Python find the surface without
+-- being told where it is: DF has no "surface z" field and DFHack has no call
+-- for one, but a tile knows whether it can see the sky.
+--
+-- Sources:
+--   Lua API.rst:1730 -- dfhack.units.getCitizens(), the same call
+--     check_population_change uses, so the two censuses cannot disagree
+--     about who counts as a citizen.
+--   Lua API.rst:1736 -- dfhack.units.getPosition(unit) returns x,y,z and the
+--     docs say to prefer it over unit.pos, which is wrong for a caged unit.
+--     Returns nil for an invalid position, hence the `if z` guard.
+--   df.unit.xml:2783 -- unit.job.current_job, a job pointer.
+--   Lua API.rst:2411 -- dfhack.maps.getTileFlags(x,y,z) returns the
+--     designation and occupancy refs. NOTE the name: Maps.h has a
+--     getTileDesignation but Lua does NOT expose it (LuaApi.cpp:3823-3841
+--     lists getTileFlags and no designation entry), so the obvious guess
+--     fails at runtime.
+--   df.d_basics.xml:11010 -- tile_designation.outside, original name
+--     SKY_VIEW.
+local function sample_levels()
+    if not log_file then
+        return
+    end
+    local started = dfhack.getTickCount()
+    for _, unit in ipairs(dfhack.units.getCitizens()) do
+        local x, y, z = dfhack.units.getPosition(unit)
+        if z then
+            local level = level_seen[z]
+            if not level then
+                level = {present = 0, working = 0, outside = 0}
+                level_seen[z] = level
+            end
+            level.present = level.present + 1
+            if unit.job.current_job then
+                level.working = level.working + 1
+            end
+            local designation = dfhack.maps.getTileFlags(x, y, z)
+            if designation and designation.outside then
+                level.outside = level.outside + 1
+            end
+        end
+    end
+    level_sample_count = level_sample_count + 1
+    level_sample_ms = level_sample_ms + (dfhack.getTickCount() - started)
+end
+
+-- Write the sightings accumulated since the last flush, and start again.
+--
+-- `samples` travels with the event because a flush is not always twelve
+-- passes: the session-end flush writes whatever a sitting had reached. So
+-- Python must weight by the counts themselves and never assume a divisor --
+-- which it gets for free by summing `present` rather than averaging it.
+--
+-- Sorted highest level first, the order a player thinks in (the surface is
+-- the top of the map), so the display never has to reverse it.
+function flush_level_activity(reason)
+    if level_sample_count == 0 then
+        return 0
+    end
+
+    local levels = {}
+    for z in pairs(level_seen) do
+        levels[#levels + 1] = z
+    end
+    -- A plain Lua table, so this is ordinary 1-based ipairs/sort territory
+    -- -- unlike the DF containers everywhere else in this file, whose
+    -- ipairs is 0-based (GOTCHAS).
+    table.sort(levels, function(a, b) return a > b end)
+
+    -- Four parallel arrays rather than a list of objects, and rather than a
+    -- table keyed by z: json.lua encodes numeric keys as a JSON ARRAY
+    -- (GOTCHAS), so a z-keyed map would arrive in Python as a ~140-element
+    -- sparse list indexed by depth, with every level shifted by one.
+    local zs, present, working, outside = {}, {}, {}, {}
+    for _, level in ipairs(levels) do
+        zs[#zs + 1] = level
+        present[#present + 1] = level_seen[level].present
+        working[#working + 1] = level_seen[level].working
+        outside[#outside + 1] = level_seen[level].outside
+    end
+
+    write_event('level_activity', {
+        samples = level_sample_count,
+        reason = reason,
+        -- Measured, not estimated. plan.md predicted "under 2 ms per day"
+        -- for this sampler and a prediction in a plan is not a number: this
+        -- puts the real cost in the log, where verify_playtest can read it.
+        sample_ms = level_sample_ms,
+        z = zs,
+        present = present,
+        working = working,
+        outside = outside,
+    })
+
+    local written = #zs
+    level_seen, level_sample_count, level_sample_ms = {}, 0, 0
+    return written
+end
+
+-- The sampling loop. Its own timer, twelve times faster than the daily
+-- sweep, for the reason documented at LEVEL_SAMPLE_TICKS: the daily timer
+-- fires at the same time of day forever, so it cannot see a fort's day.
+--
+-- Shares `fortress_logger_snapshot_generation` with the report-snapshot loop
+-- so that re-running this script retires both loops at once. Two loops with
+-- two generations would let a stale one survive a reload and double-count
+-- every sighting.
+local function schedule_level_sample(generation)
+    dfhack.timeout(LEVEL_SAMPLE_TICKS, 'ticks', function()
+        if fortress_logger_snapshot_generation ~= generation then
+            return
+        end
+
+        -- pcall for the reason the artifact sweep documents: a raise here
+        -- would kill the timer loop, and this loop is now the only thing
+        -- that flushes level_activity.
+        local ok, err = pcall(sample_levels)
+        if not ok then
+            dfhack.printerr('fortress-logger: level sample failed: '
+                            .. tostring(err))
+        end
+
+        if level_sample_count >= LEVEL_SAMPLES_PER_FLUSH then
+            -- Both captured BEFORE the flush, which resets them. Reporting
+            -- LEVEL_SAMPLES_PER_FLUSH instead of the real count would print
+            -- the constant this code intends rather than what it did, and
+            -- those differ exactly when a pass raised.
+            local passes = level_sample_count
+            local per_sample = level_sample_ms / passes
+            local flush_ok, levels = pcall(flush_level_activity, 'daily')
+            if not flush_ok then
+                dfhack.printerr('fortress-logger: level flush failed: '
+                                .. tostring(levels))
+                -- Clear it anyway, or a payload that cannot be encoded
+                -- fails identically forever and the census silently dies.
+                level_seen, level_sample_count, level_sample_ms = {}, 0, 0
+            elseif not level_reported then
+                level_reported = true
+                dfhack.println(('fortress-logger: level sampling %.2f ms per '
+                                .. 'pass (%d levels seen in %d passes)')
+                               :format(per_sample, levels, passes))
+            elseif per_sample > LEVEL_SAMPLE_SLOW_MS then
+                dfhack.printerr(('fortress-logger: level sampling %.2f ms per '
+                                 .. 'pass, twelve times a day'):format(per_sample))
+            end
+        end
+
+        schedule_level_sample(generation)
+    end)
+end
+
 eventful.onItemCreated.fortress_logger = function(item_id)
     local item = df.item.find(item_id)
     if not item then
@@ -2124,5 +2710,11 @@ end
 -- re-running it mid-session doesn't leave two loops writing events.
 fortress_logger_snapshot_generation = (fortress_logger_snapshot_generation or 0) + 1
 schedule_report_snapshot(fortress_logger_snapshot_generation)
+-- Phase 16's level sampler, on the same generation so one bump retires both
+-- loops. Started here rather than from start_new_session_log for the same
+-- reason the snapshot loop is: the timer is a property of this script
+-- running, not of a fort being loaded, and sample_levels no-ops while there
+-- is no session log open.
+schedule_level_sample(fortress_logger_snapshot_generation)
 
-print('fortress-logger: loaded (unit_arrival + unit_death + artifact_creation + fort reports (moods/combat/tantrums/nobility/trade) + invasion + combat attribution active)')
+print('fortress-logger: loaded (unit_arrival + unit_death + artifact_creation + fort reports (moods/combat/tantrums/nobility/trade) + invasion + combat attribution + terrain/citizen/level census active)')

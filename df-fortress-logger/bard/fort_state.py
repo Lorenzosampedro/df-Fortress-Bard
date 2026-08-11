@@ -210,7 +210,44 @@ def render_cemetery(cemetery):
     return lines
 
 
-def _section_heading(title, as_of):
+# How wide a bar gets. Deliberately short: these sit inside a TUI pane
+# alongside numbers, and a bar long enough to need the whole line stops being
+# a glance and becomes a chart, which is what the Data tab is for.
+_BAR_WIDTH = 18
+
+# Filled and empty cells. Two characters rather than one so a small share is
+# still visibly a small share of something, instead of a stub floating in
+# whitespace with nothing to measure it against.
+_BAR_FULL, _BAR_EMPTY = "█", "░"
+
+
+def _bar(share, width=_BAR_WIDTH):
+    """A share of the whole, as a bar of `width` cells.
+
+    Rounds up rather than down for anything non-zero: a level that saw one
+    dwarf all year should show one cell, not an empty row that reads as no
+    data. The number beside it is what carries the precision.
+    """
+    if share is None:
+        return ""
+    filled = int(round(share * width))
+    if share > 0 and filled == 0:
+        filled = 1
+    filled = min(filled, width)
+    return _BAR_FULL * filled + _BAR_EMPTY * (width - filled)
+
+
+def _percent(share):
+    """A share as a whole-number percent, or blank.
+
+    Whole numbers on purpose. A tenth of a percent of a fort's presence is
+    below the resolution of twelve samples a day, so printing it would be
+    precision the measurement does not have.
+    """
+    return "" if share is None else f"{round(share * 100):d}%"
+
+
+def _section_heading(title, as_of, verb="Census taken"):
     """A section's rule, and the date its census was taken.
 
     Dated per SECTION rather than per page, which the museum is what forced:
@@ -219,10 +256,16 @@ def _section_heading(title, as_of):
     of them. A state panel that hides when it was taken quietly ages into a
     lie, and a panel that dates itself from someone else's sweep is worse —
     it ages into a lie while looking careful.
+
+    `verb` exists because not every section counts a changing thing. Terrain
+    is *surveyed*, once, and does not move; the Depths has no "as of" at all,
+    because it accumulates, and says over what span instead. "Census taken"
+    over either is a small lie about what kind of number is being shown, and
+    small lies of that kind survive review.
     """
     lines = [f"── {title} " + "─" * max(4, 64 - len(title))]
     if as_of and as_of.get("season") and as_of.get("year") is not None:
-        lines.append(f"  Census taken {as_of['season']} {as_of['year']}.")
+        lines.append(f"  {verb} {as_of['season']} {as_of['year']}.")
     return lines
 
 
@@ -418,6 +461,537 @@ def _ledger(work):
     return None
 
 
+# ---------------------------------------------------------------------------
+# The Overview
+# ---------------------------------------------------------------------------
+
+# DF's own words for a region's surroundings, as the 3x3 grid the embark
+# screen shows: savagery across, evilness down.
+#
+# **The BANDS are documented and the NAMES are not.** df.region.xml:289 and
+# :292 give the numeric cuts verbatim -- evilness "0-32=Good, 33-65=Neutral,
+# 66-100=Evil" and savagery "0-32=Calm, 33-65=Neutral, 66-100=Savage" -- but
+# the nine combined labels come from the DF wiki's Surroundings page, not from
+# df-structures or DFHack. So the raw savagery and evilness numbers are always
+# printed beside the label: if a band is ever wrong, it is wrong next to the
+# evidence rather than instead of it.
+_SURROUNDINGS = {
+    ("good", "calm"): "Serene",
+    ("good", "neutral"): "Mirthful",
+    ("good", "savage"): "Joyous Wilds",
+    ("neutral", "calm"): "Calm",
+    ("neutral", "neutral"): "Wilderness",
+    ("neutral", "savage"): "Untamed Wilds",
+    ("evil", "calm"): "Sinister",
+    ("evil", "neutral"): "Haunted",
+    ("evil", "savage"): "Terrifying",
+}
+
+
+def _band(value):
+    """Which third of 0-100 a worldgen field sits in."""
+    if value is None or str(value) == "nan":
+        return None
+    value = int(value)
+    if value <= 32:
+        return "low"
+    return "mid" if value <= 65 else "high"
+
+
+def _surroundings(region):
+    """DF's name for how dangerous this place is, or None."""
+    evil = {"low": "good", "mid": "neutral", "high": "evil"}.get(
+        _band(region.get("evilness")))
+    savage = {"low": "calm", "mid": "neutral", "high": "savage"}.get(
+        _band(region.get("savagery")))
+    if evil is None or savage is None:
+        return None
+    return _SURROUNDINGS.get((evil, savage))
+
+
+# `region_map_entry.temperature` is a 0-100 WORLDGEN PARAMETER, not a
+# temperature in Urists — and the field's own df-structures comment says
+# otherwise, which is how this shipped wrong and then got printed.
+#
+# That comment ("Urists. 10000 Urists=0 Celsius...") describes what a Urist is,
+# correctly, and Urists are what DF uses for tile and item temperatures. It is
+# not what this field holds. The decisive evidence sits one line ABOVE the
+# block (df.region.xml:284): *"bay12: actually an int16 array indexed by
+# worldgen_range_type"* — and that enum (df.d_basics.xml:4718) runs ELEVATION,
+# RAINFALL, VEGETATION, **TEMPERATURE**, EVIL, DRAINAGE, VOLCANISM, SAVAGERY.
+# These fields are the worldgen sliders, all on one scale.
+#
+# Measured, which is what settled it: the first real survey returned
+# `temperature: 49`, sitting among rainfall 69, vegetation 69, drainage 58,
+# salinity 66, savagery 17. Converted as Urists that rendered
+# **"-5528 °C on average"**, printed under a biome DF itself calls *Temperate*,
+# in a fort whose dwarves were outdoors gathering plants.
+#
+# The lesson is narrower than "check your sources": the citation was real and
+# the field's own comment was the trap. A unit conversion has no failure mode
+# short of reading the number it produces — no test would have caught this,
+# because a test would have asserted the same wrong arithmetic.
+#
+# So temperature prints as what it is, a slider among sliders. DF's own
+# temperature WORD is already in the biome caption ("Temperate Conifer
+# Forest"), which is the readable form and costs no inference.
+
+
+def _article(word):
+    return "an" if word[:1].lower() in "aeiou" else "a"
+
+
+def _biome_phrase(regions):
+    """The embark in one clause — "a temperate freshwater marsh, edged with
+    taiga forest".
+
+    Built from the CAPTION only. Where a survey carries no caption the phrase
+    is declined outright rather than falling back to the enum key: the key
+    reads as `SWAMP_TEMPERATE_FRESHWATER`, and prose that reads as an enum
+    name is the exact defect phase 9 shipped three times. The key still gets
+    printed, on the data line below, where a token that looks like a token is
+    honest.
+
+    Only regions holding at least a twentieth of the embark are named. A
+    4x4 embark can clip the corner of a fifth region across two sample
+    points, and listing that alongside the marsh the fort is dug into would
+    make the sentence a list rather than a description.
+
+    Each share rides inside the clause rather than on a line of its own.
+    The first draft ended the block with "2 world regions lie under the
+    embark; 70% of it is this one", which needed the reader to hold the
+    previous sentence in mind to learn which "one" — a fact separated from
+    the thing it is about.
+    """
+    named = [r for r in regions if r.get("biome_type")]
+    if not named:
+        return None
+
+    def clause(region):
+        text = str(region["biome_type"]).lower()
+        share = _percent(region.get("share"))
+        return f"{text} ({share})" if share else text
+
+    lead = clause(named[0])
+    phrase = f"{_article(lead).capitalize()} {lead}"
+    edges = [clause(r) for r in named[1:] if (r.get("share") or 0) >= 0.05]
+    if edges:
+        phrase += f", edged with {_join(edges)}"
+    return phrase + "."
+
+
+def _ground_lines(terrain):
+    """The Ground: what the fort is dug into."""
+    lines = _section_heading("The Ground", terrain.get("as_of"), "Surveyed")
+    regions = terrain.get("regions") or []
+    if not regions:
+        lines += [
+            "",
+            "  No survey of this fort's terrain is in the log.",
+            "  It is taken once per sitting, on the first daily sweep; a log",
+            "  written before the survey existed carries none.",
+        ]
+        return lines
+
+    lines.append("")
+    phrase = _biome_phrase(regions)
+    if phrase:
+        lines.append(f"  {phrase}")
+
+    lead = regions[0]
+    english = lead.get("region_english")
+    native = lead.get("region_name")
+    if english and native and english != native:
+        lines.append(f"  The region is {english} — {native} in the tongue "
+                     "of the fort.")
+    elif english or native:
+        lines.append(f"  The region is {english or native}.")
+
+    # The ledger register again: dot-separated, obviously data. Split across
+    # two lines -- danger first, then climate -- because one line of seven
+    # facts ran past 100 characters and the TUI wrapped it at whatever column
+    # the pane happened to be, which reads as a broken line rather than as
+    # two registers. Splitting on meaning survives any pane width.
+    #
+    # `Untamed Wilds` keeps DF's capitalisation even though the rest of the
+    # ledger is lowercase: it is the game's own proper noun for the place, and
+    # lowercased at the head of a line it read as a typo.
+    danger, climate = [], []
+    surroundings = _surroundings(lead)
+    if surroundings:
+        danger.append(surroundings)
+    for label, key in (("savagery", "savagery"), ("evil", "evilness")):
+        value = lead.get(key)
+        if value is not None and str(value) != "nan":
+            danger.append(f"{label} {int(value)}")
+    for label, key in (("rainfall", "rainfall"), ("drainage", "drainage"),
+                       ("vegetation", "vegetation"),
+                       ("temperature", "temperature")):
+        value = lead.get(key)
+        if value is not None and str(value) != "nan":
+            climate.append(f"{label} {int(value)}")
+    if not phrase and lead.get("biome"):
+        # The enum key, printed here rather than in prose. See _biome_phrase.
+        danger.append(f"biome {lead['biome']}")
+    if danger:
+        lines.append("  " + " · ".join(danger))
+    if climate:
+        lines.append("  " + " · ".join(climate))
+
+    x, y, z = (terrain.get("x_count"), terrain.get("y_count"),
+               terrain.get("z_count"))
+    if x and y and z:
+        lines.append(f"  The map is {x} × {y} tiles and {z} levels deep.")
+    return lines
+
+
+def _living_lines(overview):
+    """The Living: how many, and how they are."""
+    spirits = overview.get("spirits") or {}
+    lines = _section_heading("The Living", spirits.get("as_of")
+                             or overview.get("population_as_of"))
+    population = overview.get("population")
+    if population is None:
+        lines += [
+            "",
+            "  This log records no population count.",
+        ]
+        return lines
+
+    lines.append("")
+    sentence = f"  {_count(population, 'citizen')}"
+    peak, low = overview.get("peak"), overview.get("low")
+    if peak is not None and population >= peak:
+        sentence += ", the most this fort has held"
+    elif peak is not None and peak > population:
+        sentence += f", down from {peak}"
+        if overview.get("peak_year") is not None:
+            sentence += f" in {overview['peak_year']}"
+    lines.append(sentence + ".")
+    if low is not None and peak is not None and low != peak:
+        lines.append(f"  It has been as few as {low}"
+                     + (f", in {overview['low_year']}."
+                        if overview.get("low_year") is not None else "."))
+
+    categories = spirits.get("categories") or []
+    if not categories:
+        lines += [
+            "",
+            "  No census of their spirits is in the log. It is taken once per",
+            "  in-game day, so one sitting with the current logger fills it.",
+        ]
+        return lines
+
+    lines.append("")
+    widest = max((row["count"] for row in categories), default=0)
+    for row in categories:
+        # Scaled to the largest band rather than to the population: a fort
+        # where everyone is Content would otherwise draw one full bar and six
+        # empty ones, which is true and shows nothing. The counts are the
+        # absolute reading; the bars are for the shape.
+        share = (row["count"] / widest) if widest else 0
+        bar = _bar(share, 22) if row["count"] else ""
+        lines.append(f"  {row['name']:<11}{row['count']:>3}  {bar}".rstrip())
+
+    median = spirits.get("median")
+    counted = spirits.get("counted") or 0
+    if median and counted:
+        above, below = spirits.get("above", 0), spirits.get("below", 0)
+        lines.append("")
+        lines.append(f"  {median['name']} in the middle — {above} of "
+                     f"{counted} above Content, {below} below it.")
+    if spirits.get("soulless"):
+        # Reported rather than binned. DFHack's own getStressCategory would
+        # have called these Content (Units.cpp:2119-2123); saying so would be
+        # inventing a mood for a dwarf DF has no mind for.
+        count = spirits["soulless"]
+        lines.append(f"  {count} {'has' if count == 1 else 'have'} no soul to "
+                     "read; not counted above.")
+    return lines
+
+
+def _estate_lines(cemetery, museum):
+    """The Estate: what the fort has made and whom it has lost.
+
+    Every number here is the cemetery's or the museum's own, recomputed
+    nowhere. Two summaries of one collection that can disagree is worse than
+    no summary, and each section's census date travels with its own numbers --
+    on the real fort the slab sweep last succeeded in autumn and the artifact
+    sweep in winter of the same year.
+    """
+    lines = _section_heading("The Estate", None)
+    body = False
+
+    pieces = (museum or {}).get("pieces") or []
+    if pieces:
+        body = True
+        lines.append("")
+        made = (museum or {}).get("made_here") or 0
+        lines.append(f"  {_count(len(pieces), 'work')} of art "
+                     f"{'has' if len(pieces) == 1 else 'have'} been seen in "
+                     f"this fort; {made} it was seen to make.")
+        lines.append("    · " + _counted_on(museum.get("as_of")))
+
+    graves = (cemetery or {}).get("graves") or []
+    race = (cemetery or {}).get("fort_race")
+    if graves or (cemetery or {}).get("race_deaths"):
+        body = True
+        lines.append("")
+        if race and cemetery.get("race_deaths"):
+            remembered = cemetery.get("remembered", 0)
+            lines.append(f"  {cemetery['race_deaths']} "
+                         f"{_plural_race(race)} have died here; {remembered} "
+                         f"{'is' if remembered == 1 else 'are'} named in stone.")
+        if graves:
+            sentence = f"  {_count(len(graves), 'memorial slab')} stand"
+            if cemetery.get("unjoined"):
+                sentence += (f", {cemetery['unjoined']} of them for a figure "
+                             "no logged death matches")
+            lines.append(sentence + ".")
+        lines.append("    · " + _counted_on(cemetery.get("as_of")))
+
+    if not body:
+        lines += ["", "  Nothing has been swept yet — no artifacts, no slabs."]
+    return lines
+
+
+def _counted_on(as_of):
+    if as_of and as_of.get("season") and as_of.get("year") is not None:
+        return f"counted {as_of['season']} {as_of['year']}"
+    return "date of counting unknown"
+
+
+def render_overview(overview, cemetery=None, museum=None):
+    """The Overview section, as lines.
+
+    The only section that answers "how is my fort" in one screen, which is
+    why it leads the tab — and the only one assembled from several censuses,
+    which is why the dates sit on the blocks rather than on the page. Three
+    of its four blocks are dated by their own sweep and the fourth (The Fort)
+    is dated by nothing, because a fort's name and its years are not
+    observations.
+    """
+    identity = overview.get("identity") or {}
+    lines = _section_heading("The Fort", None)
+    lines.append("")
+    name = identity.get("fort_name")
+    world = identity.get("world_name")
+    if name and world:
+        lines.append(f"  {name}, in the world of {world}.")
+    elif name or world:
+        lines.append(f"  {name or world}.")
+    else:
+        lines.append("  This log does not name its fort.")
+    group = identity.get("group_name")
+    if group and group != name:
+        # The site and the group have different names and only one is the name
+        # the player knows -- see fort_identity in the Lua. Worth printing
+        # because the group's name is the one DF's own legends screens use.
+        lines.append(f"  Its people are {group}.")
+    first, last = overview.get("first_year"), overview.get("last_year")
+    if first is not None and last is not None:
+        span = last - first + 1
+        lines.append(f"  Years {first} to {last} in this log"
+                     + (f", {span} of them." if span > 1 else "."))
+
+    lines.append("")
+    lines += _ground_lines(overview.get("terrain") or {})
+    lines.append("")
+    lines += _living_lines(overview)
+    lines.append("")
+    lines += _estate_lines(cemetery, museum)
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# The Depths
+# ---------------------------------------------------------------------------
+
+# How many levels get their own row. Above this the tail is collapsed into one
+# line: a fort touches every level it has ever dug through, and a table with
+# forty rows of 0% buries the six that matter.
+_DEPTH_ROWS = 8
+
+# Don't draw a "last year" column on less data than this. Twelve passes a day
+# means 240 is about twenty days of one dwarf, below which the column is
+# noise wearing the same shape as a measurement.
+_RECENT_MINIMUM = 240
+
+
+def _depth_label(depth):
+    """A level's position relative to the surface, for the table column.
+
+    None when the surface is unknown, which is a real state rather than a
+    formatting problem: nothing in DF marks the surface, so until a citizen
+    has been seen under open sky there is no baseline to measure from.
+    """
+    if depth is None:
+        return ""
+    if depth == 0:
+        return "surface"
+    if depth > 0:
+        return f"{depth} down"
+    return f"{-depth} up"
+
+
+# Wide enough for the widest label plus a space. `_DEPTH_LABEL` was 8, which is
+# exactly the width of "115 down" on a 186-level map, so the bar butted
+# straight against the label — `24  115 down█░░░` — and read as a broken row.
+# A column sized to its widest known value has no gutter left.
+_DEPTH_LABEL = 9
+
+
+def _depth_phrase(depth):
+    """The same fact in prose rather than in a column.
+
+    Separate from `_depth_label` because a table column and a sentence want
+    opposite things. "Busiest: level 108, 4 down." was the column form pasted
+    into prose and it reads as clipped notes; a sentence has room to say what
+    the number counts.
+    """
+    if depth is None:
+        return None
+    if depth == 0:
+        return "at the surface"
+    unit = "level" if abs(depth) == 1 else "levels"
+    return (f"{depth} {unit} below the surface" if depth > 0
+            else f"{-depth} {unit} above the surface")
+
+
+def render_depths(depths):
+    """The Depths section, as lines.
+
+    The one state section built from accumulated sightings rather than from
+    the newest sweep, because "where does this fort happen" is a question
+    about elapsed time.
+
+    **Levels are named by DF's own elevation wherever the log allows it.** The
+    first playtest reported this fort's busiest level as 142 while the player's
+    screen called it 13 — correct data under a number nobody has ever seen,
+    which reads as "my fort is missing from this table". `unit.pos.z` is a raw
+    map block index; DF displays `z + region_z - 100`, and `region_z` is now on
+    the terrain survey. A log written before that falls back to raw indices and
+    **says so**, because silently printing a number that disagrees with the
+    game is the failure this section just had.
+
+    `at work` is printed beside the share rather than folded into it. Any
+    single "activity" number would be a weighting nobody chose, and the two
+    columns disagree in the way that is worth seeing — a level can hold a
+    quarter of the fort's presence and almost none of its work, which is what
+    a dormitory looks like from here.
+    """
+    levels = depths.get("levels") or []
+    # No "as of", deliberately. Every other section here is a snapshot, so a
+    # single date is exactly what it means; this one accumulates every
+    # sighting the log holds, and stamping it "Census taken winter 118" would
+    # describe a whole fort's history as a moment.
+    lines = _section_heading("The Depths", None)
+    first, last = depths.get("first_year"), depths.get("last_year")
+    if levels and first is not None and last is not None:
+        lines.append(f"  Sightings from year {first} to {last}."
+                     if first != last else f"  Sightings from year {first}.")
+    if not levels:
+        lines += [
+            "",
+            "  No citizen has been seen on any level yet.",
+            "  Their positions are sampled twelve times an in-game day and",
+            "  written once a day; a log written before that existed, or a",
+            "  sitting shorter than a day, carries none.",
+        ]
+        return lines
+
+    dated = depths.get("elevation_offset") is not None
+
+    lines.append("")
+    lines.append(f"  {depths.get('sightings', 0):,} sightings of a citizen on "
+                 f"a level, over {depths.get('samples', 0):,} passes.")
+    lines.append("  Presence, not work done — a level can hold a quarter of "
+                 "the fort and none of its labour.")
+    if not dated:
+        # The one case where the numbers cannot be trusted against the game.
+        # Stated in the body rather than in a footnote: a reader who takes a
+        # raw index for an elevation has been misled by us, not by DF.
+        lines.append("  Levels are raw map indices, NOT the elevations the "
+                     "game shows — this log")
+        lines.append("  predates the survey field that converts them. One "
+                     "more sitting fixes it.")
+
+    # Two layouts, because the two modes carry different amounts. An elevation
+    # stands alone ("13", "-106"); a raw index needs its depth beside it to
+    # mean anything at all, which is the only reason that column still exists.
+    heading = "elevation" if dated else "level"
+    width = 11 if dated else _DEPTH_LABEL + 6
+    header = f"   {heading:<{width}}{'':<{_BAR_WIDTH}}  share  at work"
+    recent = (depths.get("recent_sightings") or 0) >= _RECENT_MINIMUM
+    recent = recent and depths.get("recent_year") != depths.get("first_year")
+    if recent:
+        # Named, not just numbered: a bare "118" above a percent column reads
+        # as a quantity rather than as the year it is scoped to.
+        header += f"  in {depths['recent_year']}"
+    lines.append("")
+    lines.append(header)
+    lines.append("  " + "─" * (len(header) - 2))
+
+    shown = levels[:_DEPTH_ROWS]
+    # Scaled to the BUSIEST level rather than to the whole fort, the same rule
+    # the Spirits histogram uses and for the same reason. On the first real
+    # fort one level held 64% of all presence, so every other row drew a single
+    # cell — `█░░░░░░░░░░░░░░░░░` seven times over, true and showing nothing.
+    # The share column beside it carries the absolute reading.
+    widest = max((level.get("share") or 0 for level in shown), default=0)
+    # Ranked to choose, ordered by level to read. The ranking is already
+    # visible in the bars, and a fort read top-to-bottom is a fort you can
+    # picture; a table sorted by share alone scrambles the place itself.
+    for level in sorted(shown, key=lambda r: -r["z"]):
+        if dated:
+            # Elevation alone. Depth below a derived surface is not printed
+            # here because DF's numbers already carry it — 13 against -106
+            # needs no annotation — and because that surface was chosen by
+            # where dwarves happened to walk outdoors, so it could move
+            # between sittings and renumber every row.
+            label = f"{level['elevation']:>9}  "
+        else:
+            label = (f"{level['z']:>4}  "
+                     f"{_depth_label(level.get('depth')):<{_DEPTH_LABEL}}")
+        relative = ((level.get("share") or 0) / widest) if widest else 0
+        row = (f"  {label}{_bar(relative)}"
+               f"{_percent(level.get('share')):>6}"
+               f"{_percent(level.get('working_share')):>9}")
+        if recent:
+            row += f"{_percent(level.get('recent_share')):>9}"
+        lines.append(row.rstrip())
+
+    tail = levels[_DEPTH_ROWS:]
+    if tail:
+        share = sum(level.get("share") or 0 for level in tail)
+        lines.append(f"   {len(tail)} quieter levels hold "
+                     f"{_percent(share)} between them.")
+
+    lines.append("")
+    busiest = levels[0]
+    lines.append(f"  Busiest: {_where(busiest, dated)}.")
+    deepest = min(levels, key=lambda r: r["z"])
+    if deepest["z"] != busiest["z"]:
+        lines.append(f"  Deepest anyone was seen: {_where(deepest, dated)}.")
+    low, high = depths.get("open_air_low"), depths.get("open_air_high")
+    if dated and low is not None:
+        # Replaces "surface" as the spatial cue, and is a fact rather than a
+        # datum: these are the elevations someone was actually seen standing
+        # under open sky at. Levels holding under 1% of the open-air sightings
+        # are excluded upstream, so one dwarf up a hill does not widen it.
+        lines.append(f"  Open sky was seen at elevation {low}"
+                     + (f" up to {high}." if high != low else "."))
+    return lines
+
+
+def _where(level, dated):
+    """One level, named the way the reader's game names it."""
+    if dated:
+        return f"elevation {level['elevation']}"
+    where = _depth_phrase(level.get("depth"))
+    return f"level {level['z']}" + (f", {where}" if where else "")
+
+
 def _grave_name(grave):
     """Who the stone is for.
 
@@ -472,14 +1046,34 @@ def render_museum_page(museum, label):
     return render_page(render_museum(museum), label)
 
 
-def render(cemetery, label, museum=None):
+def render_overview_page(overview, label, cemetery=None, museum=None):
+    return render_page(render_overview(overview, cemetery, museum), label)
+
+
+def render_depths_page(depths, label):
+    return render_page(render_depths(depths), label)
+
+
+def render(cemetery, label, museum=None, overview=None, depths=None):
     """The whole State of the fort view as text — every section, in order.
 
-    What `--fort` prints, and what the TUI splits across sub-tabs. `museum`
-    is optional so a caller holding only a cemetery still renders, which is
-    the shape every call site had before the museum existed.
+    What `--fort` prints, and what the TUI splits across sub-tabs. Every
+    section after the first is optional so a caller holding only a cemetery
+    still renders, which is the shape every call site had before the museum
+    existed — and the shape `tests/` still uses for the cemetery's own cases.
+
+    Order follows the tab: the Overview first, because it is the only section
+    that summarises the others, then the Depths, then the two collections it
+    points at.
     """
-    sections = list(render_cemetery(cemetery))
+    sections = []
+    if overview is not None:
+        sections += list(render_overview(overview, cemetery, museum))
+    if depths is not None:
+        sections += ([""] if sections else []) + list(render_depths(depths))
+    if sections:
+        sections.append("")
+    sections += list(render_cemetery(cemetery))
     if museum is not None:
         sections += [""] + list(render_museum(museum))
     return render_page(sections, label)

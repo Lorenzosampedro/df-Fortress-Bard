@@ -2108,3 +2108,412 @@ inline in the normal path). Eight such entries on the real fort.
 `translateName` on a `world_site` from a history event: every other resolver
 is one this project already makes daily, and that combination is the only
 untested one.
+
+---
+
+## Phase 16 — The Overview and the Depths (SHIPPED 2026-08-11, Lua UNVERIFIED)
+
+Asked for 2026-08-11: biome, current population, dwarves per mood plus an
+average, artifact count, dwarves dead, dwarves with a slab — and **which
+levels of the fort see the most activity, tracked over time.**
+
+Three of those seven already exist and need no capture: artifacts, deaths
+and slabs are what `build_museum` and `build_cemetery` already count, and
+population is already a time series (`population_change`, 178 events on
+Dangledmines). So this phase is **one new display that gathers what is
+already known, plus two genuinely new censuses: terrain and citizens.**
+
+**Question it answers:** what is this place, who lives in it and how are
+they — and where in the rock does the fort actually happen?
+
+### Shape: two new sub-tabs, "Overview" first
+
+The tab already holds The Cemetery and The Museum as sub-tabs, for the
+reason recorded above — two sections of comparable length turn one pane
+into a document you travel through. So: **Overview**, **The Depths**, The
+Cemetery, The Museum. Overview leads because it is the only section that
+answers "how is my fort" in one screen, and it is the one that links to
+the other three by repeating their headline numbers.
+
+**Every number carries the date of the sweep that produced it, not a page
+date.** The Overview is the hardest case for that rule and the one that
+proves it: on the real Dangledmines log the cemetery's newest sweep is
+autumn 118 and the museum's is winter 118 — one shared "as of" would be
+wrong for one of them on a page whose whole job is to be trusted at a
+glance. Numbers are therefore grouped by the census that produced them,
+with the date on the group's rule.
+
+Note the vocabulary collision, and why the UI says **Spirits** and never
+"mood": `strange_mood` is already an event type in this log and means the
+fey/possessed mood that makes an artifact. What was asked for here is
+DF's happiness/stress, a different thing entirely, and a section called
+"Mood" sitting next to a museum full of mood-made artifacts would be a
+trap for the reader — and for us in six months.
+
+### What the reader will see
+
+Real numbers where the log already has them (Dangledmines, 8 files, 87,717
+events). **The Spirits block, the terrain block and the whole Depths
+section are invented numbers** — nothing has swept them yet, and marking
+which is which is the point of writing this first.
+
+```
+State of the fort — Dangledmines (years 113-116)
+════════════════════════════════════════════════
+Fort-wide, every session in this log.
+
+── The Fort ──────────────────────────────────────────────────────
+  Dangledmines, in the world of The Portentous Domain.
+  113 to 118 in this log, six years.
+
+── The Ground ───────────────────────── surveyed spring 118 ──────
+  A temperate freshwater marsh, on the edge of taiga forest.
+  The region is called Ustuthkiwed, "The Bogs of Whispering".
+  Untamed wilds, neutral ground · rainfall 78 · drainage 21
+  · vegetation 66 · temperate.
+  The map is 192 × 192 tiles across and 138 levels deep.
+
+── The Living ───────────────────────── census winter 118 ────────
+  60 citizens, the most this fort has held. It has been as few as 17.
+
+  Ecstatic     4  ████
+  Happy        9  █████████
+  Pleased     22  ██████████████████████
+  Content     19  ███████████████████
+  Displeased   5  █████
+  Unhappy      1  █
+  Miserable    0
+
+  Pleased on average — 41 of 60 above content, 6 below it.
+
+── The Estate ────────────────────────────────────────────────────
+  30 works of art have been seen here; 12 the fort was seen to make.
+                                                     winter 118
+  81 dwarves have died here; 39 are named in stone.   autumn 118
+  57 memorial slabs stand, 18 of them for a figure no logged death
+  matches.
+```
+
+And the second sub-tab, all of it invented:
+
+```
+State of the fort — Dangledmines (years 113-116)
+════════════════════════════════════════════════
+Fort-wide, every session in this log.
+
+── The Depths ──────────── 1,412 sightings, autumn 116 to winter 118 ──
+  Where the fort spends its days. Every citizen's level is noted twelve
+  times an in-game day and totalled; this is presence, not work done.
+
+   level                                        share    at work
+  ─────────────────────────────────────────────────────────────────
+   112  open air   ████████████░░░░░░░░░░░░░░░░░   24%      31%
+   108  −4         ███████████████░░░░░░░░░░░░░░   29%      68%
+   107  −5         ██████░░░░░░░░░░░░░░░░░░░░░░░   12%      12%
+   103  −9         █████░░░░░░░░░░░░░░░░░░░░░░░░   10%      74%
+    96  −16        ███░░░░░░░░░░░░░░░░░░░░░░░░░░    7%      55%
+    95  −17        ██░░░░░░░░░░░░░░░░░░░░░░░░░░░    4%      81%
+   ... 9 quieter levels, 14% between them
+
+  Busiest: level 108, 4 below the surface.
+  Deepest anyone was seen: level 71, 41 below the surface.
+```
+
+`−4` is levels below the deepest level that still sees open sky, which is
+what "the surface" means here and is derived, not assumed — see below.
+
+### What the log will hold
+
+Two new event types, both real JSONL lines (fields invented, shape real):
+
+`fort_terrain` — **once per session**, on the first daily sweep after the
+map is loaded. Terrain does not change, and a session is the smallest unit
+that can re-survey it after a DFHack reload.
+
+```json
+{"tick": 122880, "year": 118, "season": "spring",
+ "event_type": "fort_terrain",
+ "payload": {"x_count": 192, "y_count": 192, "z_count": 138,
+   "tiles_sampled": 144,
+   "regions": [
+     {"region_x": 47, "region_y": 122, "tiles": 96,
+      "biome_type": "Temperate Freshwater Marsh",
+      "region_id": 311, "region_name": "Ustuthkiwed",
+      "region_english": "The Bogs of Whispering",
+      "region_type": "Swamp", "elevation": 104, "rainfall": 78,
+      "vegetation": 66, "temperature": 10054, "evilness": 44,
+      "drainage": 21, "volcanism": 12, "savagery": 71, "salinity": 8},
+     {"region_x": 48, "region_y": 122, "tiles": 48,
+      "biome_type": "Taiga Forest", "...": "..."}]}}
+```
+
+`citizen_census` — once per in-game day, on the existing daily sweep.
+Parallel arrays rather than a list of objects, and rather than a map keyed
+by unit id: `json.lua` encodes numeric-keyed tables as JSON **arrays**
+(GOTCHAS), so an id-keyed map would silently become a 700-element sparse
+list.
+
+```json
+{"tick": 47904120, "year": 118, "season": "winter",
+ "event_type": "citizen_census",
+ "payload": {"population": 60,
+   "stress_cutoffs": [50000, 25000, 10000, -10000, -25000, -50000, -100000],
+   "unit_ids": [408, 544, 560, 717, "..."],
+   "stress": [-14200, 3100, -52000, null, "..."],
+   "soulless": 1}}
+```
+
+`level_activity` — once per in-game day, but **accumulated from twelve
+sub-day samples**, which is the one new timer this phase adds.
+
+```json
+{"tick": 47904120, "year": 118, "season": "winter",
+ "event_type": "level_activity",
+ "payload": {"samples": 12,
+   "z":       [112, 108, 107, 103, 96],
+   "present": [ 96, 141,  52,  38, 22],
+   "working": [ 30,  96,   6,  28, 12],
+   "outside": [ 96,   0,   0,   0,  0]}}
+```
+
+### Why sampling, and why twelve times a day
+
+"Activity" has no field in DF. What exists is where each citizen *is*, so
+the honest measure is **occupancy sampled through time**: count citizens
+per z, repeatedly, and total. Three things follow from that, all of which
+shape the capture rather than the display:
+
+- **Once a day is not enough, and is biased rather than merely noisy.**
+  The existing timer fires every 1,200 ticks — exactly one in-game day —
+  so it lands at the *same time of day* forever. Sample only there and a
+  fort whose sample happens to fall at night reports its bedrooms as the
+  centre of the fortress, every day, consistently, with no way to see the
+  error from the output. 100 ticks divides the day into twelve even parts
+  and covers day and night both.
+- **Presence is not work**, so `working` is counted separately
+  (`unit.job.current_job ~= nil`). A level holding twenty sleeping
+  dwarves is the opposite of busy, and without this column the display
+  cannot tell that from a masons' hall.
+- **The surface is derived, not assumed.** There is no "surface z" field
+  in DF and no DFHack call for one. What exists is the per-tile
+  `outside` bit (SKY_VIEW), so each sighting also records whether that
+  citizen stood under open sky; the deepest level with sky-view sightings
+  is the surface, in Python, from data. A level nobody has ever visited
+  gets no depth label — correct, since we genuinely do not know.
+
+Cost: 12 × (one `getCitizens` over ~550 active units, then one position
+and one tile-designation read per citizen) ≈ 7,000 flag checks and 720
+designation reads per in-game day, against a ~10 ms frame budget and the
+5.17 ms/day the report snapshot already costs. Expected to be under 2 ms
+per day but **that is a prediction, not a measurement** — it gets the
+same unconditional first-sample timing line the artifact sweep has, for
+the reason in GOTCHAS: a threshold-gated print cannot distinguish "fast"
+from "this build never ran".
+
+### API sources (CLAUDE.md rule) — all verified against the pinned 53.15-r2 clones
+
+- `dfhack.units.getStressCategory(unit)` → **0-6, 0 most stressed, 6
+  least** — `docs/dev/Lua API.rst:1992`. Cutoffs
+  `{50000, 25000, 10000, -10000, -25000, -50000, -100000}` —
+  `library/modules/Units.cpp:2117`, read live via
+  `dfhack.units.getStressCutoffs()` (`Lua API.rst:2003`).
+  **Not used directly, deliberately:** `Units::getStressCategory` returns
+  the *middle* category for a unit with no soul (`Units.cpp:2119-2123`),
+  so a soulless citizen would be indistinguishable from a genuinely
+  content one. Raw `unit.status.current_soul.personality.stress` is
+  logged instead, with the cutoffs beside it, and the binning happens in
+  Python — where a soulless unit is `null` and counted as `soulless`.
+- Category names, DF's own: 0 Miserable, 1 Unhappy, 2 Displeased,
+  3 Content, 4 Pleased, 5 Happy, 6 Ecstatic —
+  `docs/plugins/spectate.rst:185-217` and `plugins/lua/spectate.lua:65-71`.
+- `dfhack.units.getCitizens([exclude_residents[,include_insane]])` —
+  `Lua API.rst:1730`; iterates `world.units.active`
+  (`Units.cpp:751-755`). Same call `check_population_change` already
+  makes, so census and time series agree by construction.
+- `dfhack.units.getPosition(unit)` — `Lua API.rst:1736`, and the docs say
+  to prefer it over `unit.pos`, which is wrong for a caged unit.
+- `unit.job.current_job`, a `job` pointer — `df.unit.xml:2783`.
+- `dfhack.maps.getTileBiomeRgn(x,y,z)` → *x, y* for the two calls below —
+  `Lua API.rst:2440`. Implementation reads the tile's own `biome`
+  designation index into `block.region_offset`
+  (`library/modules/Maps.cpp:956-971`), which is why per-tile sampling is
+  the right way to enumerate an embark's biomes and a single map-corner
+  read is not.
+- `dfhack.maps.getBiomeType(x,y)` → `df.biome_type`, whose `caption`
+  attribute is the readable string ("Temperate Freshwater Marsh") —
+  `Lua API.rst:2419`, enum at `df.d_basics.xml:4746`.
+- `dfhack.maps.getRegionBiome(x,y)` → `region_map_entry` with
+  `elevation` / `rainfall` / `vegetation` / `temperature` (Urists, 10000 =
+  0 °C) / `evilness` / `drainage` / `volcanism` / `savagery` /
+  `salinity` / `region_id` — `Lua API.rst:2415`, fields
+  `df.region.xml:278-313`.
+- `world_region` (`$global.world.world_data.regions`, key `region_id`)
+  carries `name` (a `language_name`) and `type`
+  (`world_region_type`: Swamp/Desert/Forest/Mountains/Ocean/Lake/
+  Glacier/Tundra/Grassland/Hills) — `df.region.xml:328-338`, enum
+  `df.d_basics.xml:4704`.
+- `tile_designation.outside` (original name SKY_VIEW) —
+  `df.d_basics.xml:11010`; read via `dfhack.maps.getTileDesignation(pos)`
+  (`Lua API.rst:2411`).
+- `df.global.world.map.x_count` / `y_count` / `z_count` —
+  `df.world.xml:592-594`.
+
+### What it refuses to say
+
+- **No "average mood" as a mean of raw stress.** Stress runs from below
+  −100,000 to above +50,000 and the categories are cut at uneven
+  thresholds, so a mean is dominated by one broken dwarf and reads as
+  precision. The average reported is the **median category** plus the
+  count above and below Content — which is what a player can act on.
+- **No claim that a level is busy because dwarves stand on it.** The
+  Depths says "presence", and prints `at work` next to it rather than
+  folding the two into one score. Any single "activity" number would be a
+  weighting we invented.
+- **No depth for a level nobody visited**, and no surface level at all
+  until some citizen has been seen under open sky. Both would be
+  guesses dressed as measurements.
+- **No aquifer, no ore, no layer geology.** All reachable, none asked
+  for, and `isTileAquifer` per tile over a 192×192×138 map is a different
+  order of cost. `prospect` already exists for that.
+- **Nothing about the fort's whole population**, only its citizens.
+  Livestock, visitors and invaders are all on the map and none of them
+  are "who lives here"; `getCitizens` is the line already drawn by
+  `population_change` and this keeps it.
+
+### Unverifiable until playtest
+
+Everything in the two new censuses — no Lua on this machine ever runs.
+`VERIFY.md` gains four checks and `analysis/verify_playtest.py` the
+matching assertions, in the same pass as the Lua (CLAUDE.md rule):
+
+1. `fort_terrain` appears exactly once per session, with ≥1 region and a
+   `biome_type` that is a string, not a number.
+2. `citizen_census` population equals the newest `population_change` on
+   the same day — the two calls must not disagree.
+3. `level_activity.samples` is 12 (not 1, which would mean the new timer
+   never fired and the daily sweep is doing the sampling alone).
+4. At least one `outside` sighting exists, without which the Depths has
+   no surface and every depth label is absent.
+
+Genuinely uncertain, i.e. what the playtest is actually for:
+- whether `getTileBiomeRgn` returns a valid region for a grid sample at a
+  mid-map z, or whether unrevealed/un-dug rock reads as `(0,0)`;
+- whether `region_map_entry.region_id` resolves through
+  `world_data.regions` on a real save (the vector is indexed, not
+  `find`-able by id, and the two may not coincide);
+- the real cost of 12 samples a day.
+
+### What building it changed
+
+Four things the spec had wrong, all found by rendering the finished view
+against the real fort rather than by a test. The 437-test suite was green for
+every one of them.
+
+- **A section's date has to say what KIND of number it is dating.** The spec
+  had one `_section_heading`, so the terrain survey printed "Census taken
+  spring 117" — terrain is surveyed once and does not move — and the Depths
+  printed "Census taken winter 118" over totals accumulated across two years,
+  describing a whole fort's history as a moment. `_section_heading` now takes
+  a verb, and the Depths refuses a single date outright in favour of
+  "Sightings from year 117 to 118."
+- **The ledger line ran past 100 characters** and the TUI wrapped it at
+  whatever column the pane happened to be, which reads as a broken line
+  rather than as data. Split on meaning — danger, then climate — because
+  that survives any pane width, where a hand-broken line gets broken twice
+  (the same defect the museum's header shipped with).
+- **`untamed wilds` lowercased at the head of a line read as a typo.** DF's
+  surroundings are proper nouns and the ledger register is lowercase; the
+  register loses. Kept next to the raw savagery and evilness numbers, because
+  the nine combined labels come from the DF wiki rather than from
+  df-structures, and a wrong band should be wrong beside its evidence.
+- **"70% of it is this one" made the reader hold the previous sentence in
+  mind** to learn which one. The share moved inside the clause it describes —
+  "A temperate freshwater marsh (70%), edged with taiga forest (30%)" — and
+  the extra line went away.
+
+And one defect found in a neighbour, which is the more useful finding:
+
+- **`analysis/verify_playtest.py` had been silently truncating its own report
+  on Windows for six phases.** The phase-12 check's PASS detail contains a
+  `→`, cp1252 cannot encode it, and `print` raised UnicodeEncodeError partway
+  down the list — so every check after phase 10 never printed, and the
+  traceback landed above the report where it read as unrelated noise. The tool
+  whose whole job is "did this actually run" was itself not running, and
+  looked fine doing it. Found only because four new checks were appended to
+  the end of the list and never appeared. See GOTCHAS.
+
+### The decisions Lorenzo took, 2026-08-11
+
+- **Twelve samples an in-game day**, over 60 (sharper, 5x the cost) and over
+  riding the existing daily timer (free, and biased to one hour of the day
+  forever).
+- **Lifetime totals with a "last year" column**, over lifetime-only (says
+  nothing about drift) and over a per-season heatmap (richest, hardest to read
+  in a terminal, and arguably belongs in the Data tab).
+- **Counts only in the Spirits block, no named dwarves.** The log holds
+  per-citizen stress with unit ids, so naming the extremes stays available to
+  a chart or a query later; the Overview stays a dashboard.
+
+### Still open for the tab
+
+Coffins (`world.buildings.other.COFFIN`, one line from SLAB in the same
+vector), the fort's rooms and their quality, the stockpile/food situation,
+standing military and their equipment, current nobles and mandates. Each is a
+census of a `world.buildings.other.*` or an entity vector, so each is the same
+shape of work as this phase. Coffins remain deliberately excluded: pairing a
+coffin's occupant to a slab is a second feature, and a memorial slab is often
+raised precisely *because* there is no body.
+
+### Playtested 2026-08-11 — four PASS, and two bugs no check could reach
+
+All four phase-16 checks passed on the first sitting, and both calls flagged as
+genuinely uncertain resolved: `df.biome_type.attrs[id].caption` returns the
+readable caption, and `region_map_entry.region_id` does index
+`world_data.regions`. The sampler measured **0.27 ms per pass** — ~3.2 ms per
+in-game day, against the report snapshot's existing 5.17 — so the one real
+cost question in the phase is settled, and 60 passes over 5 flushes confirmed
+the 100-tick timer fires exactly twelve times per flush.
+
+**Then reading the output found two bugs, and the second was found by the
+player rather than by anything here.**
+
+1. **Temperature rendered as "-5528 °C on average".**
+   `region_map_entry.temperature` is a 0-100 worldgen slider; the field's own
+   df-structures comment claims Urists, and the line one above the block says
+   these fields are `worldgen_range_type` values. A citation is not a
+   verification, and a unit conversion has no failure mode short of reading the
+   number it produces — a unit test would have asserted the same wrong
+   arithmetic. See GOTCHAS.
+
+2. **Every level was labelled with a raw map index instead of DF's
+   elevation.** The section reported the fort's busiest level as **142**; the
+   player's own screen calls it **13**. `unit.pos.z` counts up from the bottom
+   of the map, DF's UI shows `z + region_z - 100`, and `region_z` was not
+   logged — so the offset (−129 on this fort) was unrecoverable from any log
+   already on disk. Fixed as `LOGGER_VERSION 17`, one field on the survey.
+
+   **This is the most instructive failure in the phase.** Every total was
+   correct. The ranking, the shape, the percentages, the `at work` column, the
+   open-air counts — all right. The only symptom available to a reader was
+   that the number they recognised was absent, which reads as *"my fort is
+   missing from this table"* rather than as a coordinate bug. No assertion
+   about the pipeline could have caught it, because the pipeline was correct;
+   the units were not. The rule worth keeping: **when a value is also shown to
+   the player by the game, log whatever is needed to render it in the game's
+   own units.**
+
+   It also **retired the open surface-datum question** rather than answering
+   it. The Depths no longer prints depth-below-a-derived-surface at all — DF's
+   own numbers carry it (13 against −106 needs no annotation), and the derived
+   surface was chosen by where dwarves happened to walk outdoors, so it could
+   move between sittings and silently renumber every row. What replaced it is
+   a fact rather than a datum: *"Open sky was seen at elevation 10 up to 13."*
+   `surface_z` and `depth` survive only on the fallback path for logs written
+   before `region_z`, where a raw index needs something beside it to mean
+   anything.
+
+Two smaller things the same read fixed: the depth column was exactly as wide
+as its widest value (`24  115 down█`, no gutter), and bars scaled against the
+whole fort drew a single cell for every level except the one holding 64% —
+true, and showing nothing. Bars now scale to the busiest level, the same rule
+the Spirits histogram already used.

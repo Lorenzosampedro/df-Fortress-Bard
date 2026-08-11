@@ -1248,6 +1248,461 @@ def build_museum(events):
     }
 
 
+def _newest_of(rows, event_type):
+    """The most recent row of one event type, by absolute tick.
+
+    Shared by the censuses below, all of which want "the latest sweep" and
+    none of which wants a history. Uses `>=` so that among rows landing on
+    the same tick the last one read wins, matching build_cemetery's rule --
+    two sweeps in one tick means the script was reloaded mid-tick, and the
+    second is the one that ran.
+    """
+    newest = None
+    for row in rows:
+        if row.get("event_type") != event_type:
+            continue
+        if not isinstance(row.get("payload"), dict):
+            continue
+        if newest is None or row.get("absolute_tick") >= newest.get("absolute_tick"):
+            newest = row
+    return newest
+
+
+def _as_of(row):
+    if row is None:
+        return None
+    return {"year": row.get("year"), "season": row.get("season"),
+            "tick": row.get("absolute_tick")}
+
+
+def build_terrain(events):
+    """The ground the fort stands on: its map, and the world regions under it.
+
+    Newest survey wins outright, with no merging across sittings. Unlike the
+    cemetery -- where each sweep sees a different subset of a growing
+    collection -- terrain does not change, so two surveys of the same map are
+    two answers to the same question and the later one was taken by the later
+    build of the Lua. Merging them would preserve a bug forever.
+
+    Returns a dict:
+        as_of        {"year", "season", "tick"} of the survey, or None
+        x_count/y_count/z_count  the map's own dimensions
+        regions      biggest share first, each with a `share` fraction added
+        tiles_sampled  how many grid points resolved to a region
+
+    `regions` carries whatever the Lua wrote; nothing here renames or
+    reinterprets it, so a field added to the survey needs no change in this
+    function.
+    """
+    empty = {"as_of": None, "x_count": None, "y_count": None,
+             "z_count": None, "regions": [], "tiles_sampled": 0}
+    if events is None or getattr(events, "empty", True):
+        return empty
+
+    newest = _newest_of(events.to_dict("records"), "fort_terrain")
+    if newest is None:
+        return empty
+
+    payload = newest["payload"]
+    regions = [dict(region) for region in (payload.get("regions") or [])
+               if isinstance(region, dict)]
+    total = sum(region.get("samples") or 0 for region in regions)
+    for region in regions:
+        # Share of the embark, so the display can say "mostly marsh, edged
+        # with taiga" from the data rather than from the region count. Guarded
+        # against a zero total: a survey that resolved no samples still has
+        # regions if it was written at all, and 0/0 should read as unknown
+        # rather than raise inside a panel.
+        region["share"] = ((region.get("samples") or 0) / total) if total else None
+    regions.sort(key=lambda r: -(r.get("samples") or 0))
+
+    return {
+        "as_of": _as_of(newest),
+        "x_count": payload.get("x_count"),
+        "y_count": payload.get("y_count"),
+        "z_count": payload.get("z_count"),
+        "region_x": payload.get("region_x"),
+        "region_y": payload.get("region_y"),
+        "region_z": payload.get("region_z"),
+        "elevation_offset": _elevation_offset(payload),
+        "regions": regions,
+        "tiles_sampled": payload.get("tiles_sampled") or total,
+    }
+
+
+# DF v50 reports elevations with a 100 offset. Source: DFHack's own
+# plugins/prospector.cpp:654-655, whose comment says exactly that --
+# "the '- 100' is because DF v50 and later have a 100 offset in reported
+# elevation"; int global_z = world->map.region_z + z - 100. Corroborated by
+# plugins/aquifer.cpp:178-184, which computes `elev_off = region_z - 100` and
+# prints "z-level {} (elevation {})".
+_DF_ELEVATION_OFFSET = 100
+
+
+def _elevation_offset(payload):
+    """What to add to a raw map z to get the elevation DF's UI shows.
+
+    None when the log predates `region_z`, which is the honest answer rather
+    than 0: a zero offset is a specific claim (that the map's corner sits at
+    world elevation 100) and it is wrong for most embarks. The first real
+    playtest had an offset of **-129** — the fort's busiest level was
+    reported as z 142 while the player's own screen called it 13.
+    """
+    region_z = payload.get("region_z")
+    if region_z is None or str(region_z) == "nan":
+        return None
+    return int(region_z) - _DF_ELEVATION_OFFSET
+
+
+# DFHack's stress cutoffs, as a last resort when a census carries none of its
+# own. Source: library/modules/Units.cpp:2117 at the pinned 53.15-r2. Only
+# reached for a census whose `getStressCutoffs` call failed, which no real log
+# is expected to contain -- but binning with the wrong scale would misreport
+# every dwarf's mood, so silence is not an option and neither is guessing.
+_STRESS_CUTOFFS = (50000, 25000, 10000, -10000, -25000, -50000, -100000)
+
+# Index -> DF's own word for it, 0 most stressed. Source:
+# docs/plugins/spectate.rst:185-217 and plugins/lua/spectate.lua:65-71, which
+# is DFHack's rendering of the same 0-6 getStressCategory scale this bins to.
+# Applied ONLY when a census has exactly seven cutoffs, i.e. when its scale is
+# the one these names describe.
+_STRESS_NAMES = ("Miserable", "Unhappy", "Displeased", "Content", "Pleased",
+                 "Happy", "Ecstatic")
+
+# The category DF calls Content, and the axis the summary line is drawn
+# around. Named rather than written as 3 in four places.
+_CONTENT_CATEGORY = 3
+
+
+def _stress_category(stress, cutoffs):
+    """Which category a raw stress value falls in — 0 most stressed.
+
+    A direct transcription of `Units::getStressCategoryRaw`
+    (library/modules/Units.cpp:2126-2133): walk the cutoffs from the last to
+    the first and keep the lowest index the value clears, defaulting to the
+    last category when it clears none. Transcribed rather than called because
+    `getStressCategory` returns the MIDDLE category for a unit with no soul,
+    which would make a soulless dwarf indistinguishable from a content one --
+    so the Lua logs raw stress and the binning happens here.
+    """
+    category = len(cutoffs) - 1
+    for index in range(len(cutoffs) - 1, -1, -1):
+        if stress >= cutoffs[index]:
+            category = index
+    return category
+
+
+def build_spirits(events):
+    """How the fort's citizens are, from the newest census of their stress.
+
+    Newest wins, like the terrain and for a simpler reason: this is a
+    snapshot of a population that changes daily, so an older census is not a
+    different subset, it is a stale answer.
+
+    Returns a dict:
+        as_of       {"year", "season", "tick"} of the census, or None
+        population  every citizen DF counted
+        counted     how many of them had a soul to read stress from
+        soulless    the rest, reported rather than binned
+        categories  seven rows, Ecstatic first, each {level, name, count}
+        median      {"level", "name"} -- the middle citizen, not a mean
+        above/at/below  citizens better than, at, and worse than Content
+        cutoffs     the scale this was binned with
+
+    **The average is a median category, never a mean of raw stress.** Stress
+    runs from below -100,000 to above +50,000 and the categories are cut at
+    uneven thresholds, so one broken dwarf drags a mean anywhere he likes
+    while reading as precision. The median names the citizen in the middle.
+    """
+    empty = {"as_of": None, "population": None, "counted": 0, "soulless": 0,
+             "categories": [], "median": None, "above": 0, "at": 0,
+             "below": 0, "cutoffs": None}
+    if events is None or getattr(events, "empty", True):
+        return empty
+
+    newest = _newest_of(events.to_dict("records"), "citizen_census")
+    if newest is None:
+        return empty
+
+    payload = newest["payload"]
+    cutoffs = payload.get("stress_cutoffs")
+    if not isinstance(cutoffs, (list, tuple)) or not cutoffs:
+        cutoffs = _STRESS_CUTOFFS
+    cutoffs = [int(cut) for cut in cutoffs]
+
+    stresses = payload.get("stress")
+    if not isinstance(stresses, (list, tuple)):
+        stresses = []
+    categories = [_stress_category(int(stress), cutoffs) for stress in stresses
+                  if stress is not None and str(stress) != "nan"]
+
+    counts = {level: 0 for level in range(len(cutoffs))}
+    for level in categories:
+        counts[level] = counts.get(level, 0) + 1
+
+    # Names only where the scale is the one they describe. A DFHack that
+    # changed its cutoffs would still bin correctly above and would render as
+    # "level 4" here rather than confidently mislabelling it.
+    named = len(cutoffs) == len(_STRESS_NAMES)
+
+    def name_of(level):
+        return _STRESS_NAMES[level] if named else f"level {level}"
+
+    rows = [{"level": level, "name": name_of(level), "count": counts[level]}
+            for level in sorted(counts, reverse=True)]
+
+    median = None
+    if categories:
+        ordered = sorted(categories)
+        middle = ordered[len(ordered) // 2]
+        median = {"level": middle, "name": name_of(middle)}
+
+    return {
+        "as_of": _as_of(newest),
+        "population": payload.get("population"),
+        "counted": len(categories),
+        "soulless": payload.get("soulless") or 0,
+        "categories": rows,
+        "median": median,
+        "above": sum(1 for c in categories if c > _CONTENT_CATEGORY),
+        "at": sum(1 for c in categories if c == _CONTENT_CATEGORY),
+        "below": sum(1 for c in categories if c < _CONTENT_CATEGORY),
+        "cutoffs": cutoffs,
+    }
+
+
+def build_depths(events):
+    """Where the fort spends its days, level by level.
+
+    The one census here that ACCUMULATES rather than taking the newest. Every
+    other state view answers "what is standing now", where a later sweep
+    supersedes an earlier one. This answers "where does the fort happen",
+    which is a question about elapsed time, so every sighting a log holds
+    counts and the totals grow with the fort's life.
+
+    Which is why nothing here divides by a fixed number of samples. A flush
+    is usually twelve passes but a session-end flush writes whatever it had,
+    so `present` is summed and shares are taken against the total -- an
+    average over an assumed divisor would quietly overstate every level in
+    the last partial day of every sitting.
+
+    Returns a dict:
+        as_of       the newest flush, {"year", "season", "tick"}
+        first/last_year  the span these sightings cover
+        samples     total sampling passes across the log
+        sightings   total citizen-sightings (the denominator for `share`)
+        levels      one row per z, most-visited first:
+                      z, present, working, outside, share, working_share,
+                      recent_present, recent_share, depth
+        surface_z   the level the fort's open-air traffic is on, or None
+        recent_year the year `recent_*` covers
+        recent_sightings  its total, so a display can decline to show a
+                    column built on two days of data
+
+    `depth` is levels below `surface_z`, and is None for every level when no
+    citizen has ever been seen under open sky. There is no surface field in
+    DF and no DFHack call for one -- it is derived from the `outside` tile bit
+    or it is not claimed.
+    """
+    empty = {"as_of": None, "first_year": None, "last_year": None,
+             "samples": 0, "sightings": 0, "levels": [], "surface_z": None,
+             "recent_year": None, "recent_sightings": 0,
+             "elevation_offset": None, "open_air_low": None,
+             "open_air_high": None}
+    if events is None or getattr(events, "empty", True):
+        return empty
+
+    records = events.to_dict("records")
+    rows = [row for row in records
+            if row.get("event_type") == "level_activity"
+            and isinstance(row.get("payload"), dict)]
+    if not rows:
+        return empty
+
+    # The offset comes from the terrain survey, which is the only event that
+    # records where the map sits in the world. Read here rather than passed in
+    # so every caller gets elevations without having to know they need to.
+    survey = _newest_of(records, "fort_terrain")
+    offset = _elevation_offset(survey["payload"]) if survey is not None else None
+
+    years = [row.get("year") for row in rows if row.get("year") is not None]
+    recent_year = max(years) if years else None
+
+    totals, samples, newest = {}, 0, None
+    for row in rows:
+        payload = row["payload"]
+        samples += payload.get("samples") or 0
+        if newest is None or row.get("absolute_tick") >= newest.get("absolute_tick"):
+            newest = row
+        levels = payload.get("z")
+        if not isinstance(levels, (list, tuple)):
+            continue
+        # Parallel arrays, so a short one is a truncated event rather than a
+        # reason to raise. zip stops at the shortest, which loses the tail of
+        # one flush instead of the whole census.
+        present = payload.get("present") or []
+        working = payload.get("working") or []
+        outside = payload.get("outside") or []
+        is_recent = recent_year is not None and row.get("year") == recent_year
+        for index, level in enumerate(levels):
+            if index >= len(present):
+                break
+            entry = totals.setdefault(int(level), {
+                "z": int(level), "present": 0, "working": 0, "outside": 0,
+                "recent_present": 0})
+            entry["present"] += int(present[index])
+            if index < len(working):
+                entry["working"] += int(working[index])
+            if index < len(outside):
+                entry["outside"] += int(outside[index])
+            if is_recent:
+                entry["recent_present"] += int(present[index])
+
+    if not totals:
+        return dict(empty, as_of=_as_of(newest), samples=samples)
+
+    sightings = sum(entry["present"] for entry in totals.values())
+    recent_sightings = sum(entry["recent_present"] for entry in totals.values())
+
+    # The surface is the level with the MOST open-air sightings, not the
+    # highest one with any. A dwarf who climbs a hill once puts a sighting on
+    # a level nobody works, and taking the maximum would then measure every
+    # depth from the top of that hill. The mode measures from where the
+    # fort's traffic actually meets the sky.
+    outdoor = [entry for entry in totals.values() if entry["outside"] > 0]
+    surface_z = max(outdoor, key=lambda e: e["outside"])["z"] if outdoor else None
+
+    levels = []
+    for entry in totals.values():
+        row = dict(entry)
+        # The number the player's own screen shows, or None where the log
+        # cannot say. NEVER the raw z as a stand-in: a fort panel whose level
+        # numbers silently disagree with the game is worse than one that
+        # admits it does not know, because the reader has no way to tell.
+        row["elevation"] = None if offset is None else entry["z"] + offset
+        row["share"] = entry["present"] / sightings if sightings else None
+        row["working_share"] = (entry["working"] / entry["present"]
+                                if entry["present"] else None)
+        row["recent_share"] = (entry["recent_present"] / recent_sightings
+                               if recent_sightings else None)
+        row["depth"] = None if surface_z is None else surface_z - entry["z"]
+        levels.append(row)
+
+    # Most-visited first: the question this answers is "which levels see the
+    # most activity", so the ranking is the answer and the display should not
+    # have to re-derive it. Ties break by depth, deepest last, so the order is
+    # deterministic across runs rather than dependent on dict insertion.
+    levels.sort(key=lambda r: (-r["present"], -r["z"]))
+
+    # Where anyone has stood under open sky, as an elevation range. Replaces
+    # depth-below-a-derived-surface as the section's spatial cue once real
+    # elevations are available: DF's own numbers carry the depth information
+    # already (13 against -106 needs no annotation), and the derived surface
+    # was chosen by dwarf behaviour and could therefore MOVE between sittings,
+    # silently renumbering every row.
+    #
+    # A level counts as open air when it holds at least a tenth of what the
+    # most-open level holds — the same RELATIVE rule the display's bars use,
+    # rather than a share of the total. Measured against a 1%-of-total rule
+    # first, which let a mountain peak through (8 sightings, one dwarf
+    # climbing) and reported "open sky at elevation 9 up to 41" for a fort
+    # whose sky access really spans 10 to 13.
+    busiest_outside = max((e["outside"] for e in totals.values()), default=0)
+    open_air = [entry for entry in totals.values()
+                if entry["outside"] > 0
+                and entry["outside"] >= 0.1 * busiest_outside]
+    open_elevations = [e["z"] + offset for e in open_air] if offset is not None else []
+
+    return {
+        "as_of": _as_of(newest),
+        "first_year": min(years) if years else None,
+        "last_year": recent_year,
+        "samples": samples,
+        "sightings": sightings,
+        "levels": levels,
+        "elevation_offset": offset,
+        "open_air_low": min(open_elevations) if open_elevations else None,
+        "open_air_high": max(open_elevations) if open_elevations else None,
+        "surface_z": surface_z,
+        "recent_year": recent_year,
+        "recent_sightings": recent_sightings,
+    }
+
+
+def build_overview(events):
+    """The fort at a glance: who it is, where it stands, and how it is.
+
+    A container rather than a fourth census -- it holds `build_terrain` and
+    `build_spirits` plus the two facts that need no sweep at all: the fort's
+    identity, and its population history, which `population_change` has been
+    recording since phase 2.
+
+    The Estate half of the Overview is NOT here. Those numbers belong to the
+    cemetery and the museum, which already compute them and already carry
+    their own census dates; recomputing them here would create a second
+    source that can disagree with the section it summarises.
+
+    Population deliberately reads BOTH sources. `population_change` fires
+    only on change, so after a quiet winter its newest row can be a season
+    old, while `citizen_census` fires daily. Whichever is newer wins; they
+    cannot disagree at equal age because both count
+    `dfhack.units.getCitizens()`.
+    """
+    empty = {"identity": {}, "first_year": None, "last_year": None,
+             "population": None, "population_as_of": None, "peak": None,
+             "peak_year": None, "low": None, "low_year": None,
+             "terrain": build_terrain(events), "spirits": build_spirits(events)}
+    if events is None or getattr(events, "empty", True):
+        return empty
+
+    rows = events.to_dict("records")
+    started = _newest_of(rows, "session_started")
+    census = _newest_of(rows, "citizen_census")
+
+    years = [row.get("year") for row in rows if row.get("year") is not None]
+
+    population, population_as_of = None, None
+    peak = peak_year = low = low_year = None
+    for row in rows:
+        if row.get("event_type") != "population_change":
+            continue
+        payload = row.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        count = payload.get("population")
+        if count is None or str(count) == "nan":
+            continue
+        count = int(count)
+        if peak is None or count > peak:
+            peak, peak_year = count, row.get("year")
+        if low is None or count < low:
+            low, low_year = count, row.get("year")
+        if (population_as_of is None
+                or row.get("absolute_tick") >= population_as_of["tick"]):
+            population, population_as_of = count, _as_of(row)
+
+    if census is not None:
+        counted = census["payload"].get("population")
+        newer = (population_as_of is None
+                 or census.get("absolute_tick") >= population_as_of["tick"])
+        if counted is not None and str(counted) != "nan" and newer:
+            population, population_as_of = int(counted), _as_of(census)
+
+    return {
+        "identity": dict(started["payload"]) if started is not None else {},
+        "first_year": min(years) if years else None,
+        "last_year": max(years) if years else None,
+        "population": population,
+        "population_as_of": population_as_of,
+        "peak": peak,
+        "peak_year": peak_year,
+        "low": low,
+        "low_year": low_year,
+        "terrain": build_terrain(events),
+        "spirits": build_spirits(events),
+    }
+
+
 def build_unit_names(events):
     """`unit_id` -> readable name, from whatever events carry both.
 

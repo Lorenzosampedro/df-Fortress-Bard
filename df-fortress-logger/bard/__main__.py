@@ -51,8 +51,9 @@ def main(argv=None):
     )
     parser.add_argument(
         "--fort", action="store_true",
-        help="print the State of the fort view (the cemetery and the "
-             "museum) instead of the session's liner notes",
+        help="print the State of the fort view (the overview, the depths, "
+             "the cemetery and the museum) instead of the session's liner "
+             "notes",
     )
     parser.add_argument(
         "--unremembered", action="store_true",
@@ -120,13 +121,18 @@ def _print_fort_state(log_path, unremembered=False):
     so the split would cost the reader a section rather than saving them a
     scroll.
     """
-    from analysis.ingest import build_cemetery, build_museum, load_timeline
+    from analysis.ingest import (
+        build_cemetery, build_depths, build_museum, build_overview,
+        load_timeline,
+    )
     from bard import fort_state
 
     label, files = _source_for(log_path)
     timeline = load_timeline(files, include_abandoned=unremembered)
-    print(fort_state.render(build_cemetery(timeline), label,
-                            build_museum(timeline)))
+    cemetery = build_cemetery(timeline)
+    museum = build_museum(timeline)
+    print(fort_state.render(cemetery, label, museum,
+                            build_overview(timeline), build_depths(timeline)))
     return 0
 
 

@@ -309,6 +309,19 @@ EVENT_PARSERS = {
     "artifact_image": _flatten,
     "population_change": _flatten,
 
+    # Phase 16's censuses of current state. Like memorial_slab and
+    # artifact_image these describe what the fort IS, not what happened in
+    # it, and all three carry LIST-valued fields -- `regions` is a list of
+    # dicts, and citizen_census/level_activity use parallel arrays because
+    # json.lua turns a numeric-keyed table into a JSON array (GOTCHAS). They
+    # are flattened like everything else and read by build_terrain /
+    # build_spirits / build_depths, never narrated: bard/curate.py lists them
+    # in DATA_EVENTS so a fort's headline event count doesn't grow by two a
+    # day for bookkeeping nobody reads.
+    "fort_terrain": _flatten,
+    "citizen_census": _flatten,
+    "level_activity": _flatten,
+
     # Not a thing that happened in the fort -- a bookkeeping event carrying
     # the unit_id -> report_ids mapping the Lua script reads out of live DF
     # memory on a timer (see fortress-logger.lua, "Combat report

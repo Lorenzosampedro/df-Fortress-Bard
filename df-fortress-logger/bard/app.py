@@ -31,7 +31,9 @@ from analysis.ingest import (
     build_artifact_commemoration_reads,
     build_artifact_scene_reads,
     build_cemetery,
+    build_depths,
     build_museum,
+    build_overview,
     build_report_attribution,
     build_survival_table,
     build_unit_names,
@@ -191,7 +193,8 @@ class BardApp(App):
         border: round #7a6a4f;
     }
 
-    #liner-notes, #fort-cemetery, #fort-museum {
+    #liner-notes, #fort-overview, #fort-depths, #fort-cemetery,
+    #fort-museum {
         padding: 1 2;
         color: #d8c9a3;
     }
@@ -255,6 +258,8 @@ class BardApp(App):
         self.survival = None
         self.cemetery = {}
         self.museum = {}
+        self.overview = {}
+        self.depths = {}
         self.later_reads = {}
         self.current_text = ""
 
@@ -301,6 +306,17 @@ class BardApp(App):
                 # under one "as of" would have made one of the dates a lie.
                 with TabPane("State of the fort", id="tab-state"):
                     with TabbedContent(id="state-tabs"):
+                        # Overview leads: it is the only section that answers
+                        # "how is my fort" in one screen, and the only one
+                        # that points at the others (its Estate block prints
+                        # the cemetery's and the museum's own numbers rather
+                        # than recomputing them).
+                        with TabPane("Overview", id="tab-overview"):
+                            with VerticalScroll(id="overview-scroll"):
+                                yield Static(id="fort-overview")
+                        with TabPane("The Depths", id="tab-depths"):
+                            with VerticalScroll(id="depths-scroll"):
+                                yield Static(id="fort-depths")
                         with TabPane("The Cemetery", id="tab-cemetery"):
                             with VerticalScroll(id="cemetery-scroll"):
                                 yield Static(id="fort-cemetery")
@@ -367,6 +383,12 @@ class BardApp(App):
             # establish it are spread across every sitting that ever ran.
             self.cemetery = build_cemetery(timeline)
             self.museum = build_museum(timeline)
+            # Same reasoning again, with one difference worth noting: the
+            # Depths ACCUMULATES across sittings where the other three take
+            # the newest sweep. "Where does this fort happen" is a question
+            # about elapsed time, so every sighting the log holds counts.
+            self.overview = build_overview(timeline)
+            self.depths = build_depths(timeline)
             self.dataframes = load_sessions(
                 files, include_abandoned=self.unremembered)
             self.survival = build_survival_table(
@@ -446,6 +468,13 @@ class BardApp(App):
         # tombstone's epitaph and an artifact's engraving are both DF's,
         # verbatim.
         label = self.source["label"]
+        self.query_one("#fort-overview", Static).update(
+            Text(fort_state_module.render_overview_page(
+                self.overview, label, self.cemetery, self.museum))
+        )
+        self.query_one("#fort-depths", Static).update(
+            Text(fort_state_module.render_depths_page(self.depths, label))
+        )
         self.query_one("#fort-cemetery", Static).update(
             Text(fort_state_module.render_cemetery_page(self.cemetery, label))
         )
@@ -490,6 +519,8 @@ class BardApp(App):
     # which one of those is open. See _focus_pane.
     _PANE_FOCUS = {
         "tab-data": "#charts",
+        "tab-overview": "#overview-scroll",
+        "tab-depths": "#depths-scroll",
         "tab-cemetery": "#cemetery-scroll",
         "tab-museum": "#museum-scroll",
     }
@@ -516,7 +547,7 @@ class BardApp(App):
             active = self.query_one("#state-tabs", TabbedContent).active
             # `active` is empty until the nested tabs have mounted, which is
             # the case on the very first activation.
-            pane_id = active or "tab-cemetery"
+            pane_id = active or "tab-overview"
         self.query_one(self._PANE_FOCUS.get(pane_id, "#sessions")).focus()
 
     # -- actions ---------------------------------------------------

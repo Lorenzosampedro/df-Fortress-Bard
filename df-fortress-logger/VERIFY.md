@@ -717,6 +717,112 @@ whose elements say only `['the dwarves']`. See GOTCHAS.
       work with SEVERAL engravings (the Boredommiles coat has five), or does
       it read as floating between them?
 
+## Phase 16 — the Overview and the Depths (VERIFIED 2026-08-11)
+
+**All four checks PASS on the first sitting.** What the numbers settled:
+
+| check | reading |
+| --- | --- |
+| terrain surveyed | 1 region, captioned `Temperate Conifer Forest`, named `The Skinny Jungle` |
+| citizens censused | 5 censuses, 60 citizens, stress −100,000 … +97,540 |
+| levels sampled | 5 flushes, 141 levels touched, 345 open-air sightings |
+| sampling is cheap | **0.27 ms per pass** over 60 passes |
+
+Both genuinely uncertain calls resolved on the first try:
+`df.biome_type.attrs[id].caption` returns the readable string, and
+`region_map_entry.region_id` does index `world_data.regions` correctly. The
+cost is settled too — 0.27 ms × 12 passes is ~3.2 ms per in-game day, in the
+same range as the report snapshot's 5.17, and 60 passes over 5 flushes
+confirms the 100-tick timer fires exactly 12 times per flush.
+
+**And the run found a bug no check could have.** Temperature rendered as
+**"-5528 °C on average"**: `region_map_entry.temperature` is a 0-100 worldgen
+slider, not Urists, despite its own df-structures comment saying otherwise.
+See GOTCHAS. Fixed; it now prints `temperature 49` alongside its siblings.
+
+**And a second bug, reported by the player rather than by any check: the
+level numbers were not the game's.** The Depths called the busiest level
+**142**; the fort's own screen calls it **13**. `unit.pos.z` is a raw map
+index, DF's UI shows `z + region_z - 100`, and `region_z` was not being
+logged, so the offset (−129 here) was unrecoverable. Fixed in
+`LOGGER_VERSION 17`; see GOTCHAS. It also retired the surface-datum question
+below — DF's own elevations carry depth, so nothing derives a surface any
+more.
+
+## Phase 17 — levels carry elevations (NEW, unrun)
+
+One field, one check, and the reason it needs a playtest at all is that
+`region_z` has never been read by this project.
+
+- [ ] **`LOGGER_VERSION` reads 17.**
+- [ ] `Phase 17 — levels carry elevations` **PASS**, and the detail line
+      states the offset — it prints what raw z 142 converts to, so you can
+      check it against your own screen in one glance.
+- [ ] **Then read the Depths and confirm the top row is the level you know
+      your fort by.** That is the whole check. A constant offset across a
+      whole table is close to invisible: the shape, the ranking and the
+      percentages all stay correct, and the only symptom is that the number
+      you recognise is missing.
+
+### The original checklist, kept
+
+
+
+**Three new censuses, none of which has ever executed.** Same exposure as
+phase 15 and one step worse: this phase adds a **second timer**, firing
+twelve times an in-game day, and a timer that misbehaves costs frames rather
+than data. The Python half is measured (437 tests, and the whole view was
+read end to end against a synthesised census over the real fort) but that
+only proves Python renders the shape it was *told* to expect.
+
+**What it adds.** `fort_terrain` (once per session: the map's size and the
+world regions under it, biomes resolved to captions), `citizen_census` (once
+an in-game day: every citizen's raw stress, plus DFHack's own cutoffs),
+`level_activity` (twelve passes an in-game day, flushed as one event: where
+citizens were, how many held a job, how many stood under open sky).
+
+- [ ] **`LOGGER_VERSION` now reads 16.** First thing to confirm — the
+      verifier prints it on the vintage line, and all four phase-16 checks
+      SKIP as "predates phase 16" if DFHack loaded a cached old file.
+- [ ] **Watch the console on the first sweep.** Two lines are printed
+      unconditionally, once per session, and they are the only positive
+      evidence the new code ran at all:
+      `first sweep N ms (... N regions surveyed, N citizens censused)` and
+      `level sampling N.NN ms per pass`. A threshold-gated print cannot
+      distinguish "fast" from "never executed" — see GOTCHAS.
+- [ ] `Phase 16 — sampling is cheap` **PASS, and read the number.** The
+      prediction in `plan.md` was under 2 ms per pass against a ~10 ms frame
+      budget; the Lua logs `sample_ms` so this is graded rather than assumed.
+      **If it FAILs, raise `LEVEL_SAMPLE_TICKS`** (fewer passes a day) before
+      touching anything else.
+- [ ] `Phase 16 — levels sampled 12x/day` **PASS.** The check that matters
+      most, because its failure mode is invisible: if `samples` is 1 the new
+      timer never fired and the daily sweep sampled alone, which still
+      produces a full, plausible table — biased to whatever time of day that
+      sweep happens to land on, forever, with nothing in the output to show
+      it. A SKIP means nobody was seen outdoors; **send a dwarf above ground**
+      and re-run, or every depth label in the section stays absent.
+- [ ] `Phase 16 — terrain surveyed` **PASS with a caption**, e.g.
+      `'Temperate Freshwater Marsh'`. **The riskiest call in the phase is
+      `df.biome_type.attrs[id].caption`** — it is the one lookup here with no
+      precedent anywhere in this project (`df.skill_rating.attrs[...].caption`
+      in DFHack's own `orders.lua` is the pattern it copies). If it is wrong
+      the Overview *silently* declines to write its biome sentence and prints
+      the enum key on the data line instead, which is deliberate and which
+      you would never notice. The check is what notices.
+- [ ] **A SKIP with "no region NAME resolved" is the second thing to look
+      at.** `region_map_entry.region_id` is an INDEX into
+      `world_data.regions` rather than a findable id (world_region declares
+      no key-field), so the lookup verifies `region.index == region_id` and
+      falls back to a linear search. If both miss, the region is real and
+      unnamed.
+- [ ] **Read the Overview, don't just grade it** (`python -m bard --fort`, or
+      the third tab). Specifically: does the biome sentence read as a place
+      or as a field dump, and does "N in the middle — X above Content, Y
+      below it" match what DF's own citizens screen says about the fort?
+- [ ] **Save, autosave and save-as** — still outstanding from phase 6 and
+      cheap to fold into the same sitting.
+
 ## Phase 7 — announcements
 
 **Verified**, kept for regression. Re-confirmed at real scale on the third

@@ -141,7 +141,8 @@ def vintage(rows):
         return {"phase8": version >= 8, "phase9": version >= 9,
                 "phase10": version >= 10, "phase11": version >= 11,
                 "phase12": version >= 12, "phase13": version >= 13,
-                "phase15": version >= 15,
+                "phase15": version >= 15, "phase16": version >= 16,
+                "phase17": version >= 17,
                 "version": version}
 
     deaths = of_type(rows, "unit_death")
@@ -162,7 +163,7 @@ def vintage(rows):
     # Pre-stamp logs are by definition older than phase 10.
     return {"phase8": phase8, "phase9": phase9, "phase10": False,
             "phase11": False, "phase12": False, "phase13": False,
-            "phase15": False,
+            "phase15": False, "phase16": False, "phase17": False,
             "version": None}
 
 
@@ -894,6 +895,191 @@ def check_cause_source(rows, ctx):
     return SKIP, f"only unit_counter so far: {dict(counts)} — fallback unproven, not disproven"
 
 
+# ------------------------------------------------------------------
+# Phase 16 -- the three censuses. All of this Lua has never executed, which is
+# what these four checks are for. Each is written so that the failure mode it
+# guards against cannot masquerade as an empty fort: a census that never ran
+# and a census that ran and found nothing must not report the same thing.
+# ------------------------------------------------------------------
+
+def check_terrain_survey(rows, ctx):
+    """One survey per session, with a READABLE biome, not an enum key.
+
+    The caption comes from `df.biome_type.attrs[id].caption`, and that `attrs`
+    table is the one call in this phase with no precedent in this project -- if
+    it is wrong, `biome_type` is absent while `biome` (the enum key) is
+    present, and the Overview silently declines to write its sentence. That
+    degradation is deliberate, and it is invisible in the output, so it has to
+    be visible here.
+    """
+    stale = _stale(ctx.get("phase16"), "phase 16's terrain survey")
+    if stale:
+        return stale
+    surveys = of_type(rows, "fort_terrain")
+    if not surveys:
+        return FAIL, ("no fort_terrain -- the survey runs on the first daily "
+                      "sweep, so a session over one in-game day should have "
+                      "exactly one")
+    regions = [r for s in surveys for r in (s.get("regions") or [])]
+    if not regions:
+        return FAIL, (f"{len(surveys)} surveys, none naming a region -- "
+                      "getTileBiomeRgn resolved nothing at any sampled z")
+    captioned = [r for r in regions if r.get("biome_type")]
+    named = [r for r in regions
+             if r.get("region_english") or r.get("region_name")]
+    if not captioned:
+        return FAIL, (f"{len(regions)} regions, none with a caption -- "
+                      "df.biome_type.attrs[id].caption is not resolving, so "
+                      "the Overview cannot name the biome")
+    detail = (f"{len(surveys)} survey(s), {len(regions)} region(s), "
+              f"{len(captioned)} captioned e.g. {captioned[0]['biome_type']!r}")
+    if not named:
+        return SKIP, (detail + " -- but no region NAME resolved; the "
+                      "world_region index lookup may be wrong")
+    return PASS, (detail
+                  + f", {len(named)} named e.g. {named[0].get('region_english')!r}")
+
+
+def check_citizen_census(rows, ctx):
+    """Stress is logged raw, on DFHack's own scale, and agrees with the count.
+
+    Two things count `dfhack.units.getCitizens()` -- this census and
+    `population_change` -- so a disagreement means one of them is reading
+    something else.
+
+    The cutoffs are checked for SEVEN descending numbers starting at 50000,
+    because `getStressCutoffs` returns a 0-BASED table and json.lua encodes
+    numeric keys as an array (GOTCHAS): a six-element or shifted array is that
+    gotcha's signature, and it would misfile every dwarf by one band while
+    raising nothing anywhere.
+    """
+    stale = _stale(ctx.get("phase16"), "phase 16's citizen census")
+    if stale:
+        return stale
+    censuses = of_type(rows, "citizen_census")
+    if not censuses:
+        return FAIL, ("no citizen_census -- it rides the daily sweep, so a "
+                      "session over one in-game day should have one per day")
+    newest = censuses[-1]
+    cutoffs = newest.get("stress_cutoffs")
+    if not isinstance(cutoffs, list) or len(cutoffs) != 7:
+        return FAIL, (f"stress_cutoffs is {cutoffs!r} -- expected 7 descending "
+                      "ints; a short array means the 0-based table shifted on "
+                      "the way through json.lua")
+    if cutoffs != sorted(cutoffs, reverse=True) or cutoffs[0] != 50000:
+        return FAIL, f"stress_cutoffs is {cutoffs!r} -- not DFHack's own scale"
+    stress = newest.get("stress") or []
+    population = newest.get("population")
+    soulless = newest.get("soulless") or 0
+    if population is None:
+        return FAIL, "citizen_census carries no population"
+    if len(stress) + soulless != population:
+        return FAIL, (f"{len(stress)} stress values + {soulless} soulless != "
+                      f"population {population} -- the arrays and the count "
+                      "disagree about who is a citizen")
+    pops = [p.get("population") for p in of_type(rows, "population_change")
+            if p.get("population") is not None]
+    if pops and abs(pops[-1] - population) > 5:
+        return FAIL, (f"census says {population} citizens, population_change "
+                      f"last said {pops[-1]} -- two readings of getCitizens "
+                      "should not diverge like that")
+    if not stress:
+        return SKIP, (f"{len(censuses)} censuses, but no citizen had a soul "
+                      "to read")
+    return PASS, (f"{len(censuses)} censuses, {population} citizens, stress "
+                  f"{min(stress)}..{max(stress)}")
+
+
+def check_level_activity(rows, ctx):
+    """The sampler fired more than once a day, and something found the sky.
+
+    `samples` is the whole point. If it is 1, the new 100-tick timer never ran
+    and the daily sweep is sampling alone -- which still produces a
+    plausible-looking table, biased to whatever time of day that sweep falls
+    on, with nothing in the output to show it.
+
+    `outside` is the other half: without one open-air sighting there is no
+    surface, so every depth label in the section is absent.
+    """
+    stale = _stale(ctx.get("phase16"), "phase 16's level sampling")
+    if stale:
+        return stale
+    flushes = of_type(rows, "level_activity")
+    if not flushes:
+        return FAIL, ("no level_activity -- the sampler flushes every 12 "
+                      "passes (about one in-game day) and again at session end")
+    full = [f for f in flushes if (f.get("samples") or 0) >= 12]
+    if not full:
+        best = max((f.get("samples") or 0) for f in flushes)
+        return FAIL, (f"{len(flushes)} flushes, none with 12 passes (best "
+                      f"{best}) -- the 100-tick timer is not running, so this "
+                      "is a once-a-day sample biased to one time of day")
+    outside = sum(sum(f.get("outside") or []) for f in flushes)
+    levels = {z for f in flushes for z in (f.get("z") or [])}
+    if not outside:
+        return SKIP, (f"{len(flushes)} flushes over {len(levels)} levels, but "
+                      "nobody was seen under open sky -- no depth can be "
+                      "labelled; send a dwarf outdoors and re-run")
+    return PASS, (f"{len(flushes)} flushes, {len(levels)} levels, {outside} "
+                  "open-air sightings")
+
+
+def check_level_sampling_is_cheap(rows, ctx):
+    """The cost of the one thing here that runs twelve times an in-game day.
+
+    plan.md predicted "under 2 ms per pass", and a prediction is not a number.
+    The Lua writes `sample_ms` per flush precisely so this can be graded
+    rather than assumed -- the same lesson as the artifact sweep's
+    unconditional first-sweep print (GOTCHAS: an instrument that can only ever
+    report "nothing" agrees with every hypothesis of absence).
+    """
+    stale = _stale(ctx.get("phase16"), "phase 16's level sampling")
+    if stale:
+        return stale
+    flushes = [f for f in of_type(rows, "level_activity")
+               if f.get("sample_ms") is not None]
+    if not flushes:
+        return SKIP, "no level_activity carrying sample_ms"
+    passes = sum(f.get("samples") or 0 for f in flushes)
+    if not passes:
+        return SKIP, "level_activity present but no passes counted"
+    per_pass = sum(f["sample_ms"] for f in flushes) / passes
+    if per_pass > 2:
+        return FAIL, (f"{per_pass:.2f} ms per pass, twelve times an in-game "
+                      "day, against a ~10 ms frame budget -- cut the rate or "
+                      "stop calling getCitizens once per pass")
+    return PASS, f"{per_pass:.2f} ms per pass over {passes} passes"
+
+
+def check_elevation_offset(rows, ctx):
+    """The survey carries `region_z`, so levels can be named as DF names them.
+
+    The bug this exists for: `unit.pos.z` is a raw map index and DF's UI shows
+    `z + region_z - 100` (DFHack prospector.cpp:654-655, aquifer.cpp:178-184).
+    Without `region_z` in the log the offset is unrecoverable, and the Depths
+    reported this fort's busiest level as 142 while the player's screen called
+    it 13 -- a whole-table constant offset, with every total correct and
+    nothing raised.
+
+    Graded rather than trusted because the failure is invisible in the output:
+    a raw index and an elevation are both just numbers, and only someone
+    looking at their own fort can tell which they are being shown.
+    """
+    stale = _stale(ctx.get("phase17"), "phase 17's elevation offset")
+    if stale:
+        return stale
+    surveys = of_type(rows, "fort_terrain")
+    if not surveys:
+        return SKIP, "no fort_terrain yet -- see the terrain check above"
+    with_z = [s for s in surveys if s.get("region_z") is not None]
+    if not with_z:
+        return FAIL, ("fort_terrain carries no region_z, so every level in the "
+                      "Depths is a raw map index the player has never seen")
+    offset = int(with_z[-1]["region_z"]) - 100
+    return PASS, (f"region_z {with_z[-1]['region_z']}, so elevation = z "
+                  f"{offset:+d} (raw z 142 would read as {142 + offset})")
+
+
 CHECKS = [
     ("Lua script ran at all",            check_script_ran),
     ("Phase 8 — UTF-8 on write",         check_utf8),
@@ -914,6 +1100,11 @@ CHECKS = [
     ("Phase 15 — enrichment is additive", check_commemoration_is_additive),
     ("Phase 9 — slaughter mark at death", check_slaughter_flag),
     ("Phase 9 — incident cause fallback", check_cause_source),
+    ("Phase 16 — terrain surveyed",       check_terrain_survey),
+    ("Phase 16 — citizens censused",      check_citizen_census),
+    ("Phase 16 — levels sampled 12x/day", check_level_activity),
+    ("Phase 16 — sampling is cheap",      check_level_sampling_is_cheap),
+    ("Phase 17 — levels carry elevations", check_elevation_offset),
 ]
 
 
@@ -922,7 +1113,28 @@ def newest_log(directory="logs/raw"):
     return max(found, key=os.path.getmtime) if found else None
 
 
+def _force_utf8_stdout():
+    """Windows consoles default to cp1252, which cannot encode the arrows and
+    accented DF names these details are full of.
+
+    Found the hard way: the phase-12 check's PASS detail contains `→`, so on a
+    real Windows console this script **raised UnicodeEncodeError partway down
+    its own report** — every check after phase 10 simply never printed, and
+    the traceback landed above the report in the scrollback where it read as
+    unrelated noise. A verifier that silently stops halfway is worse than no
+    verifier: the checks it never reached look like checks that passed.
+
+    Same call and same reasoning as `bard/__main__._force_utf8_stdout`, which
+    exists because ingest substitutes U+FFFD for DF's non-UTF-8 name bytes.
+    """
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass  # not a real stream (piped/captured) -- nothing to reconfigure
+
+
 def main(argv=None):
+    _force_utf8_stdout()
     argv = list(sys.argv[1:] if argv is None else argv)
     positional = [a for a in argv if not a.startswith("-")]
     path = positional[0] if positional else newest_log()
