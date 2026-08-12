@@ -12,6 +12,14 @@ different fort than the one you selected.
 
 Driven through textual's `run_test()` pilot. asyncio.run() rather than
 pytest-asyncio, which isn't a dependency and isn't worth adding for this.
+
+Every snapshot below waits on `app.workers` first. The fort is read by a
+thread worker now (so the UI paints while it loads), which means
+`pilot.pause()` returns while the charts are still being built -- without
+the wait, "before" is an empty pane and the accumulation check compares
+nothing to something and passes for the wrong reason. This is a real
+property of the app, not test scaffolding: the charts are the LAST stage of
+the load, so anything asserting on them has to let the load finish.
 """
 
 import asyncio
@@ -55,14 +63,16 @@ def run_switch(log_dir, first_log):
     async def drive():
         app = BardApp(first_log)
         async with app.run_test() as pilot:
-            await pilot.pause()
 
-            def snapshot():
+            async def settled():
+                """Wait out the staged load, then read the charts."""
+                await app.workers.wait_for_complete()
+                await pilot.pause()
                 return [(p._chart.title,
                          sum(p._chart.values) if getattr(p._chart, "values", None) else None)
                         for p in app.query(ChartPanel)]
 
-            before = snapshot()
+            before = await settled()
             before_label = app.source["label"]
 
             start = next(i for i, s in enumerate(app.sources)
@@ -76,7 +86,7 @@ def run_switch(log_dir, first_log):
             await pilot.press("enter")
             await pilot.pause()
 
-            return before, before_label, snapshot(), app.source["label"]
+            return before, before_label, await settled(), app.source["label"]
 
     return asyncio.run(drive())
 

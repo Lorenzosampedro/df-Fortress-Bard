@@ -91,6 +91,14 @@ survival = build_survival_table(dfs["arrivals"], dfs["deaths"])
   only need it directly if you're resolving a bare id yourself (a
   `killer_race`, say). Returns `{}` when there's no dump, which is the
   normal case for current logs.
+- `load_fort` — both views at once, reading each log file exactly once:
+  `{"timeline": ..., "dataframes": ...}`, each identical to what the
+  standalone loader returns. `load_timeline` and `load_sessions` each decode,
+  tag, sort and de-duplicate the whole log for themselves, so a caller that
+  wants both (the Bard does — the account needs the timeline, the charts need
+  the frames) otherwise pays for two full parses, about a second each on a
+  19 MB fort. Use the standalone loaders in a notebook where you only want
+  one view; use this when you want both.
 - `build_survival_table` — one row per unit with `duration` and `observed`,
   which is what `lifelines` actually needs. **Don't fit survival curves to
   `dfs["deaths"]` directly**: it contains only units that died, so it

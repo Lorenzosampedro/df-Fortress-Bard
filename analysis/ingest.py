@@ -727,8 +727,17 @@ def load_timeline(path, include_abandoned=False):
     """
     envelopes = _read_envelopes(_find_session_files(path),
                                 include_abandoned=include_abandoned)
-    creature_names = load_creature_names(path)
-    creature_plurals = load_creature_names(path, form="name_plural")
+    return _timeline_from(envelopes, load_creature_names(path),
+                          load_creature_names(path, form="name_plural"))
+
+
+def _timeline_from(envelopes, creature_names, creature_plurals):
+    """load_timeline's second half: envelopes -> the timeline frame.
+
+    Split out so `load_fort` can build both views from one parse. Note this
+    MUTATES each envelope's payload (see _backfill_payload_names), which is
+    why load_fort builds the per-type frames before calling it.
+    """
     rows = [
         {
             "tick": e["tick"],
@@ -759,6 +768,31 @@ def load_timeline(path, include_abandoned=False):
     # Stable sort: events logged at the same tick keep their file order,
     # which is the order the game actually fired them.
     return timeline.sort_values("absolute_tick", kind="stable").reset_index(drop=True)
+
+
+def _records_of(events, *event_types):
+    """The timeline's rows as dicts, narrowed to the event types asked for.
+
+    Every census and index below wants a handful of event types out of the
+    ~28 a log holds, but `DataFrame.to_dict("records")` costs time
+    proportional to the WHOLE frame -- it boxes every cell of every row
+    through pandas' `maybe_box_native`. On a real 88,000-event fort (78% of
+    it combat chatter) that was ~0.5s per call, and eight builders each paid
+    it in full to reach between 3 and 300 rows: `build_depths` converted
+    88,284 rows to find 35 `level_activity` events, and one open of the app
+    did that ten times over.
+
+    Filtering the frame first yields the same rows in the same order for
+    ~500x less work. Order is preserved because the timeline is already
+    sorted by `absolute_tick` and boolean masking is stable.
+
+    Callers must name every type they read. Narrowing to too few is a
+    silent wrong answer rather than an error, so the type list belongs
+    right next to the loop that tests `event_type`, not in a shared table.
+    """
+    if events is None or getattr(events, "empty", True):
+        return []
+    return events[events["event_type"].isin(event_types)].to_dict("records")
 
 
 def build_report_attribution(events):
@@ -820,17 +854,13 @@ def build_artifact_scene_reads(events):
     printed the fort's whole back catalogue of engravings, and would have
     reprinted the same block at the top of every session from then on.
 
-    Ticks, not row identity, because `events.to_dict("records")` builds fresh
-    dicts on every call and the same row is not the same object twice.
+    Ticks, not row identity, because `_records_of` builds fresh dicts on
+    every call and the same row is not the same object twice.
     Unresolved rows are ignored outright -- a placeholder written at creation
     time must not be mistaken for the reading.
     """
     first = {}
-    if events is None or getattr(events, "empty", True):
-        return first
-    for row in events.to_dict("records"):
-        if row.get("event_type") != "artifact_image":
-            continue
+    for row in _records_of(events, "artifact_image"):
         payload = row.get("payload")
         if not isinstance(payload, dict) or not payload.get("resolved"):
             continue
@@ -864,11 +894,7 @@ def build_artifact_commemoration_reads(events):
     and announcing them twice would be the back-catalogue bug in miniature.
     """
     first, first_enriched = {}, {}
-    if events is None or getattr(events, "empty", True):
-        return {}
-    for row in events.to_dict("records"):
-        if row.get("event_type") != "artifact_image":
-            continue
+    for row in _records_of(events, "artifact_image"):
         payload = row.get("payload")
         if not isinstance(payload, dict) or not payload.get("resolved"):
             continue
@@ -921,7 +947,9 @@ def build_cemetery(events):
     if events is None or getattr(events, "empty", True):
         return empty
 
-    rows = events.to_dict("records")
+    # Slabs are the cemetery itself; deaths supply what each one commemorates
+    # and arrivals supply the fort's race. Nothing else here is read.
+    rows = _records_of(events, "memorial_slab", "unit_death", "unit_arrival")
 
     # Newest row per building: the most recent sighting of that slab.
     latest = {}
@@ -1090,7 +1118,10 @@ def build_museum(events):
     if events is None or getattr(events, "empty", True):
         return empty
 
-    rows = events.to_dict("records")
+    # The two artifact streams are the collection; deaths and slabs are read
+    # only to name a dead maker and to link a scene back to a grave.
+    rows = _records_of(events, "artifact_creation", "artifact_image",
+                       "unit_death", "memorial_slab")
 
     # hf -> name, from the two streams that carry both. Only the dead are in
     # here (a death names its historical figure; a slab names its topic), so
@@ -1299,7 +1330,7 @@ def build_terrain(events):
     if events is None or getattr(events, "empty", True):
         return empty
 
-    newest = _newest_of(events.to_dict("records"), "fort_terrain")
+    newest = _newest_of(_records_of(events, "fort_terrain"), "fort_terrain")
     if newest is None:
         return empty
 
@@ -1420,7 +1451,7 @@ def build_spirits(events):
     if events is None or getattr(events, "empty", True):
         return empty
 
-    newest = _newest_of(events.to_dict("records"), "citizen_census")
+    newest = _newest_of(_records_of(events, "citizen_census"), "citizen_census")
     if newest is None:
         return empty
 
@@ -1512,7 +1543,9 @@ def build_depths(events):
     if events is None or getattr(events, "empty", True):
         return empty
 
-    records = events.to_dict("records")
+    # `fort_terrain` comes along because the elevation offset is read from
+    # the survey a few lines down, not passed in.
+    records = _records_of(events, "level_activity", "fort_terrain")
     rows = [row for row in records
             if row.get("event_type") == "level_activity"
             and isinstance(row.get("payload"), dict)]
@@ -1648,18 +1681,27 @@ def build_overview(events):
     cannot disagree at equal age because both count
     `dfhack.units.getCitizens()`.
     """
-    empty = {"identity": {}, "first_year": None, "last_year": None,
-             "population": None, "population_as_of": None, "peak": None,
-             "peak_year": None, "low": None, "low_year": None,
-             "terrain": build_terrain(events), "spirits": build_spirits(events)}
+    # Built inside the guard, not above it. As a module-level `empty` local
+    # it called build_terrain and build_spirits eagerly -- and since both are
+    # called again in the return below, every non-empty fort paid for two
+    # full censuses it then discarded. That was ~2 of this function's 2.6
+    # seconds on a real fort.
     if events is None or getattr(events, "empty", True):
-        return empty
+        return {"identity": {}, "first_year": None, "last_year": None,
+                "population": None, "population_as_of": None, "peak": None,
+                "peak_year": None, "low": None, "low_year": None,
+                "terrain": build_terrain(events),
+                "spirits": build_spirits(events)}
 
-    rows = events.to_dict("records")
+    rows = _records_of(events, "session_started", "citizen_census",
+                       "population_change")
     started = _newest_of(rows, "session_started")
     census = _newest_of(rows, "citizen_census")
 
-    years = [row.get("year") for row in rows if row.get("year") is not None]
+    # From the column rather than from `rows`: the fort's span is every event
+    # it ever logged, not just the three types read above. `.tolist()` on one
+    # int column is vectorized and costs nothing next to boxing 88,000 rows.
+    years = [year for year in events["year"].tolist() if year is not None]
 
     population, population_as_of = None, None
     peak = peak_year = low = low_year = None
@@ -1951,10 +1993,21 @@ def load_sessions(path, include_abandoned=False):
     """
     session_files = _find_session_files(path)
     envelopes = _read_envelopes(session_files, include_abandoned=include_abandoned)
+    return _dataframes_from(envelopes, load_creature_names(path),
+                            load_creature_names(path, form="name_plural"))
+
+
+def _dataframes_from(envelopes, creature_names, creature_plurals):
+    """load_sessions' second half: envelopes -> the per-event-type frames.
+
+    Split out for the same reason as `_timeline_from`, and it is the half
+    `load_fort` must run FIRST: `schema._flatten` copies each payload's top
+    level into its row, so running it before the timeline's in-place name
+    backfill keeps these frames byte-identical to a standalone
+    `load_sessions` call.
+    """
     dataframes = _build_event_dataframes(envelopes)
 
-    creature_names = load_creature_names(path)
-    creature_plurals = load_creature_names(path, form="name_plural")
     for event_type, frame in dataframes.items():
         dataframes[event_type] = _backfill_race_names(
             frame, creature_names, creature_plurals
@@ -1967,3 +2020,30 @@ def load_sessions(path, include_abandoned=False):
     dataframes["arrivals"] = arrivals
     dataframes["deaths"] = deaths
     return dataframes
+
+
+def load_fort(path, include_abandoned=False):
+    """Both views of one fort, reading the log files exactly once.
+
+    `load_timeline` (narrative) and `load_sessions` (analysis) each decode,
+    tag, sort and de-duplicate the whole log for themselves. Opening a fort
+    in the Bard needs both, so it paid that bill twice per open -- about a
+    second each on a real 19 MB fort, and again on every fort switch and
+    every press of `u`. Nothing about the two results differs by caller;
+    only the parse was duplicated.
+
+    Returns `{"timeline": DataFrame, "dataframes": {...}}`, each exactly what
+    the standalone loader returns. Both standalone loaders stay -- notebooks,
+    tests and `--text` want one view and shouldn't pay to build the other.
+
+    Order is load-bearing: the per-type frames are built before the timeline
+    because the timeline's name backfill mutates the payload dicts in place.
+    See `_dataframes_from`.
+    """
+    envelopes = _read_envelopes(_find_session_files(path),
+                                include_abandoned=include_abandoned)
+    creature_names = load_creature_names(path)
+    creature_plurals = load_creature_names(path, form="name_plural")
+    dataframes = _dataframes_from(envelopes, creature_names, creature_plurals)
+    timeline = _timeline_from(envelopes, creature_names, creature_plurals)
+    return {"timeline": timeline, "dataframes": dataframes}

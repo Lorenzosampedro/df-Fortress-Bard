@@ -40,6 +40,40 @@ timeline, which is worse than leaving them apart. A missing or corrupt
 manifest is ignored rather than fatal, and files it doesn't mention are
 still listed on their own.
 
+## Opening a big fort
+
+The app appears immediately and fills in as it reads, rather than waiting
+until everything is ready. On a real 8-file, 24.8 MB fort (88,284 events)
+the window is up in about 0.2s, the **Liner notes** — the tab you land on —
+are readable at ~2.7s, and the charts finish at ~4.9s. Before this it was
+13 seconds of blank terminal, with no way to tell a slow load from a hang.
+
+Each pane says what it is still waiting for, so the wait is legible:
+
+```
+  Dangledmines (years 113-116)
+
+  Reading 8 log files · 24.8 MB
+```
+
+then, once the read lands and the sittings list fills in on the left:
+
+```
+  ✓ 88,284 events · 28 sittings
+  Curating the latest sitting…
+```
+
+The charts come last on purpose — they cost the most (mostly importing
+`lifelines`) and they sit on a tab you haven't opened yet. Switching forts
+with `l`, or toggling `u`, reloads the same way, and starting a new load
+cancels one still in flight rather than letting the two race to paint.
+
+That event count is the whole log, while the list shows only the sittings
+worth reading: sittings holding nothing but their own start/end markers (a
+side effect of reloading the Lua script during development) are hidden, but
+their events still count toward the fort-wide **Data** and **State of the
+fort** tabs.
+
 **State of the fort** is the third tab, and the first view that describes
 what the fortress *is* rather than what happened to it. The logger is
 event-driven by design, so it captures change well and current state not at

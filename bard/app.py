@@ -18,7 +18,9 @@ looking at.
 from pathlib import Path
 
 from rich.text import Text
+from textual import work
 from textual.app import App, ComposeResult
+from textual.worker import get_current_worker
 from textual.containers import Horizontal, ScrollableContainer, VerticalScroll
 from textual.widgets import (
     Footer, Header, Label, ListItem, ListView, Static, TabbedContent, TabPane,
@@ -38,8 +40,7 @@ from analysis.ingest import (
     build_survival_table,
     build_unit_names,
     list_log_sources,
-    load_sessions,
-    load_timeline,
+    load_fort,
 )
 from bard import charts as charts_module
 from bard import curate as curate_module
@@ -52,6 +53,28 @@ OUTPUT_DIR = Path(__file__).resolve().parent.parent / "logs" / "bard"
 # Below this a plot stops being a plot: the axes and legend eat the columns
 # and the data has nowhere left to go.
 MIN_CHART_WIDTH = 80
+
+
+def _total_size(files):
+    """How much log this fort is, as a phrase.
+
+    Shown while loading because it is the one number that explains the wait
+    honestly -- a fort is slow to open because it is big, and "8 log files ·
+    24.8 MB" says that where a spinner says nothing. Missing files count as
+    nothing rather than raising: this is a caption, and failing to render it
+    must never be what stops a fort from loading.
+    """
+    total = 0
+    for path in files:
+        try:
+            total += Path(path).stat().st_size
+        except OSError:
+            pass
+    if total >= 1024 * 1024:
+        return f"{total / (1024 * 1024):.1f} MB"
+    if total >= 1024:
+        return f"{total / 1024:.0f} KB"
+    return f"{total} bytes"
 
 
 def chart_width(chart):
@@ -260,8 +283,12 @@ class BardApp(App):
         self.museum = {}
         self.overview = {}
         self.depths = {}
+        self.first_read = {}
         self.later_reads = {}
         self.current_text = ""
+        # False until the account's indexes are built. The sittings list is
+        # clickable before that, and a click renders one -- see _show_session.
+        self._indexes_ready = False
 
     def _source_for(self, log_path):
         """The source that owns `log_path`, or one wrapping it alone."""
@@ -357,70 +384,201 @@ class BardApp(App):
         )
 
     def _load_source(self):
-        """(Re)read whatever source is selected and rebuild both tabs."""
+        """(Re)read whatever source is selected and rebuild every tab.
+
+        Paints the waiting state, then hands the actual reading to a thread
+        worker. This used to do the whole load inline from `on_mount`, which
+        meant Textual could not paint even the header until every builder had
+        finished -- 13 seconds of black terminal on a real 25 MB fort, with no
+        way to tell a slow load from a hung one.
+
+        The worker is exclusive within the "load" group, so pressing `u`
+        twice, or switching forts while one is still loading, cancels the
+        load in flight instead of stacking two of them and letting whichever
+        finished last win.
+        """
+        self._paint_waiting()
+        self._load_worker(self.source, self.unremembered)
+
+    def _paint_waiting(self):
+        """The screen as it looks the instant a load starts.
+
+        Every pane says what it is waiting for, in its own words. A single
+        shared "Loading…" would be the same information the frozen screen
+        already gave, and the panes genuinely wait on different things --
+        the charts on `lifelines`, the census on its sweeps.
+        """
+        self.sub_title = self.source["label"]
+        if self.unremembered:
+            self.sub_title += "  ·  including unremembered history"
+
+        self.sessions = []
+        self.current_text = ""
+        self._indexes_ready = False
+        self.query_one("#sessions", ListView).clear()
+
         files = self.source["files"]
+        count = f"{len(files)} log file" + ("" if len(files) == 1 else "s")
+        self.query_one("#liner-notes", Static).update(Text(
+            f"{self.source['label']}\n\nReading {count} · {_total_size(files)}"
+        ))
+        for pane in ("#fort-overview", "#fort-depths", "#fort-cemetery",
+                     "#fort-museum"):
+            self.query_one(pane, Static).update(
+                Text("The fort's census is still being read…"))
+        charts = self.query_one("#charts", ScrollableContainer)
+        charts.remove_children()
+        charts.mount(Static("The fort's charts are still being built…"))
+
+    @work(thread=True, exclusive=True, group="load")
+    def _load_worker(self, source, unremembered):
+        """Read the fort in stages, painting each one as it lands.
+
+        A thread rather than an async worker because every step is
+        CPU-bound pandas work with no await points -- on the event loop it
+        would block painting exactly as the old inline version did.
+
+        The stage order is cheapest-useful-first, not arbitrary: the tab you
+        land on is the Liner notes, and the charts (which cost the most,
+        mostly importing `lifelines`) are the ones you have not looked at
+        yet. Each stage checks for cancellation before it paints, so a
+        superseded load can never overwrite the one that replaced it.
+        """
+        worker = get_current_worker()
+        files = source["files"]
+
+        def paint(method, *args):
+            """Run `method` on the main thread unless we've been superseded."""
+            if worker.is_cancelled:
+                return False
+            self.call_from_thread(method, *args)
+            return True
+
         try:
-            timeline = load_timeline(files, include_abandoned=self.unremembered)
-            self.sessions = load_timeline_sessions(timeline)
+            # Stage 1 -- the read itself, which everything else waits on.
+            fort = load_fort(files, include_abandoned=unremembered)
+            timeline = fort["timeline"]
+            sessions = load_timeline_sessions(timeline)
+            if not paint(self._apply_sessions, sessions, fort["dataframes"],
+                         len(timeline)):
+                return
+
+            # Stage 2 -- the indexes the account needs, then the account.
+            #
             # Built from the whole fort, not per session. report_id and
             # unit_id are world-global, but a snapshot covering a fight
             # routinely lands in a different session than the fight, and a
             # unit's name is only recorded in the session it arrived or died
             # in -- so a per-session index silently drops most of the joins
             # the log already contains. See curate.curate().
-            self.attribution = build_report_attribution(timeline)
-            self.unit_names = build_unit_names(timeline)
-            # Whole-fort for a related reason: every sitting re-reads the
-            # scenes it can still reach, so per session the account would
-            # reprint the fort's whole back catalogue of engravings.
-            self.first_read = build_artifact_scene_reads(timeline)
-            # Scenes whose commemoration resolved in a LATER sitting than
-            # the one that read them -- the account reports those where
-            # they were learned, not where they were first read.
-            self.later_reads = build_artifact_commemoration_reads(timeline)
-            # Whole-fort for a stronger reason than the indexes above: a
-            # census describes the fort's CURRENT state, and the sweeps that
-            # establish it are spread across every sitting that ever ran.
-            self.cemetery = build_cemetery(timeline)
-            self.museum = build_museum(timeline)
-            # Same reasoning again, with one difference worth noting: the
-            # Depths ACCUMULATES across sittings where the other three take
-            # the newest sweep. "Where does this fort happen" is a question
-            # about elapsed time, so every sighting the log holds counts.
-            self.overview = build_overview(timeline)
-            self.depths = build_depths(timeline)
-            self.dataframes = load_sessions(
-                files, include_abandoned=self.unremembered)
-            self.survival = build_survival_table(
-                self.dataframes.get("arrivals"), self.dataframes.get("deaths")
-            )
-        except Exception as error:
-            self.query_one("#liner-notes", Static).update(
-                Text(f"Could not read {self.source['label']}:\n\n{error}")
-            )
-            return
+            #
+            # The artifact reads are whole-fort for a related reason: every
+            # sitting re-reads the scenes it can still reach, so per session
+            # the account would reprint the fort's whole back catalogue of
+            # engravings. `later_reads` covers scenes whose commemoration
+            # resolved in a LATER sitting than the one that read them -- the
+            # account reports those where they were learned.
+            indexes = {
+                "attribution": build_report_attribution(timeline),
+                "unit_names": build_unit_names(timeline),
+                "first_read": build_artifact_scene_reads(timeline),
+                "later_reads": build_artifact_commemoration_reads(timeline),
+            }
+            if not paint(self._apply_indexes, indexes):
+                return
 
-        self.sub_title = self.source["label"]
-        if self.unremembered:
-            self.sub_title += "  ·  including unremembered history"
+            # Stage 3 -- the census. Whole-fort for a stronger reason than the
+            # indexes above: a census describes the fort's CURRENT state, and
+            # the sweeps that establish it are spread across every sitting
+            # that ever ran. The Depths differs in one way worth noting: it
+            # ACCUMULATES across sittings where the other three take the
+            # newest sweep, because "where does this fort happen" is a
+            # question about elapsed time.
+            state = {
+                "cemetery": build_cemetery(timeline),
+                "museum": build_museum(timeline),
+                "overview": build_overview(timeline),
+                "depths": build_depths(timeline),
+            }
+            if not paint(self._apply_fort_state, state):
+                return
+
+            # Stage 4 -- charts, last because they cost the most and are on
+            # the tab you did not open. Built here rather than on the main
+            # thread: `charts.build_all` is where `lifelines` is first
+            # imported, which alone is ~2.6s.
+            dataframes = fort["dataframes"]
+            survival = build_survival_table(
+                dataframes.get("arrivals"), dataframes.get("deaths"))
+            paint(self._apply_charts, survival, charts_module.build_all(
+                dataframes, survival))
+        except Exception as error:
+            # Without this the traceback would die inside the worker thread
+            # and the panes would sit on their waiting text forever, which
+            # reads as a hang rather than as the failure it is.
+            paint(self._apply_error, error)
+
+    # -- stages, each applied on the main thread --------------------
+
+    def _apply_sessions(self, sessions, dataframes, events_read):
+        self.sessions = sessions
+        self.dataframes = dataframes
 
         listing = self.query_one("#sessions", ListView)
         listing.clear()
-        for session in self.sessions:
+        for session in sessions:
             marker = "" if session["complete"] else "  (open)"
             listing.append(ListItem(Label(f"{session['label']}{marker}")))
 
-        self._build_charts()
+        if not sessions:
+            self.query_one("#liner-notes", Static).update(
+                Text(f"No events found in {self.source['label']}."))
+            return
+
+        # Default to the most recent session -- the one you just played.
+        # Selecting it fires on_list_view_highlighted, which is why
+        # `_show_session` has to tolerate being called before stage 2.
+        listing.index = len(sessions) - 1
+
+        # The count is the whole timeline, NOT the sum over the sittings
+        # listed. `load_timeline_sessions` hides sittings that hold nothing
+        # but their own markers (13 of 27 on this fort), and their events are
+        # still read and still feed the fort-wide tabs. Summing the visible
+        # sittings would report a smaller fort than the Data tab measures.
+        sittings = f"{len(sessions)} sitting" + ("" if len(sessions) == 1 else "s")
+        self.query_one("#liner-notes", Static).update(Text(
+            f"{self.source['label']}\n\n"
+            f"✓ {events_read:,} events · {sittings}\n"
+            f"Curating the latest sitting…"
+        ))
+
+    def _apply_indexes(self, indexes):
+        self.attribution = indexes["attribution"]
+        self.unit_names = indexes["unit_names"]
+        self.first_read = indexes["first_read"]
+        self.later_reads = indexes["later_reads"]
+        self._indexes_ready = True
+        # Whichever sitting is selected now, which is not necessarily the
+        # default -- the list has been clickable since stage 1.
+        listing = self.query_one("#sessions", ListView)
+        index = listing.index if listing.index is not None else len(self.sessions) - 1
+        self._show_session(index)
+
+    def _apply_fort_state(self, state):
+        self.cemetery = state["cemetery"]
+        self.museum = state["museum"]
+        self.overview = state["overview"]
+        self.depths = state["depths"]
         self._build_fort_state()
 
-        if self.sessions:
-            # Default to the most recent session -- the one you just played.
-            listing.index = len(self.sessions) - 1
-            self._show_session(len(self.sessions) - 1)
-        else:
-            self.query_one("#liner-notes", Static).update(
-                Text(f"No events found in {self.source['label']}.")
-            )
+    def _apply_charts(self, survival, built):
+        self.survival = survival
+        self._build_charts(built)
+
+    def _apply_error(self, error):
+        self.query_one("#liner-notes", Static).update(
+            Text(f"Could not read {self.source['label']}:\n\n{error}")
+        )
 
     def action_toggle_unremembered(self):
         """Show or hide the playthroughs a later reload discarded.
@@ -445,15 +603,17 @@ class BardApp(App):
 
         self.push_screen(LogPicker(self.sources, self.source["key"]), switch)
 
-    def _build_charts(self):
+    def _build_charts(self, built):
+        """Mount the charts. `built` comes from the worker thread -- see
+        `_load_worker` stage 4 for why they aren't computed here."""
         container = self.query_one("#charts", ScrollableContainer)
         # Clear first: this runs again on every fort switch, and mounting
         # without removing appends the new fort's charts BELOW the old ones,
         # leaving the previous fort's data at the top of the pane. It looked
         # correct until logs became switchable, because the container was
-        # only ever built once into an empty pane.
+        # only ever built once into an empty pane. It now also clears the
+        # "still being built" placeholder.
         container.remove_children()
-        built = charts_module.build_all(self.dataframes, self.survival)
         if not built:
             container.mount(Static("No chartable data in this log yet."))
             return
@@ -483,6 +643,14 @@ class BardApp(App):
         )
 
     def _show_session(self, index):
+        # The sittings list is populated in stage 1 but the indexes it needs
+        # arrive in stage 2, and selecting a row fires
+        # on_list_view_highlighted immediately. Rendering anyway would print
+        # an account with every fighter unnamed and every joined report
+        # unattributed -- which looks like a finished account rather than an
+        # early one. Stage 2 calls this again for whatever is selected then.
+        if not self._indexes_ready:
+            return
         if not (0 <= index < len(self.sessions)):
             return
         session = self.sessions[index]
@@ -552,20 +720,33 @@ class BardApp(App):
 
     # -- actions ---------------------------------------------------
 
+    def _no_notes_yet(self):
+        """True (having said so) when there is nothing to copy or save.
+
+        These three used to return silently. That was fine when the notes
+        existed by the time you could press a key; now the app is usable
+        while the account is still being curated, and a key that does
+        nothing at all reads as a broken binding.
+        """
+        if self.current_text:
+            return False
+        self.notify("The liner notes are still being curated — one moment.")
+        return True
+
     def action_copy_log(self):
-        if not self.current_text:
+        if self._no_notes_yet():
             return
         self.copy_to_clipboard(self.current_text)
         self.notify("Liner notes copied to clipboard.")
 
     def action_copy_prompt(self):
-        if not self.current_text:
+        if self._no_notes_yet():
             return
         self.copy_to_clipboard(build_prompt(self.current_text))
         self.notify("Notes + bard prompt copied — paste into any LLM.")
 
     def action_save(self):
-        if not self.current_text:
+        if self._no_notes_yet():
             return
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         stem = self.log_path.stem

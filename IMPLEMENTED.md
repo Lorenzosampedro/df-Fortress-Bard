@@ -17,6 +17,7 @@ writing a DFHack call.
 | ingestion, session splitting, the JSONL envelope | Phase 3 |
 | any event type, `onReport`, invasions | Phase 4, Phase 7 |
 | the Bard TUI, curation, charts, the LLM prompt | Phase 5 |
+| the Bard feeling slow, or the staged load | Opening a large fort |
 | combat attribution, naming fighters, sparring | Phase 6 (live in `plan.md`) |
 | announcement coverage, noise filtering | Phase 7 |
 | artifacts, improvements, art images | Phase 4, Phase 8 |
@@ -504,6 +505,114 @@ pass), not by a human looking at it. The new Lua fields
 and cited but, like the rest of phase 4/5's Lua, haven't been seen firing
 in-game yet. Mode (c) remains deliberately unbuilt.
 
+
+## Opening a large fort — the three-phase speed/UX pass (done)
+
+Reported symptom: "opening the bard app takes a long while with a large
+jsonl." Measured before touching anything, on the real Dangledmines fort
+(8 files, 24.8 MB, 88,284 events): **13.0 seconds, every one of them a black
+terminal.** The whole load ran inline in `on_mount`, so Textual could not
+paint so much as a header until it finished.
+
+Three separate causes, fixed as three phases. Numbers are wall-clock on that
+fort, measured through Textual's headless `run_test()` harness.
+
+### A — filter before converting (5.2s → 0.29s)
+
+Every census and index called `events.to_dict("records")` on the *whole*
+timeline and then filtered to one event type. pandas boxes every cell of
+every row through `maybe_box_native`; there is no lazy path. A log is
+overwhelmingly combat chatter (78% here), so `build_depths` was converting
+88,284 rows to reach 35 `level_activity` events. `_records_of(events,
+*types)` filters first — measured 0.478s → 0.001s on that call.
+
+`build_overview` had a second, dumber version of the same waste: its `empty`
+fallback was built as a local *above* the guard that returns it, and that
+dict literal calls `build_terrain(events)` and `build_spirits(events)`. Both
+therefore ran twice on every non-empty fort — the profiler showed
+`ncalls=2` — and the second pair was discarded. About 2 of that function's
+2.6 seconds.
+
+### B — parse the log once (`load_fort`, 2.95s → 1.90s)
+
+`load_timeline` (narrative) and `load_sessions` (analysis) each read,
+decoded, tagged, sorted and de-duplicated the entire log for themselves, and
+the app called both. `load_fort` parses once and builds both views.
+
+**Rejected: memoizing `_read_envelopes`.** It would have fixed the same
+second and also helped fort-switching, but a cache keyed on file identity
+goes stale against a log DFHack is still appending to, and the failure mode
+is showing a fort that no longer matches its file. An explicit
+"both views, one read" entry point has no lifetime to get wrong. Both
+standalone loaders were kept — notebooks and `--text` want one view and
+shouldn't pay to build the other.
+
+**The trap it exposed, now in GOTCHAS:** `_backfill_payload_names` fills race
+names into payload dicts *in place*, and `schema._flatten` copies those same
+dicts into the per-type rows. So sharing one parse has an ordering
+dependency — `load_fort` builds the frames **before** the timeline. It only
+converges because both backfills read the same table and are idempotent; a
+non-idempotent payload mutation would make the analysis frames depend on
+which view was built first, silently. `tests/test_load_fort.py` pins both
+orders.
+
+### C — stage the load so the app is usable while it works
+
+A/B halved the wait; it was still a freeze. The load now runs on a
+`@work(thread=True, exclusive=True, group="load")` worker and paints in four
+stages, cheapest-useful first. A thread rather than an async worker because
+every step is CPU-bound pandas with no await points — on the event loop it
+would block painting exactly as the inline version did.
+
+| | before | after |
+|---|---|---|
+| first paint (app responsive) | 13.0s | **0.2s** |
+| liner notes — the tab you land on | 13.0s | **2.7s** |
+| state of the fort | 13.0s | 2.8s |
+| charts | 13.0s | 4.9s |
+| fully loaded | 13.0s | 4.9s |
+
+Charts go last deliberately: they cost the most (2.6s of it importing
+`lifelines`) and they are on the tab you did not open.
+
+Each pane says what it is waiting for in its own words — `Reading 8 log
+files · 24.8 MB`, then `✓ 88,284 events · 28 sittings`, while the census and
+chart panes name their own wait. **Rejected: a progress bar.** Four stages
+with known, unequal costs is not a continuum, and a bar that jumps
+0 → 30 → 32 → 100 is a worse lie than naming the stage. **Rejected: a bare
+spinner** — that is what the freeze already communicated, minus the freeze.
+
+Two silent failure modes are created by making the load asynchronous, and
+both are tested in `tests/test_app_loading.py`:
+
+- **An account rendered before its indexes exist.** The sittings list fills
+  in stage 1 and selecting a row fires `on_list_view_highlighted`
+  immediately, but attribution and unit names arrive in stage 2. The result
+  would not look early — it would look finished, with every fighter a job
+  title. Hence the `_indexes_ready` guard in `_show_session`.
+- **A superseded load painting over the one that replaced it.** Switching
+  forts or double-pressing `u` leaves two workers reading; the loser wins if
+  it finishes last. `exclusive=True` plus a `worker.is_cancelled` check
+  before every paint. The test rigs the *abandoned* fort to be the slow one —
+  with both equally slow it passed against a deliberately broken build,
+  because the second load finished second on timing alone.
+
+The stage-1 event count is the whole timeline, **not** the sum over the
+sittings listed: `load_timeline_sessions` hides marker-only stubs (18 of 46
+here), whose events still feed the fort-wide tabs.
+
+### What this pass did NOT change
+
+Nothing a reader sees. Verified by dumping every builder's structure, every
+rendered fort-state page and every session's liner notes, for every fort in
+`logs/raw`, in both branch modes, plus empty/`None` inputs — 13.2 MB — before
+and after: **byte-identical.** A speed change that alters output is a
+different change wearing a disguise.
+
+**Deferred: an on-disk parsed cache.** Would make repeat opens of an
+unchanged fort near-instant, and matters more as logs grow (this one reached
+24.8 MB in a week). Not built: correctness risk (a stale cache shows the
+wrong fort) against a 1.9s prize, when the visible wait is already 0.2s.
 
 ## Phase 7 — Log every announcement (planned, not started)
 

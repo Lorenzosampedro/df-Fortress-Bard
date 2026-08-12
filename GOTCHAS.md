@@ -1104,3 +1104,26 @@ pipeline; add an entry here immediately whenever a new one turns up.
   and `artifact_creation` fire off `ITEM_CREATED`, so an artifact created
   under the old build is unrecoverable. Reload *before* going to make the
   thing happen, not after.
+
+- **`DataFrame.to_dict("records")` costs the whole frame, however few rows
+  you wanted.** pandas boxes every cell of every row through
+  `maybe_box_native`; there is no lazy path and no early exit. On a real
+  88,000-event fort that is ~0.5s a call, and every census in `ingest.py`
+  used to call it and *then* filter to one event type — `build_depths`
+  converted all 88,284 rows to reach 35 `level_activity` events. A log is
+  overwhelmingly combat chatter (78% on the first big fort), so the rows any
+  one builder wants are a rounding error. Filter the frame first
+  (`_records_of`) and the same work costs ~500x less. Nothing about this is
+  visible in a profile you don't take: every test passed, every number was
+  right, and opening the app took thirteen seconds.
+- **`load_timeline` mutates the payload dicts it hands you, and the per-type
+  frames alias the same objects.** `_backfill_payload_names` fills race names
+  in place — it has to, because `load_timeline` deliberately keeps `payload`
+  as a dict column so `curate.py` can read raw fields. Separately,
+  `schema._flatten` builds each per-type row by copying that payload's top
+  level. So anything that parses once and builds both views (`load_fort`)
+  has an ordering dependency: build the per-type frames **first**, or they
+  get pre-backfilled payloads. It converges today only because both backfills
+  read the same creature table and are idempotent. A non-idempotent payload
+  mutation would make the analysis frames depend on which view was built
+  first, and nothing would raise. `tests/test_load_fort.py` pins both orders.
