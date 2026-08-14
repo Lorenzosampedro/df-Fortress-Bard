@@ -22,6 +22,7 @@ called rather than reimplemented, so the museum and the liner notes can
 never disagree about how one object reads.
 """
 
+from bard import crests
 from bard.curate import (
     _fmt_artifact_scene, _fmt_commemoration, _fmt_unit_death,
     _improvement_clauses, _join, _pluralize, _who,
@@ -1021,7 +1022,7 @@ def _count(number, noun):
     return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
-def render_page(section_lines, label):
+def render_page(section_lines, label, crest="fort", width=None):
     """One section under the view's own heading — what a sub-tab shows.
 
     The heading repeats on every sub-tab on purpose. A section is reachable
@@ -1029,29 +1030,50 @@ def render_page(section_lines, label):
     be copied out), and a page of graves that does not say which fort or over
     what span is a page that means nothing once it leaves the screen.
 
+    `crest` is the emblem set beside the heading, and differs per sub-tab —
+    the repeated heading is what makes a section portable, but four
+    identical pictures are what would make the sub-tabs feel like one page
+    that failed to change. The drawing is the fastest signal of which of the
+    four you are looking at, faster than reading the section rule. Pass None
+    for the heading alone. See crests.py.
+
+    `width` is the columns the pane has. It only affects the heading block,
+    which is the one part of this page whose length is not under our control
+    -- a fort with a long name pushes the title past the pane, and a title
+    the terminal wraps lands its second half on top of the drawing. The
+    section bodies below are already written to the 67 columns the rules
+    use. None means "assume that 67", which is right for `--fort`, whose
+    output goes to a file or a pipe and is not being laid out by anyone.
+
     The census date is NOT here: it belongs to the sweep that produced the
     section, not to the view. See `_section_heading`.
     """
     heading = f"State of the fort — {label}"
-    return "\n".join([heading, "═" * len(heading),
-                      "Fort-wide, every session in this log.", ""]
-                     + list(section_lines))
+    head = crests.beside(crest, [heading, "═" * len(heading),
+                                 "Fort-wide, every session in this log."],
+                         width=width)
+    return "\n".join(head + [""] + list(section_lines))
 
 
-def render_cemetery_page(cemetery, label):
-    return render_page(render_cemetery(cemetery), label)
+def render_cemetery_page(cemetery, label, width=None):
+    return render_page(render_cemetery(cemetery), label, crest="cemetery",
+                       width=width)
 
 
-def render_museum_page(museum, label):
-    return render_page(render_museum(museum), label)
+def render_museum_page(museum, label, width=None):
+    return render_page(render_museum(museum), label, crest="museum",
+                       width=width)
 
 
-def render_overview_page(overview, label, cemetery=None, museum=None):
-    return render_page(render_overview(overview, cemetery, museum), label)
+def render_overview_page(overview, label, cemetery=None, museum=None,
+                         width=None):
+    return render_page(render_overview(overview, cemetery, museum), label,
+                       crest="fort", width=width)
 
 
-def render_depths_page(depths, label):
-    return render_page(render_depths(depths), label)
+def render_depths_page(depths, label, width=None):
+    return render_page(render_depths(depths), label, crest="depths",
+                       width=width)
 
 
 def render(cemetery, label, museum=None, overview=None, depths=None):

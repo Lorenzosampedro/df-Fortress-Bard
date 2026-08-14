@@ -43,6 +43,7 @@ from analysis.ingest import (
     load_fort,
 )
 from bard import charts as charts_module
+from bard import crests
 from bard import curate as curate_module
 from bard import fort_state as fort_state_module
 from bard.prompt import build_prompt
@@ -289,6 +290,8 @@ class BardApp(App):
         # False until the account's indexes are built. The sittings list is
         # clickable before that, and a click renders one -- see _show_session.
         self._indexes_ready = False
+        # Which sitting is on screen, so a resize can re-render it.
+        self._session_index = None
 
     def _source_for(self, log_path):
         """The source that owns `log_path`, or one wrapping it alone."""
@@ -622,24 +625,55 @@ class BardApp(App):
             if chart.note:
                 container.mount(Static(Text(chart.note), classes="chart-note"))
 
+    # Columns of chrome around a pane's text: the sessions list (38, fixed
+    # in the CSS), #panes' border, the pane's own padding, and the vertical
+    # scrollbar. Every one of those is a fixed width, which is what makes
+    # this derivable at all -- see _pane_width.
+    PANE_CHROME = 46
+
+    def _pane_width(self):
+        """Columns a pane has for text, for wrapping the crest headings.
+
+        Derived from the terminal rather than measured off the widgets, which
+        is the opposite of the obvious choice and was arrived at the hard way.
+        Measuring looks more robust and is not, for two reasons:
+
+        * only panes on the ACTIVE tab report a size at all -- an inactive
+          TabPane's widgets are all zero -- so the fort sections cannot
+          measure themselves while the liner notes are showing;
+        * a pane reports 56 columns before its vertical scrollbar appears and
+          54 after, and the scrollbar appears BECAUSE the content overflows.
+          Measuring while composing that content always reads the roomier of
+          the two, so the heading is wrapped two columns wider than the pane
+          it lands in -- and two columns is all it takes.
+
+        The terminal's own width has neither problem. PANE_CHROME is exact
+        and pinned by test_crest_layout, which fails if the CSS drifts.
+        """
+        return (self.size.width - self.PANE_CHROME) or None
+
     def _build_fort_state(self):
         # rich Text rather than markup, same as the liner notes: DF's own
         # strings carry brackets Textual would try to parse -- and a
         # tombstone's epitaph and an artifact's engraving are both DF's,
         # verbatim.
         label = self.source["label"]
+        width = self._pane_width()
         self.query_one("#fort-overview", Static).update(
             Text(fort_state_module.render_overview_page(
-                self.overview, label, self.cemetery, self.museum))
+                self.overview, label, self.cemetery, self.museum, width=width))
         )
         self.query_one("#fort-depths", Static).update(
-            Text(fort_state_module.render_depths_page(self.depths, label))
+            Text(fort_state_module.render_depths_page(
+                self.depths, label, width=width))
         )
         self.query_one("#fort-cemetery", Static).update(
-            Text(fort_state_module.render_cemetery_page(self.cemetery, label))
+            Text(fort_state_module.render_cemetery_page(
+                self.cemetery, label, width=width))
         )
         self.query_one("#fort-museum", Static).update(
-            Text(fort_state_module.render_museum_page(self.museum, label))
+            Text(fort_state_module.render_museum_page(
+                self.museum, label, width=width))
         )
 
     def _show_session(self, index):
@@ -653,6 +687,8 @@ class BardApp(App):
             return
         if not (0 <= index < len(self.sessions)):
             return
+        # Remembered so a resize can re-wrap the heading it is under.
+        self._session_index = index
         session = self.sessions[index]
         entries = curate_module.curate(
             session["events"], self.attribution, self.unit_names,
@@ -671,15 +707,48 @@ class BardApp(App):
             # nag to write notes rather than a fact about the session.
             count = summary["notes"]
             header += f"  ·  {count} {'note' if count == 1 else 'notes'}"
-        body = curate_module.render(entries, f"The Bard sings of {session['label']}")
+        title = f"The Bard sings of {session['label']}"
+        body = curate_module.render(entries, title)
         self.current_text = body
+
+        # The crest is added HERE and not in curate.render, which is why the
+        # title is rebuilt rather than reused: render's output is what 'c'
+        # copies, what 's' writes, what the bard prompt wraps, and what
+        # tests/fixtures/session_snapshot.expected.txt pins. A scroll drawn
+        # into that goes into an LLM's context as five lines of box-drawing
+        # noise before the account it is supposed to read. current_text
+        # stays the clean account; the picture is for the screen only.
+        heading = crests.beside(
+            "bard", [title, "=" * len(title), header],
+            width=self._pane_width())
+        shown = "\n".join(heading) + "\n\n" + curate_module.render(entries)
         # rich Text rather than markup: DF's own report strings contain
         # brackets and other characters Textual would try to parse.
-        self.query_one("#liner-notes", Static).update(Text(f"{header}\n\n{body}"))
+        self.query_one("#liner-notes", Static).update(Text(shown))
 
     def on_list_view_highlighted(self, event: ListView.Highlighted):
         if event.list_view.id == "sessions" and event.list_view.index is not None:
             self._show_session(event.list_view.index)
+
+    def on_resize(self, event):
+        """Re-wrap the crest headings against the new pane width.
+
+        Only the headings need this. Everything else on these pages is
+        written to a fixed measure and scrolls or pans when it does not fit,
+        but a heading is composed against a drawing sitting in the first 19
+        columns, so the width it was wrapped at has to be the width it is
+        shown at. Without this, widening the terminal leaves the heading
+        broken across two rows and narrowing it puts the second row back
+        through the drawing.
+
+        Cheap enough to do on every resize: it re-renders text that is
+        already in memory, and does not re-read the log.
+        """
+        if not self._indexes_ready:
+            return
+        self._build_fort_state()
+        if self._session_index is not None:
+            self._show_session(self._session_index)
 
     # Which scroller owns the arrow keys once a given pane is showing.
     # "State of the fort" is not in here because it is no longer a pane with

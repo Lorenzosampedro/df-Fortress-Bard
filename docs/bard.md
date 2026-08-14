@@ -40,6 +40,66 @@ timeline, which is worse than leaving them apart. A missing or corrupt
 manifest is ignored rather than fatal, and files it doesn't mention are
 still listed on their own.
 
+## Crests
+
+Each view opens with a small ASCII emblem set to the *left* of its
+heading — a scroll for the liner notes, and a fort, a mineshaft, a graveyard
+and a gem on a plinth for the four State of the fort sub-tabs:
+
+```
+       /\                                          ═════╤════════
+    __/  \__       State of the fort — …           ▓▓░░░│░░░░▓▓▓▓    …
+   /▓▓╔══╗▓▓\      ═════════════════════           ▓▓▓▓░└──┬░░░░▓
+  /▓▓▓║╬╬║▓▓▓\     Fort-wide, every session…       ░░▓▓▓▓▓▓│▓▓░░▓
+ /▓░░░╨──╨░░░▓\                                    ▓≈≈≈≈≈≈≈┴≈≈≈▓▓
+```
+
+Beside the heading rather than above it, which is what makes them
+affordable: a banner across the page would cost seven rows *plus* the
+heading on each of five views, and the sub-tabs would spend a third of the
+terminal on the same picture four times. Beside, the whole block is five
+rows including the heading. A different drawing per sub-tab is the fastest
+signal of which one you're looking at — faster than reading the section
+rule.
+
+The drawings are **fixed, and say nothing about your fort**. Every other
+number the app prints is earned from a census sweep and dated to it, and a
+drawing that varied with the data would be read the same way: a shaft drawn
+three levels down would become a claim about depth that nothing measured.
+Ornament that is obviously ornament makes no claim and can't go stale. The
+Depths section draws the real elevations a few rows below, where the
+numbers are.
+
+They live in `bard/crests.py`, and are drawn only from glyphs the app
+already prints, so any terminal that renders the mood bars renders these.
+Nothing in them is East-Asian wide — one such glyph shifts every row below
+it by a column and the drawing falls apart, so `tests/test_crests.py` pins
+the widths and the alignment.
+
+**They wrap their own headings**, which is the part that took two attempts.
+A heading longer than the pane gets wrapped by Textual, and Textual starts
+the continuation at column 0 — where rows 4 and 5 of the drawing are, so a
+long fort name printed the second half of itself through the middle of the
+scroll. `crests.beside` therefore takes the pane width and wraps to it
+itself, putting continuations in the heading's own column, so the block
+degrades by getting taller rather than by being overwritten. Below about 72
+columns there is no width at which both fit, and the **drawing is dropped**
+rather than the heading squeezed into slivers — ornament yields to the part
+that carries meaning.
+
+The first fix for this caused the bug it was meant to prevent, which is
+worth knowing before touching it: it clamped the wrap width *up* to 48, so a
+54-column pane was handed a 67-column block. A measured width is now used
+as given, and 48 is only the fallback for `--fort`, whose output goes to a
+file or a pipe where nobody is laying it out. `tests/test_crest_layout.py`
+runs the real app at six terminal widths and fails on either mistake.
+
+The liner-notes scroll is composed in `app.py` at display time, **not** in
+`curate.render`. That function's output is what `c` copies, what `s`
+writes, what the bard prompt wraps and what the committed snapshot pins —
+a scroll in there would be five rows of box-drawing noise at the top of an
+LLM's context. What you copy stays the clean account.
+
 ## Opening a big fort
 
 The app appears immediately and fills in as it reads, rather than waiting
