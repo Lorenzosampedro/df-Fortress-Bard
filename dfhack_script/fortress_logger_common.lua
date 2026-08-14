@@ -193,6 +193,34 @@ function fort_log_key(identity)
     return sanitize_for_filename(base)
 end
 
+-- A creature raw id -> its readable name. Moved here from
+-- fortress-logger.lua when the art and cemetery code split into their own
+-- modules: five call sites across three files now need it, and a pure raw
+-- lookup with no state is exactly what belongs in the shared module.
+-- The alternative was passing it into each module as an argument, which
+-- would have put a DF-raws dependency in three signatures to avoid one
+-- shared function.
+-- [2] adjective. Singular is what reads correctly in a sentence about one
+-- unit ("a rodent woman died"), so that's the one logged.
+--
+-- This is a raw id -> raw string lookup, not interpretation, so it doesn't
+-- break the "Lua stays dumb" rule (same shape as race_description below).
+-- It has to happen here regardless: the raws live in the game process, and
+-- Python only ever sees the JSONL file, so an unresolved id is unresolvable
+-- later. Guarded with a nil check since DFHack doesn't validate race
+-- indices.
+function race_name_of(race_id)
+    if not race_id or race_id == -1 then
+        return nil
+    end
+    local creature_raw = df.global.world.raws.creatures.all[race_id]
+    if not creature_raw then
+        return nil
+    end
+    return creature_raw.name[0]
+end
+
+
 -- Builds one JSON-encoded envelope line (tick/year/season/event_type/
 -- payload) ready to append to a log file. Does not touch any file handle
 -- -- callers manage their own (fortress-logger.lua keeps one open for the

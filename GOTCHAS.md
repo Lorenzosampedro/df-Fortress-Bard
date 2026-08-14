@@ -760,6 +760,36 @@ pipeline; add an entry here immediately whenever a new one turns up.
   effects. Also: DFHack scripts that show a GUI (`showYesNoPrompt`, etc.)
   live in a `gui/` subfolder and are invoked as `gui/name` — matches
   every real precedent found in `DFHack/scripts`.
+- **A `reqscript()` handle held at file scope can go stale, and the module
+  state you share through it is what breaks.** `reqscript` does *not*
+  return a stable singleton. Read the implementation:
+  `library/lua/dfhack.lua:1036` — `dfhack.script_environment` caches
+  environments in `internal.scripts` keyed on `dfhack.findScript(name)`,
+  the *resolved path*, and re-runs the script whenever
+  `scripts[path]:needs_update()` is true. `Script:needs_update()`
+  (`dfhack.lua:960`) is `(not self.env) or self.mtime ~=
+  dfhack.filesystem.mtime(self.path)` — a **plain mtime comparison**. So
+  editing a module file mid-session makes the next `reqscript` build a
+  **brand-new environment table**, while any handle captured earlier still
+  points at the old one. The docs say the same thing as a warning: "Avoid
+  caching the table returned by `reqscript()` beyond storing it in a local
+  variable... this may lead to unintended behavior if the location of the
+  script changes (e.g., **if a save is loaded or unloaded**, or if a script
+  path is added in some other way)."
+
+  Why this project is exposed rather than merely theoretically at risk:
+  `fortress-logger.lua:18` captures `local common =
+  reqscript('fortress_logger_common')` at file scope, in a script that
+  deliberately runs across world load/unload; and `common.current_log_path`
+  is **mutable state shared between two scripts** — `fortress-logger.lua`
+  writes it, `gui/bard.lua` reads it. If the two ever resolve different env
+  tables, the Bard writes its event to a stale path or to none, and it
+  fails *silently*: there is no error, just an event that lands somewhere
+  nobody reads. Nothing has been observed in play, so this is a hazard,
+  not a diagnosis — but it is the reason the Lua split has to reduce the
+  number of cross-module mutable channels rather than multiply them. A
+  module that only exposes *functions* is safe under a reload; one that
+  exposes *state* is the one to be careful with.
 - **The phase-4 `announcement_type` scan was incomplete — 121 of 357 real
   categories, not the whole enum.** The original research pass grepped a
   fixed line window in `df.g_src.basics.xml` that happened to stop partway

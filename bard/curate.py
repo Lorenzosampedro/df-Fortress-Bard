@@ -33,6 +33,7 @@ from analysis.ingest import (
     build_unit_names,
     classify_arrival,
 )
+from bard import phrasing
 
 # Prefixes entries from a playthrough that a later reload discarded, so a
 # history the world does not remember can never be mistaken for the one it
@@ -176,120 +177,6 @@ class Entry:
         self.season = season
         self.text = text
         self.kind = kind
-
-
-# ------------------------------------------------------------------
-# Small shared helpers
-# ------------------------------------------------------------------
-
-def _race_label(payload, prefix="race_"):
-    """Readable species name, falling back to the raw id.
-
-    race_name is logged by the Lua script, but only since phase 5 -- rows
-    logged before that carry the integer id alone and can't be resolved
-    after the fact (the raws live in the game process, not the log).
-    """
-    name = payload.get(prefix + "name")
-    if name:
-        return str(name)
-    raw_id = payload.get(prefix.rstrip("_"))
-    return f"creature #{raw_id}" if raw_id not in (None, -1) else None
-
-
-def _who(payload):
-    return payload.get("name") or _race_label(payload) or "someone"
-
-
-def _is_named_individual(payload):
-    """Does this unit have a personal name, or just a species label?
-
-    DF writes a named unit as `Åleamena "Vigorsprings", Rodent Woman
-    Spearman` -- personal name, optional nickname in quotes, then the
-    species after a comma. An anonymous one is the bare species-and-
-    profession label: `Rodent Man Spearman`, `Ibex (tame)`. So the comma or
-    the quote is the marker; a species label carries neither.
-
-    Deliberately not "does the name contain the race name": the race name
-    is the species token, and DF's gendered castes don't match it -- a
-    "Rodent Woman Spearman" is race "rodent man".
-    """
-    name = payload.get("name")
-    if not name:
-        return False
-    return "," in str(name) or '"' in str(name)
-
-
-def _pluralize(word):
-    """Rule-based plural, used only when the real one isn't available.
-
-    DF's raws carry the true plural (`name_plural`: "rodent men",
-    "ibexes"), which ingest backfills as race_name_plural when a
-    dump-creature-raws file exists. This covers logs without one. The
-    "-man" case is first because it's the single most common shape in a
-    fort's casualty list.
-    """
-    if word.endswith("man"):
-        return word[:-3] + "men"
-    # dwarf -> dwarves, elf -> elves. Both show up constantly in a fort.
-    if word.endswith("f"):
-        return word[:-1] + "ves"
-    if word.endswith("fe"):
-        return word[:-2] + "ves"
-    if word.endswith(("s", "x", "z", "ch", "sh")):
-        return word + "es"
-    if word.endswith("y") and not word.endswith(("ay", "ey", "iy", "oy", "uy")):
-        return word[:-1] + "ies"
-    return word + "s"
-
-
-def _race_plural(payload, prefix="race_"):
-    """The species name in plural form, preferring DF's own wording.
-
-    Takes the same prefix as _race_label, so it works for the killer's
-    species as well as the victim's.
-    """
-    plural = payload.get(prefix + "name_plural")
-    if plural and str(plural) != "nan":
-        return str(plural)
-    singular = _race_label(payload, prefix=prefix)
-    return _pluralize(singular) if singular else "creatures"
-
-
-# "uni-" and "eu-" words open on a consonant sound despite a vowel letter,
-# and DF has real creatures in both shapes (a unicorn, a one-humped camel).
-# Short on purpose -- this is a spelling nicety, not a pronunciation engine.
-_CONSONANT_SOUND_PREFIXES = ("uni", "use", "eu", "ewe", "one")
-
-
-def _article(word):
-    """"a" or "an", for a creature name we're about to put a killer behind.
-
-    Every death in the account used to read "slain by a olm man", because
-    the article was a literal. It only became loud once the injury clause
-    started rendering and put the phrase mid-sentence rather than at the end.
-    """
-    lowered = str(word or "").strip().lower()
-    if not lowered:
-        return "a"
-    if lowered.startswith(_CONSONANT_SOUND_PREFIXES):
-        return "a"
-    return "an" if lowered[0] in "aeiou" else "a"
-
-
-def _readable_cause(cause):
-    if not cause or cause == "unknown":
-        return None
-    return str(cause).replace("_", " ").lower()
-
-
-def _join(items):
-    """Comma-join with a trailing 'and', for lists inside a sentence."""
-    items = [i for i in items if i]
-    if not items:
-        return ""
-    if len(items) == 1:
-        return items[0]
-    return ", ".join(items[:-1]) + " and " + items[-1]
 
 
 # ------------------------------------------------------------------
@@ -463,7 +350,7 @@ def _both_sides(part, position):
     words = str(part).split()
     words[position] = "right and left"
     last = words[-1]
-    words[-1] = _IRREGULAR_PART_PLURALS.get(last, _pluralize(last))
+    words[-1] = _IRREGULAR_PART_PLURALS.get(last, phrasing.pluralize(last))
     return " ".join(words)
 
 
@@ -575,7 +462,7 @@ def _fmt_unit_death(payload):
     # it, so without this it landed in the account as a bare "Llama (tame)
     # died." alongside the goblin ambush victims.
     if token == "butchered":
-        return f"{_who(payload)} was slaughtered."
+        return f"{phrasing.who(payload)} was slaughtered."
 
     # Inferred from the body, not named by DF -- but stated plainly, because
     # counters2.stored_fat's own df-structures comment ("hunger leads to
@@ -584,22 +471,22 @@ def _fmt_unit_death(payload):
     # "Kadol Rimtar, Peasant died." -- exactly the drift the shared
     # classifier exists to prevent.
     if token == "starvation":
-        return f"{_who(payload)} starved to death."
+        return f"{phrasing.who(payload)} starved to death."
 
     # _present, not plain truthiness: a NaN cause off a dataframe row is
     # truthy and stringifies to "nan", which reads out as "died of nan".
     raw_cause = payload.get("cause") if schema._present(payload.get("cause")) else None
     phrase = _CAUSE_PHRASES.get(str(raw_cause).upper()) if raw_cause else None
     if phrase:
-        line = f"{_who(payload)} {phrase}"
+        line = f"{phrasing.who(payload)} {phrase}"
     else:
-        line = f"{_who(payload)} died"
-        cause = _readable_cause(raw_cause)
+        line = f"{phrasing.who(payload)} died"
+        cause = phrasing.readable_cause(raw_cause)
         if cause:
             line += f" of {cause}"
-    killer = _race_label(payload, prefix="killer_race_")
+    killer = phrasing.race_label(payload, prefix="killer_race_")
     if killer:
-        line += f", slain by {_article(killer)} {killer}"
+        line += f", slain by {phrasing.article(killer)} {killer}"
 
     # What the body showed -- said only where DF named a killing rather than
     # a circumstance. See _VIOLENT_CAUSES for why that is the line, and why
@@ -610,7 +497,7 @@ def _fmt_unit_death(payload):
     if isinstance(autopsy, dict) and violent:
         injuries = _injury_phrases(autopsy.get("damaged_parts"))
         if injuries:
-            line += f" — {_join(injuries)}"
+            line += f" — {phrasing.join(injuries)}"
     return line + "."
 
 
@@ -695,11 +582,11 @@ def _fmt_artifact_creation(payload):
     material = payload.get("material")
     clauses = _improvement_clauses(payload.get("improvements"))
     if material and clauses:
-        line += f" Made of {material}, {_join(clauses)}."
+        line += f" Made of {material}, {phrasing.join(clauses)}."
     elif material:
         line += f" Made of {material}."
     elif clauses:
-        line += f" It is {_join(clauses)}."
+        line += f" It is {phrasing.join(clauses)}."
 
     # Prose DF wrote and stored rather than generating on demand -- statues,
     # figurines and slabs carry it as a plain string field. A slab's is its
@@ -740,50 +627,6 @@ _HISTORY_EVENT_PHRASES = {
 
 
 # A period followed by whitespace and a lowercase word, inside one of DF's
-# rendered art strings. Not a sentence boundary -- it is the seam where DF
-# glued two clauses together, and it only shows up in real game text.
-_DF_CLAUSE_SEAM = re.compile(r"\.\s+(?=[a-z])")
-
-
-def _tidy_df_text(text):
-    """One rendered element or property, with DF's own formatting cleaned up.
-
-    DF hands these over already punctuated and padded, which nothing in the
-    hand-written test fixtures could have shown. Two real examples from the
-    first session that ever resolved a scene:
-
-        "The dwarves are laboring.  "
-        "Geshud Relicecru is making a plaintive gesture.   and Tulon
-         Lancedorgans is striking a menacing pose.  "
-
-    Composed straight into a sentence, the first produced "...laboring.  .
-    It commemorates..." and the second kept a full stop in front of a
-    lowercase "and". So: collapse whitespace runs, drop the clause seam, and
-    leave the outer punctuation to the caller that knows the sentence shape.
-
-    Applied ONLY to art element/property text. DF's announcement prose
-    (`payload["text"]`) is a finished sentence and is used verbatim -- there
-    is no improving on the game's own voice, and this would damage it.
-    """
-    tidied = " ".join(str(text).split())
-    tidied = _DF_CLAUSE_SEAM.sub(" ", tidied)
-    return tidied.strip(" .")
-
-
-def _named(value):
-    """A payload string that is actually a string.
-
-    Missing keys give None, but a payload read back through pandas can give
-    the float NaN, whose truthiness is True -- the bug that once misfiled 91
-    of 550 deaths with nothing raised (GOTCHAS). Every commemoration field
-    below is optional by design, so they all come through here.
-    """
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text if text and text != "nan" else None
-
-
 def _commemoration_phrase(payload):
     """What the engraving commemorates, named wherever the log can name it.
 
@@ -804,11 +647,11 @@ def _commemoration_phrase(payload):
     commemoration fields and never can -- render exactly as they did.
     """
     event_type = str(payload.get("event_type") or "").upper()
-    subject = _named(payload.get("event_subject_name"))
-    actor = _named(payload.get("event_actor_name"))
-    obj = _named(payload.get("event_object_name"))
-    site = _named(payload.get("event_site_name"))
-    entity = _named(payload.get("event_entity_name"))
+    subject = phrasing.named(payload.get("event_subject_name"))
+    actor = phrasing.named(payload.get("event_actor_name"))
+    obj = phrasing.named(payload.get("event_object_name"))
+    site = phrasing.named(payload.get("event_site_name"))
+    entity = phrasing.named(payload.get("event_entity_name"))
 
     if event_type == "HIST_FIGURE_DIED" and subject:
         phrase = f"the death of {subject}"
@@ -818,10 +661,10 @@ def _commemoration_phrase(payload):
         # goblin -- has no name to give but still has a race. Saying "at the
         # hands of a giant cave spider" is the same degradation the death
         # formatter already makes for `killer_race_name`.
-        slayer_race = _named(payload.get("event_slayer_race"))
+        slayer_race = phrasing.named(payload.get("event_slayer_race"))
         if slayer_race:
             return (f"{phrase} at the hands of "
-                    f"{_article(slayer_race)} {slayer_race}")
+                    f"{phrasing.article(slayer_race)} {slayer_race}")
         return phrase
     if event_type == "CREATED_SITE" and site:
         return f"the founding of {site}"
@@ -864,9 +707,9 @@ def _fmt_artifact_image(payload):
     """The engraved scene an artifact carries -- often the richest lore in
     the whole log, which is why it's logged as its own event rather than
     folded into artifact_creation."""
-    elements = [t for t in (_tidy_df_text(e) for e in
+    elements = [t for t in (phrasing.tidy_df_text(e) for e in
                             (payload.get("elements") or []) if e) if t]
-    properties = [t for t in (_tidy_df_text(p) for p in
+    properties = [t for t in (phrasing.tidy_df_text(p) for p in
                               (payload.get("properties") or []) if p) if t]
     if not elements and not properties:
         return None
@@ -882,11 +725,11 @@ def _fmt_artifact_image(payload):
     # Caught by the account snapshot on its first run -- every part was
     # individually right and the composition wasn't.
     if elements:
-        line = f"   It bears {_join(elements)}"
+        line = f"   It bears {phrasing.join(elements)}"
         if properties:
-            line += f" — {_join(properties)}"
+            line += f" — {phrasing.join(properties)}"
     else:
-        line = f"   It depicts {_join(properties)}"
+        line = f"   It depicts {phrasing.join(properties)}"
     line = line.rstrip(".") + "."
 
     commemoration = _fmt_commemoration(payload)
@@ -1139,7 +982,7 @@ def _fmt_player_note(payload):
 def _fmt_arrival_single(payload):
     """A single notable (non-migrant) arrival."""
     kind = payload.get("_arrival_type")
-    who = _who(payload)
+    who = phrasing.who(payload)
     labels = {
         "visitor": f"{who} came visiting.",
         "merchant": f"{who} arrived with a caravan.",
@@ -1754,7 +1597,7 @@ def _shared_cause(group):
     nothing -- and a group that's part recorded, part not is mixed, which
     it genuinely is.
     """
-    return _shared_value(group, lambda p: _readable_cause(p.get("cause")))
+    return _shared_value(group, lambda p: phrasing.readable_cause(p.get("cause")))
 
 
 # Causes that mean "somebody killed this", so naming the killer already
@@ -1781,14 +1624,14 @@ def _shared_killer(group, unit_names=None):
     saying, since "a forgotten beast killed three of them" is a different
     story from "three of them fell to forgotten beasts".
     """
-    race = _shared_value(group, lambda p: _race_label(p, prefix="killer_race_"))
+    race = _shared_value(group, lambda p: phrasing.race_label(p, prefix="killer_race_"))
     if not race:
         return None
     killer_id = _shared_value(group, lambda p: p.get("killer_unit_id"))
     if killer_id is not None:
         name = (unit_names or {}).get(killer_id)
-        return name if name else f"{_article(race)} {race}"
-    return _race_plural(group[0]["payload"], prefix="killer_race_")
+        return name if name else f"{phrasing.article(race)} {race}"
+    return phrasing.race_plural(group[0]["payload"], prefix="killer_race_")
 
 
 def _aggregate_deaths(rows, unit_names=None):
@@ -1811,7 +1654,7 @@ def _aggregate_deaths(rows, unit_names=None):
 
         for row in cluster:
             payload = row["payload"]
-            if _is_named_individual(payload):
+            if phrasing.is_named_individual(payload):
                 entries.append(Entry(
                     row["absolute_tick"], row["year"], row["season"],
                     _fmt_unit_death(payload), "death",
@@ -1831,11 +1674,11 @@ def _aggregate_deaths(rows, unit_names=None):
                 # A run of slaughtered livestock is the most common death
                 # cluster in a settled fort, and "16 llamas died" reads as a
                 # catastrophe rather than a butchery order being filled.
-                text = f"{count} {_race_plural(first['payload'])} were slaughtered."
+                text = f"{count} {phrasing.race_plural(first['payload'])} were slaughtered."
             else:
                 # Mirrors _fmt_unit_death's shape ("X died of Y, slain by
                 # a Z"), but only claims the parts the whole group agrees on.
-                text = f"{count} {_race_plural(first['payload'])} died"
+                text = f"{count} {phrasing.race_plural(first['payload'])} died"
                 killer = _shared_killer(group, unit_names)
                 cause = _shared_cause(group)
                 # "died of struck down, slain by a dwarf" says the same
@@ -2098,3 +1941,25 @@ def render(entries, title=None):
         lines.append(f"  {entry.text}")
 
     return "\n".join(lines).strip() + "\n"
+
+
+# ------------------------------------------------------------------
+# The formatters other views are meant to reuse
+# ------------------------------------------------------------------
+#
+# `fort_state`'s museum and cemetery render the same artifacts and the same
+# deaths the liner notes do, and they call these rather than reimplementing
+# them so the two views can never word one object differently. That is a
+# deliberate dependency (see fort_state's module docstring), but until now
+# it was expressed by importing `_fmt_unit_death` and friends *through* the
+# underscore, which says the opposite: "private, don't".
+#
+# Aliases rather than renames, because inside this module those four sit in
+# a row of thirty-odd sibling `_fmt_*` functions registered in FORMATTERS.
+# Renaming exactly the four with an outside caller would make them look
+# special to a reader of this file, when the thing that is special about
+# them is external. This block is the export list; the row stays uniform.
+format_artifact_scene = _fmt_artifact_scene
+format_commemoration = _fmt_commemoration
+format_unit_death = _fmt_unit_death
+improvement_clauses = _improvement_clauses

@@ -1,4 +1,4 @@
-"""Tests for how bard.curate tells a named unit from an anonymous one.
+"""Tests for how the Bard tells a named unit from an anonymous one.
 
 This is the trickiest heuristic in the project and the one with the most
 expensive failure: getting it wrong either buries a named dwarf inside a
@@ -12,7 +12,7 @@ examples would test a fiction of what DF produces.
 import pandas as pd
 import pytest
 
-from bard import curate
+from bard import curate, phrasing
 
 # DF renders an anonymous unit as its species and profession, sometimes with
 # a parenthesised status. No comma, no quotes.
@@ -44,18 +44,18 @@ NAMED = [
 
 @pytest.mark.parametrize("name", ANONYMOUS)
 def test_species_labels_are_anonymous(name):
-    assert curate._is_named_individual({"name": name}) is False
+    assert phrasing.is_named_individual({"name": name}) is False
 
 
 @pytest.mark.parametrize("name", NAMED)
 def test_personal_names_are_individuals(name):
-    assert curate._is_named_individual({"name": name}) is True
+    assert phrasing.is_named_individual({"name": name}) is True
 
 
 @pytest.mark.parametrize("payload", [{}, {"name": None}, {"name": ""}])
 def test_missing_names_are_not_individuals(payload):
     """No name at all can't be a named individual -- and must not crash."""
-    assert curate._is_named_individual(payload) is False
+    assert phrasing.is_named_individual(payload) is False
 
 
 def test_the_substring_heuristic_that_would_have_failed():
@@ -69,7 +69,7 @@ def test_the_substring_heuristic_that_would_have_failed():
     """
     payload = {"name": "Rodent Woman Spearman", "race_name": "rodent man"}
     assert payload["race_name"] not in payload["name"].lower()
-    assert curate._is_named_individual(payload) is False
+    assert phrasing.is_named_individual(payload) is False
 
 
 def test_a_bare_personal_name_is_a_known_false_negative():
@@ -85,7 +85,7 @@ def test_a_bare_personal_name_is_a_known_false_negative():
     If the heuristic is ever improved, this test should start failing --
     that's the signal to update it, not a reason to delete it.
     """
-    assert curate._is_named_individual({"name": "Urist McKogan"}) is False
+    assert phrasing.is_named_individual({"name": "Urist McKogan"}) is False
 
 
 # ------------------------------------------------------------------

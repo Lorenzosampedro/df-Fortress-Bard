@@ -862,21 +862,59 @@ def check_commemoration_is_additive(rows, ctx):
 
 
 def check_slaughter_flag(rows, ctx):
-    """The one genuinely in doubt: flags2.slaughter is BUTCHERABLE, 'marked
-    FOR slaughter'. DF may clear it once the animal is actually killed, in
-    which case butchery detection has to move to was_killed."""
+    """flags2.slaughter is BUTCHERABLE — "marked FOR slaughter". The doubt was
+    whether DF clears it once the animal is actually killed, in which case
+    butchery detection would have to move to was_killed.
+
+    **Only fort livestock can answer that**, and the first version of this
+    check did not make the distinction: it asked "did an animal die unmarked"
+    and called that a FAIL. A wild boar shot by a hunter is an animal that
+    died unmarked, and it says nothing at all about the flag — it was never
+    set, because a wild animal is not livestock waiting on a butcher.
+
+    That is not hypothetical either. It reported FAIL on a real session whose
+    only casualty was one wild boar, on a build where the flag was working
+    perfectly. Measured across the same fort's whole 127-death history:
+
+        fort livestock (civ_id != -1)   39    marked at death   29
+        wildlife       (civ_id == -1)   70    marked at death    0
+
+    The 0-of-70 is the control, and it is what makes wildlife useless as
+    evidence rather than merely weak: a wild animal is never marked, so
+    counting one as an unmarked butchery candidate can only ever manufacture
+    a failure. The 29 settle the original question — **the flag does survive
+    to the moment of death**, so classify_death stays on it.
+
+    So the honest shape is: any marked death proves it; only a *deliberately
+    killed* animal belonging to the fort can disprove it; everything else is
+    a SKIP, because the fort never ran the experiment.
+    """
     animals = [p for p in of_type(rows, "unit_death") if p.get("is_animal")]
     if not animals:
         return SKIP, "no animal died — butcher something to test this"
     stale = _stale(ctx["phase9"], "phase 9's slaughter flag")
     if stale:
         return stale
+
     marked = [p for p in animals if p.get("marked_for_slaughter")]
     if marked:
-        return PASS, f"{len(marked)}/{len(animals)} animal deaths still marked at death"
-    return FAIL, (f"{len(animals)} animal deaths, none marked_for_slaughter — "
-                  "if any were butchered, the flag is cleared before death and "
-                  "classify_death must use was_killed instead")
+        return PASS, (f"{len(marked)}/{len(animals)} animal deaths still "
+                      "marked at death — the flag survives butchery")
+
+    # Livestock the fort killed on purpose: the only deaths that could show
+    # the flag being cleared. civ_id is -1 for wildlife (df.unit.xml
+    # civ_id, DF's "no civilization" sentinel), so an owned animal is one
+    # the fort could have marked in the first place.
+    candidates = [p for p in animals
+                  if p.get("civ_id") not in (-1, None) and p.get("was_killed")]
+    if not candidates:
+        return SKIP, (f"{len(animals)} animal deaths, none of them fort "
+                      "livestock killed on purpose — only wildlife/strays "
+                      "died, which can never carry the flag. Butcher a "
+                      "domestic animal to test this")
+    return FAIL, (f"{len(candidates)} fort livestock killed on purpose, none "
+                  "marked_for_slaughter — the flag is cleared before death "
+                  "and classify_death must use was_killed instead")
 
 
 def check_cause_source(rows, ctx):
@@ -1080,6 +1118,72 @@ def check_elevation_offset(rows, ctx):
                   f"{offset:+d} (raw z 142 would read as {142 + offset})")
 
 
+def check_module_split(rows, ctx):
+    """Every module the phase-18 split created still reported in.
+
+    The split moved the art, terrain and census code out of
+    fortress-logger.lua into three reqscript modules. The failure it can
+    cause is specific and quiet: a module loads fine, but one function was
+    left `local`, so indexing it yields nil and the call raises **only when
+    that code path runs**. The script keeps going, the session keeps
+    logging, and exactly one subsystem goes silent.
+
+    The per-subsystem checks above would each catch that -- except when they
+    SKIP, which they do whenever the fort never exercised the feature. A
+    refactor verified by a suite of SKIPs is not verified at all.
+
+    This check exists because three of the four moved subsystems fire on
+    TIMERS rather than on player action:
+
+        fort_terrain     once per session, on the first daily sweep
+        citizen_census   once per in-game day
+        level_activity   every 12 sampling passes, and at session end
+
+    None of those depend on what the player did, so for a session of any
+    real length their absence is unambiguous -- a FAIL, never a SKIP. That
+    is what makes this a real check on the refactor rather than a restatement
+    of the phase-16 ones.
+
+    The art module is the exception and is handled honestly: artifact_image
+    only fires if the fort actually has a decorated artifact, so it is only
+    held against the split when the same session proves artifacts exist.
+    """
+    stale = _stale(ctx.get("phase16"), "the phase-18 module split")
+    if stale:
+        return stale
+
+    timed = {
+        "terrain": ("fort_terrain", of_type(rows, "fort_terrain")),
+        "census": ("citizen_census", of_type(rows, "citizen_census")),
+        "census (levels)": ("level_activity", of_type(rows, "level_activity")),
+    }
+    silent = [f"{mod} -> no {event}" for mod, (event, found) in timed.items()
+              if not found]
+    if silent:
+        return FAIL, ("a module went silent after the split: "
+                      + "; ".join(silent)
+                      + " -- these fire on timers, so the events are missing, "
+                      "not merely unexercised. Check the DFHack console for "
+                      "'attempt to call a nil value'")
+
+    # Art: only judged when the fort proves it had something to say.
+    made = of_type(rows, "artifact_creation")
+    images = of_type(rows, "artifact_image")
+    decorated = [a for a in made if a.get("improvements")]
+    if images:
+        art = f"art -> {len(images)} artifact_image"
+    elif decorated:
+        return FAIL, (f"{len(decorated)} decorated artifacts but no "
+                      "artifact_image at all -- the art module's sweep is "
+                      "not producing, which is what a nil export looks like")
+    else:
+        art = "art -> untested (no decorated artifact this session)"
+
+    counts = ", ".join(f"{event} x{len(found)}"
+                       for event, found in timed.values())
+    return PASS, f"all timed modules reported ({counts}); {art}"
+
+
 CHECKS = [
     ("Lua script ran at all",            check_script_ran),
     ("Phase 8 — UTF-8 on write",         check_utf8),
@@ -1105,6 +1209,7 @@ CHECKS = [
     ("Phase 16 — levels sampled 12x/day", check_level_activity),
     ("Phase 16 — sampling is cheap",      check_level_sampling_is_cheap),
     ("Phase 17 — levels carry elevations", check_elevation_offset),
+    ("Phase 18 — split modules reported", check_module_split),
 ]
 
 

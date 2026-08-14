@@ -22,10 +22,10 @@ called rather than reimplemented, so the museum and the liner notes can
 never disagree about how one object reads.
 """
 
-from bard import crests
+from bard import crests, phrasing
 from bard.curate import (
-    _fmt_artifact_scene, _fmt_commemoration, _fmt_unit_death,
-    _improvement_clauses, _join, _pluralize, _who,
+    format_artifact_scene, format_commemoration, format_unit_death,
+    improvement_clauses,
 )
 
 
@@ -56,7 +56,7 @@ def _engraving_lines(description):
     """DF's engraved text, as the lines the stone is cut in.
 
     **Verbatim** apart from whitespace and DF's own separator.
-    `curate._tidy_df_text` exists for `getName` output, which arrives glued
+    `phrasing.tidy_df_text` exists for `getName` output, which arrives glued
     from clauses and padded with stray full stops; this is a stored string DF
     wrote as prose, so the same treatment would damage it — the same call the
     project already makes for announcement `text`.
@@ -143,10 +143,10 @@ def _ledger_line(death, season=None, stone_speaks=False):
     if stone_speaks:
         return f"in this log: {dated}" if dated else "in this log"
 
-    # _fmt_unit_death produces a full sentence about the unit; the grave has
+    # format_unit_death produces a full sentence about the unit; the grave has
     # already named them one line above, so only the predicate is wanted.
-    sentence = _fmt_unit_death(death).rstrip(".")
-    who = _who(death)
+    sentence = format_unit_death(death).rstrip(".")
+    who = phrasing.who(death)
     if sentence.startswith(who):
         sentence = sentence[len(who):].strip()
     parts = [p for p in (sentence, dated) if p]
@@ -173,7 +173,7 @@ def render_cemetery(cemetery):
         return lines
 
     lines.append("")
-    lines.append(f"  {_count(len(graves), 'slab')} stand.")
+    lines.append(f"  {phrasing.count(len(graves), 'slab')} stand.")
 
     # The fort's conscience in one line, and the reason `hist_figure_id` had
     # to land first. It undercounts on a fresh install — slabs engraved
@@ -184,7 +184,7 @@ def render_cemetery(cemetery):
     if race and cemetery.get("race_deaths"):
         remembered = cemetery.get("remembered", 0)
         lines.append(
-            f"  {cemetery['race_deaths']} {_plural_race(race)} have died "
+            f"  {cemetery['race_deaths']} {phrasing.pluralize(race)} have died "
             f"here; {remembered} {'is' if remembered == 1 else 'are'} named "
             "in stone."
         )
@@ -303,7 +303,7 @@ def render_museum(museum):
     # within a session, so unlike a slab an artifact that was stolen or
     # traded away goes on appearing -- see ingest.build_museum. The header
     # is where that limit gets stated, in the sentence a reader starts on.
-    lines.append(f"  {_count(len(pieces), 'work')} "
+    lines.append(f"  {phrasing.count(len(pieces), 'work')} "
                  f"{'has' if len(pieces) == 1 else 'have'} been seen in this "
                  "fort.")
     made = museum.get("made_here", 0)
@@ -360,7 +360,7 @@ def _scene_block(work, remembered_hfs):
     """
     lines, seen = [], []
     for payload in work.get("scenes") or []:
-        depiction = _fmt_artifact_scene(payload)
+        depiction = format_artifact_scene(payload)
         if not depiction or depiction in seen:
             continue
         seen.append(depiction)
@@ -378,7 +378,7 @@ def _scene_block(work, remembered_hfs):
         #
         # Inline (the liner notes' layout) has no such ambiguity, which is
         # exactly why splitting the line needed a second look.
-        commemoration = _fmt_commemoration(payload)
+        commemoration = format_commemoration(payload)
         if commemoration:
             lines.append(f"      {commemoration}")
 
@@ -412,20 +412,20 @@ def _work_name(work):
 def _object_line(work):
     """Material and decorations, as the sentence `curate` already builds.
 
-    Reuses `_improvement_clauses` outright rather than re-deriving it, which
+    Reuses `curate.improvement_clauses` outright rather than re-deriving it, which
     is what keeps a crown from reading one way in the liner notes and another
     on its own plaque. DF stores these as facts and generates the prose into
     a UI buffer no hook can read, so the sentence is composed here — see
     curate's note above `_IMPROVEMENT_CLAUSES`.
     """
     material = work.get("material")
-    clauses = _improvement_clauses(work.get("improvements"))
+    clauses = improvement_clauses(work.get("improvements"))
     if material and clauses:
-        return f"Made of {material}, {_join(clauses)}."
+        return f"Made of {material}, {phrasing.join(clauses)}."
     if material:
         return f"Made of {material}."
     if clauses:
-        return f"It is {_join(clauses)}."
+        return f"It is {phrasing.join(clauses)}."
     return None
 
 
@@ -538,10 +538,6 @@ def _surroundings(region):
 # Forest"), which is the readable form and costs no inference.
 
 
-def _article(word):
-    return "an" if word[:1].lower() in "aeiou" else "a"
-
-
 def _biome_phrase(regions):
     """The embark in one clause — "a temperate freshwater marsh, edged with
     taiga forest".
@@ -574,10 +570,10 @@ def _biome_phrase(regions):
         return f"{text} ({share})" if share else text
 
     lead = clause(named[0])
-    phrase = f"{_article(lead).capitalize()} {lead}"
+    phrase = f"{phrasing.article(lead).capitalize()} {lead}"
     edges = [clause(r) for r in named[1:] if (r.get("share") or 0) >= 0.05]
     if edges:
-        phrase += f", edged with {_join(edges)}"
+        phrase += f", edged with {phrasing.join(edges)}"
     return phrase + "."
 
 
@@ -660,7 +656,7 @@ def _living_lines(overview):
         return lines
 
     lines.append("")
-    sentence = f"  {_count(population, 'citizen')}"
+    sentence = f"  {phrasing.count(population, 'citizen')}"
     peak, low = overview.get("peak"), overview.get("low")
     if peak is not None and population >= peak:
         sentence += ", the most this fort has held"
@@ -728,7 +724,7 @@ def _estate_lines(cemetery, museum):
         body = True
         lines.append("")
         made = (museum or {}).get("made_here") or 0
-        lines.append(f"  {_count(len(pieces), 'work')} of art "
+        lines.append(f"  {phrasing.count(len(pieces), 'work')} of art "
                      f"{'has' if len(pieces) == 1 else 'have'} been seen in "
                      f"this fort; {made} it was seen to make.")
         lines.append("    · " + _counted_on(museum.get("as_of")))
@@ -741,10 +737,10 @@ def _estate_lines(cemetery, museum):
         if race and cemetery.get("race_deaths"):
             remembered = cemetery.get("remembered", 0)
             lines.append(f"  {cemetery['race_deaths']} "
-                         f"{_plural_race(race)} have died here; {remembered} "
+                         f"{phrasing.pluralize(race)} have died here; {remembered} "
                          f"{'is' if remembered == 1 else 'are'} named in stone.")
         if graves:
-            sentence = f"  {_count(len(graves), 'memorial slab')} stand"
+            sentence = f"  {phrasing.count(len(graves), 'memorial slab')} stand"
             if cemetery.get("unjoined"):
                 sentence += (f", {cemetery['unjoined']} of them for a figure "
                              "no logged death matches")
@@ -1008,18 +1004,6 @@ def _grave_name(grave):
     if race and str(race) != "nan":
         return f"an unnamed {race}"
     return "someone the stone no longer names"
-
-
-def _plural_race(race):
-    """DF's creature plurals can't be guessed ("rodent men", "ibexes"), so
-    this is `curate`'s fallback rule rather than a `+s`. It gets the fort's
-    own race right, which is the only one this line ever uses: dwarf →
-    dwarves."""
-    return _pluralize(str(race))
-
-
-def _count(number, noun):
-    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
 def render_page(section_lines, label, crest="fort", width=None):

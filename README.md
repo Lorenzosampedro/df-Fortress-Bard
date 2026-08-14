@@ -151,8 +151,11 @@ of shipped phases, including rejected alternatives and why).
 
 ```
 dfhack_script/   Lua running inside DFHack — the capture half
-  fortress-logger.lua          continuous event capture
+  fortress-logger.lua          continuous event capture; owns the session
   fortress_logger_common.lua   shared config/helpers
+  fortress_logger_art.lua      artifact decorations and engraved scenes
+  fortress_logger_terrain.lua  the map and its biomes
+  fortress_logger_census.lua   citizen stress and level activity
   gui/bard.lua, gui/bard-note.lua   player-run commands
 analysis/        Python ingestion and schema. Presentation-agnostic.
 bard/            The terminal app. Depends on analysis/, never the reverse.

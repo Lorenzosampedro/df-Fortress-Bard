@@ -65,6 +65,54 @@ DFHack-based Dwarf Fortress session journal logger. Captures broad fort events
   to log what happened and why to Notion — don't run it yourself, just
   mention it's available.
 
+## Changing the shape of existing code
+The rules above are about building a feature. These are about moving one —
+splitting a file, extracting a module, drawing a seam. They came out of
+phase 17 (`bard/phrasing.py` and the `fortress-logger.lua` split) and each
+one is here because doing it the other way had already cost something.
+
+- **A refactor's acceptance criterion is that nothing changes.** Write it
+  down that way before starting. `tests/fixtures/session_snapshot.expected.txt`
+  is the contract for anything touching rendered output: if `git diff` moves
+  it during a pure code move, the refactor is **wrong and gets reverted** —
+  a snapshot diff there is evidence of a bug, never something to re-bless.
+- **Map the dependencies before choosing a boundary; never draw one from a
+  file listing or a line count.** The phase-17 plan said "move each
+  subsystem together with its state." Twenty lines of script — which names
+  does this region actually use from outside it? — showed `write_event` and
+  every mutable table were touched *only* inside the sweeps, never in the
+  computation beneath them. The real seam was "the pure lookup moves, the
+  sweep that owns something stays," which is smaller, safer and nothing like
+  the plan. Measure first; the file will tell you where it wants to split.
+- **State gets exactly one owner. Pure functions move freely; state does
+  not.** This is what makes a module safe to reload (see the `reqscript`
+  entry in GOTCHAS.md) and it is the general rule, not a DFHack quirk. When
+  a moved function needs to accumulate, pass the accumulator in — a Lua
+  table and a Python dict are both references, so the counting can move
+  while the ownership stays put.
+- **A private helper reached by a third module is a seam, not an import.**
+  `fort_state.py` and `app.py` both imported `curate`'s underscore-private
+  helpers; underneath that, `curate` and `fort_state` had each grown their
+  own `_article()` that disagreed about "a unicorn". Both were green against
+  their own tests. When a second module wants a private, look for the module
+  that should exist instead.
+- **When you cannot run it, encode the design rule as an executable check.**
+  There is no Lua interpreter here, so "no module owns mutable state" is
+  enforced by `tests/test_lua_modules.py`, not by a comment nobody re-reads.
+  A rule that lives only in prose is a rule the next edit will break while
+  looking perfectly innocent in review.
+- **Show every new check failing before you keep it.** Break the thing on
+  purpose, watch it go red, put it back. Three checks were kept this way in
+  phase 17 (a demoted export, state added to a module, wildlife in the
+  slaughter check). A check that has only ever passed is not evidence.
+- **A check must never turn "no evidence" into "evidence of failure."**
+  `check_slaughter_flag` counted any unmarked animal death as a FAIL, so one
+  wild boar — an animal that can never carry the flag — reported a broken
+  build for months. The three-way PASS/FAIL/SKIP split only works if the
+  FAIL branch requires *evidence against*, and SKIP catches everything the
+  fort never actually exercised. Ask what data could disprove the claim, and
+  fail only on that.
+
 ## Architecture
 
 ### Data flow
@@ -101,9 +149,11 @@ moods/possessions (start + outcome: artifact/death/insanity), combat
 nobility/leadership changes, trade caravan arrival/departure (lower priority).
 
 ### Repo layout
-- `dfhack_script/` — `fortress-logger.lua` (continuous event capture),
-  `fortress_logger_common.lua` (shared config/helpers, loaded via
-  `reqscript`), `gui/bard.lua` (the player-run Bard trigger command),
+- `dfhack_script/` — `fortress-logger.lua` (continuous event capture, and
+  the owner of all session state), `fortress_logger_common.lua` (shared
+  config/helpers, loaded via `reqscript`), the three stateless subsystem
+  modules `fortress_logger_art.lua` / `fortress_logger_terrain.lua` /
+  `fortress_logger_census.lua` (see GOTCHAS.md on why they hold no state), `gui/bard.lua` (the player-run Bard trigger command),
   `gui/bard-note.lua` (player-written `player_note` events), and
   `dump-creature-raws.lua` (one-shot race id → name dump, for logs written
   before `race_name` was logged inline).

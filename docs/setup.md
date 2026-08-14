@@ -17,11 +17,15 @@ this path can't be resolved automatically and must be set once per
 machine. (Both `fortress-logger.lua` and `gui/bard.lua` read `LOG_DIR`
 from this one shared file — you only need to set it here, not per script.)
 
-This repo's `dfhack_script/` folder has more than one file
-(`fortress-logger.lua`, `fortress_logger_common.lua`,
-`dump-creature-raws.lua`, and `gui/bard.lua` / `gui/bard-note.lua` in a
-subfolder), so it needs to be made available to DFHack as a whole folder,
-not symlinked file-by-file.
+This repo's `dfhack_script/` folder has several files
+(`fortress-logger.lua`, `fortress_logger_common.lua`, the three subsystem
+modules `fortress_logger_art.lua` / `fortress_logger_terrain.lua` /
+`fortress_logger_census.lua`, `dump-creature-raws.lua`, and `gui/bard.lua`
+/ `gui/bard-note.lua` in a subfolder), so it needs to be made available to
+DFHack as a whole folder, not symlinked file-by-file. The modules are
+loaded by `reqscript`, which searches DFHack's script paths by name — so a
+partial install where `fortress-logger.lua` is visible but the modules are
+not fails at load with "Could not find script", and captures nothing.
 
 **Before you pick: a DFHack command's name is its file path.** DFHack joins
 the command you type onto each of its script directories in turn — *"if

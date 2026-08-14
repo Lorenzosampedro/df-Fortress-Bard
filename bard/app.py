@@ -47,6 +47,7 @@ from bard import charts as charts_module
 from bard import crests
 from bard import curate as curate_module
 from bard import fort_state as fort_state_module
+from bard import phrasing
 from bard.prompt import build_prompt
 
 DEFAULT_LOG_DIR = Path(__file__).resolve().parent.parent / "logs" / "raw"
@@ -101,7 +102,7 @@ def _tally(summary):
     """
     parts = [
         f"{summary.get(key, 0)} "
-        f"{noun if summary.get(key, 0) == 1 else curate_module._pluralize(noun)}"
+        f"{noun if summary.get(key, 0) == 1 else phrasing.pluralize(noun)}"
         for key, noun in _TALLY_FIELDS
     ]
     if summary.get("notes"):

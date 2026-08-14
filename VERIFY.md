@@ -802,6 +802,62 @@ logged, so the offset (−129 here) was unrecoverable. Fixed in
 below — DF's own elevations carry depth, so nothing derives a surface any
 more.
 
+## Phase 18 — the module split (NEW, unrun, HIGHEST RISK HERE)
+
+**Read this one first at the next playtest.** Every other section in this
+file checks whether a *feature* works. This one checks whether the script
+still runs at all, and it is the only change in the project's history that
+touched all three of the timers, the artifact sweep and the terrain survey
+in a single pass without executing once.
+
+`fortress-logger.lua` went from 2,720 lines to 1,860; the artifact, terrain
+and census code moved into `fortress_logger_art.lua`,
+`fortress_logger_terrain.lua` and `fortress_logger_census.lua`, loaded with
+`reqscript`. All session state — the log file handle, `terrain_surveyed`,
+`artifact_image_seen`, `memorial_seen`, the level counters — deliberately
+stayed behind (see GOTCHAS.md on why a module must not own state).
+
+**What a failure looks like, so you recognise it:**
+
+- *Nothing at all captured.* A module was not installed where DFHack can
+  find it, and `reqscript` raised at load. The console says "Could not find
+  script fortress_logger_art". This is the likely failure if you installed
+  by symlinking individual files rather than the whole folder — see
+  `docs/setup.md`, which now says so explicitly.
+- *Everything captured except one subsystem.* A function was left `local`
+  in its module, so the call raises the first time that path runs. The
+  console says "attempt to call a nil value". `tests/test_lua_modules.py`
+  is meant to make this impossible, but it reads the text of the files, not
+  the running program.
+
+- [ ] **`LOGGER_VERSION` still reads 17.** The split moved code; it changed
+      no payload, so a bump would be wrong. If the log says anything else,
+      something was edited that should not have been.
+- [ ] **The script starts and the console is clean.** Watch the DFHack
+      console as the fort loads, not just the log — a raise inside a timer
+      prints there and nowhere else.
+- [ ] `Phase 18 — split modules reported` **PASS**. This is the check
+      written for this phase and it cannot politely SKIP: `fort_terrain`,
+      `citizen_census` and `level_activity` all fire on timers rather than
+      on anything you do, so for a session of any real length their absence
+      is a FAIL. The art module is judged only if the fort actually had a
+      decorated artifact, which is stated in the detail line.
+- [ ] **The phase 16 checks still PASS** (terrain surveyed, citizens
+      censused, levels sampled 12x/day, sampling is cheap). They are the
+      per-subsystem view of the same thing and they carry the detail; phase
+      18 is the one that refuses to skip.
+- [ ] **`Phase 8 — artifact_image fires` and `Phase 11 — deferred scene
+      retry` still PASS**, or SKIP for the honest reason (no artifact this
+      session). These are the art module's real check, since it is the one
+      moved subsystem with no timer of its own.
+- [ ] **Play at least two in-game days.** One day is the minimum for the
+      daily sweep; two means you see the *second* one, which is what proves
+      the timers rescheduled rather than firing once and dying.
+
+If the split is wrong, revert it — it bought maintainability, not
+behaviour, so nothing is lost by going back to the single file and trying
+again with the console output in hand.
+
 ## Phase 17 — levels carry elevations (NEW, unrun)
 
 One field, one check, and the reason it needs a playtest at all is that

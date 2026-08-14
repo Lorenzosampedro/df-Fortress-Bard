@@ -16,6 +16,13 @@
 
 local eventful = require('plugins.eventful')
 local common = reqscript('fortress_logger_common')
+-- The three subsystem modules. All stateless by design -- see
+-- fortress_logger_art.lua's header and the reqscript entry in
+-- GOTCHAS.md for why the state stayed in this file rather than moving
+-- with the code that reads it.
+local art = reqscript('fortress_logger_art')
+local terrain = reqscript('fortress_logger_terrain')
+local census = reqscript('fortress_logger_census')
 
 -- Stamped into every session_started. Bump on any change to what a payload
 -- contains, so a reader can tell which build wrote a given sitting rather
@@ -326,34 +333,6 @@ function stop_session_log()
 end
 
 -- ============================================================
--- Shared raw lookups
--- ============================================================
-
--- Resolve a raw integer race id to its readable species name.
--- Source: df.creature.xml line ~1490 -- `creature_raw` has
--- `<static-array type-name='stl-string' name='name' original-name='str_NAME'
--- count='3'/>`, the raw file's NAME token: [0] singular, [1] plural,
--- [2] adjective. Singular is what reads correctly in a sentence about one
--- unit ("a rodent woman died"), so that's the one logged.
---
--- This is a raw id -> raw string lookup, not interpretation, so it doesn't
--- break the "Lua stays dumb" rule (same shape as race_description below).
--- It has to happen here regardless: the raws live in the game process, and
--- Python only ever sees the JSONL file, so an unresolved id is unresolvable
--- later. Guarded with a nil check since DFHack doesn't validate race
--- indices.
-local function race_name_of(race_id)
-    if not race_id or race_id == -1 then
-        return nil
-    end
-    local creature_raw = df.global.world.raws.creatures.all[race_id]
-    if not creature_raw then
-        return nil
-    end
-    return creature_raw.name[0]
-end
-
--- ============================================================
 -- Unit arrival (eventful.onUnitNewActive)
 -- ============================================================
 
@@ -400,7 +379,7 @@ eventful.onUnitNewActive.fortress_logger = function(unit_id)
         unit_id = unit_id,
         name = dfhack.units.getReadableName(unit),
         race = unit.race,
-        race_name = race_name_of(unit.race),
+        race_name = common.race_name_of(unit.race),
         caste = unit.caste,
         race_description = race_description,
         civ_id = unit.civ_id,
@@ -843,7 +822,7 @@ eventful.enableEvent(eventful.eventType.UNIT_DEATH, 1)
 --   :2820  unit.body.body_plan -> caste_body_info (df.creature.xml:491),
 --          whose .body_parts[] are body_part_raw (df.creature.xml:399)
 --          with a `name_singular` vector -- same [0].value shape as
---          creature_raw.name used by race_name_of() above.
+--          creature_raw.name used by common.race_name_of() above.
 --   :2090  unit_wound -- id, parts (unit_wound_layerst, :1973, carrying
 --          body_part_id), age, attacker_unit_id, attacker_hist_figure_id,
 --          flags, syndrome_id
@@ -1106,7 +1085,7 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
             and unit.hist_figure_id or nil,
         name = dfhack.units.getReadableName(unit),
         race = unit.race,
-        race_name = race_name_of(unit.race),
+        race_name = common.race_name_of(unit.race),
         caste = unit.caste,
         civ_id = unit.civ_id,
         birth_year = unit.birth_year,
@@ -1116,7 +1095,7 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
         cause_source = cause_source,
         killer_unit_id = killer_unit_id,
         killer_race = killer_race,
-        killer_race_name = race_name_of(killer_race),
+        killer_race_name = common.race_name_of(killer_race),
         -- DF creates no death incident for butchery, and there is no
         -- slaughter announcement anywhere in the 357-entry announcement_type
         -- enum (checked) -- so a butchered animal has no cause, no killer
@@ -1164,546 +1143,6 @@ end
 -- way UNIT_DEATH's full-unit-list scan is.
 eventful.enableEvent(eventful.eventType.ITEM_CREATED, 4)
 
--- The decorations DF composes its flavour prose FROM.
---
--- "This object menaces with spikes of steel. It is encircled with bands of
--- rope reed cloth." is generated on demand into a UI scratch buffer
--- (main_interface.view_sheets) when the player opens the item sheet -- which
--- is why DFHack's own markdown.lua has to fake three mouse clicks to read
--- it, and why it cannot be captured from an event hook without hijacking the
--- player's screen. But the FACTS behind it are a plain field:
--- item_constructed.improvements (df.item.xml:1462, a
--- stl-vector<itemimprovement*> declared on item_constructed, original-name
--- `improvement`). Each entry maps to roughly one clause of that prose, so
--- logging them structurally lets Python compose the sentence -- and lets the
--- phrasing be revised later without replaying the fort. That is the same
--- dumb-Lua/smart-Python split the rest of this script follows.
---
--- Fields read off the BASE class itemimprovement (df.item.xml:218-225), so
--- they are valid for every subtype: mat_type/mat_index, maker
--- (original-name artist_hfid), quality, and the getType() vmethod returning
--- the improvement_type enum (df.d_basics.xml:3869 -- ART_IMAGE, COVERED,
--- RINGS_HANGING, BANDS, SPIKES, ITEMSPECIFIC, THREAD, CLOTH, SEWN_IMAGE,
--- PAGES, ILLUSTRATION, INSTRUMENT_PIECE, WRITING, IMAGE_SET, COLORATION).
--- Subtype-specific fields are read only behind an is_instance check, since
--- reading a field a class does not declare RAISES in DFHack Lua rather than
--- returning nil.
---
--- That last point is also a bug fix: the previous version of this handler
--- guarded with `if item.improvements then`, which cannot be false -- for a
--- non-item_constructed artifact it raises "Cannot read field". Guarded with
--- df.item_constructed:is_instance(item) now, matching exportlegends.lua.
-local function improvements_of(item)
-    if not df.item_constructed:is_instance(item) then
-        return nil
-    end
-
-    local improvements = {}
-    for _, imp in ipairs(item.improvements) do
-        local imp_type = imp:getType()
-        local entry = {
-            type = df.improvement_type[imp_type] or imp_type,
-            quality = df.item_quality[imp.quality],
-        }
-
-        -- -1 is DF's "no material", same convention as elsewhere in this file.
-        if imp.mat_type ~= -1 then
-            local matinfo = dfhack.matinfo.decode(imp.mat_type, imp.mat_index)
-            if matinfo then
-                entry.material = matinfo:toString()
-            end
-        end
-        if imp.maker ~= -1 then
-            entry.maker_hf_id = imp.maker
-        end
-
-        -- itemimprovement_itemspecificst declares its own `type` field
-        -- (df.item.xml:284-286, enum itemimprovement_specific_type,
-        -- df.d_basics.xml:3888 -- HANDLE/ROLLERS/TRACTION_BENCH_*). Note it
-        -- shadows nothing: the base class exposes getType() as a vmethod,
-        -- not a field, so `imp.type` exists on this subtype ALONE.
-        if df.itemimprovement_itemspecificst:is_instance(imp) then
-            entry.specific_type = df.itemimprovement_specific_type[imp.type]
-        end
-
-        -- written_content ids, not the text -- resolving them to titles is a
-        -- separate lookup this handler deliberately doesn't do (see the
-        -- scope note on history events below; same reasoning). exportlegends
-        -- .lua reads .contents off these two subtypes the same way.
-        if df.itemimprovement_writingst:is_instance(imp)
-            or df.itemimprovement_pagesst:is_instance(imp) then
-            local contents = {}
-            for _, content_id in ipairs(imp.contents) do
-                table.insert(contents, content_id)
-            end
-            if #contents > 0 then
-                entry.written_content_ids = contents
-            end
-        end
-
-        table.insert(improvements, entry)
-    end
-
-    if #improvements == 0 then
-        return nil
-    end
-    return improvements
-end
-
--- Prose DF has ALREADY written and stored, for the three item classes that
--- carry it as a plain string field rather than generating it on demand:
---   item_statuest.description  (df.item.xml:1539, original-name art_string)
---   item_slabst.description    (df.item.xml:1546, original-name memorial --
---                               the engraved text, e.g. a death memorial)
---   item_figurinest.description (df.item.xml:1612, original-name art_string)
--- No UI, no generation, no assembly: it is sitting on the struct. Checked by
--- class rather than by pcall so this documents exactly which three have it
--- -- if a DF update adds a fourth, this silently skips it instead of
--- silently succeeding on something unverified.
-local function art_description_of(item)
-    if df.item_statuest:is_instance(item)
-        or df.item_slabst:is_instance(item)
-        or df.item_figurinest:is_instance(item) then
-        local description = item.description
-        if description and description ~= '' then
-            return description
-        end
-    end
-    return nil
-end
-
--- ------------------------------------------------------------
--- The engraved scene (phase 11)
--- ------------------------------------------------------------
---
--- Resolve one ART_IMAGE improvement's ids to the art_image DF holds them in.
---
--- RESTORED TRAVERSAL. Phase 10 replaced this with `df.art_image.find(id,
--- subid)`, reasoning that one call whose correctness is df-structures'
--- problem beats three assumptions of ours. Measured head to head over the
--- same 54 improvements on one fort: **`find` resolved 0, this resolved 39**.
--- The giveaway was in the data -- `image.id` only ever took the values 0-3
--- across 133 artifacts while `subid` ran to 499, which is a chunk id plus a
--- member index, exactly as the fields' own original-name attributes say
--- (`art_image_chunk_id` / `art_image_chunk_member`). A field named `id` next
--- to one named `subid` is not necessarily a composite key. See GOTCHAS.
---
--- Written to mirror probe-artifact-image.lua's `lookup_new` step for step,
--- deliberately: a diagnostic that re-spells the call it is diagnosing tests
--- the spelling rather than the code, which already cost this project one
--- invented bug (`getName raised`, which was the probe's own argument order).
---
--- Each hop returns its own reason, because the failures mean different
--- things and only one of them is a fault:
---   no_image_id      DF has no image here. -1 is a sentinel, not an error --
---                    five improvements on one fort read -1 long after
---                    creation. Phase 10 logged this as `lookup_raised`,
---                    which blamed the accessor for the absence of an input.
---   chunk_not_loaded the normal state. Chunks live in art_image_*.dat and
---                    DF loads them when it needs them; residency decays
---                    within a day. Not a fault -- the reason the retry
---                    below exists.
---   no_chunk_member  the chunk is loaded and does not hold that index.
---   lookup_raised    something genuinely unexpected.
-local function find_art_image(image_id, image_subid)
-    if image_id < 0 or image_subid < 0 then
-        return nil, 'no_image_id'
-    end
-    local ok, image, reason = pcall(function()
-        local chunk = df.art_image_chunk.find(image_id)
-        if not chunk then return nil, 'chunk_not_loaded' end
-        local member = chunk.images[image_subid]
-        if not member then return nil, 'no_chunk_member' end
-        -- art_image_chunk.images[i] is an art_image_chunk_memberst wrapper
-        -- with exactly one field, NOT the art_image itself.
-        return member.art_image, nil
-    end)
-    if not ok then
-        return nil, 'lookup_raised'
-    end
-    if not image then
-        return nil, reason or 'not_found'
-    end
-    return image, nil
-end
-
--- getName is a vmethod taking a pre-allocated native string by reference,
--- not a Lua string -- the calling convention comes from DFHack/scripts/
--- feature.lua. Elements take (str, definite, full_desc, do_markup);
--- PROPERTIES take the art_image as their second argument and elements do
--- not. Getting that backwards is what made the probe report `getName
--- raised` on every scene while the logger was fine.
-local function render_art_name(obj, ...)
-    local args = {...}
-    return dfhack.with_temp_object(df.new('string'), function(str)
-        obj:getName(str, table.unpack(args))
-        return str.value
-    end)
-end
-
--- ============================================================
--- What the engraving commemorates (phase 15)
--- ============================================================
---
--- An art image can link a history_event, and until now only the cheap
--- base-class fields were logged: the type name and the year. That yields
--- "It commemorates a death in the year 100" -- true, and silent about
--- whose death.
---
--- WHY THIS IS NOT ABOUT NAMING PEOPLE. The obvious pitch is that resolving
--- the event lets the line name the participants. Measured on the real fort,
--- that pitch is wrong: the art image's own `elements` ALREADY name them --
--- ['Geshud Relicecru', 'Tulon Lancedorgans'] for that very death. What the
--- event adds is three things the elements genuinely cannot:
---
---   1. ROLES. The elements are an unordered cast list; nothing in them says
---      who killed whom. Note what this changes -- `_fmt_artifact_image`
---      joins elements and properties with an em-dash precisely BECAUSE
---      properties relate elements by index and this project refuses to
---      guess which acts on which. victim_hf/slayer_hf is the first thing
---      that can stop guessing and know, for one event type.
---   2. IDS. Elements are display strings. The cemetery stores topic_hf_id.
---      An exact join between the museum and the cemetery needs the id.
---   3. THE SITE NAME. The one case the elements say nothing useful about:
---      all three CREATED_SITE scenes on the real fort read ['the dwarves'].
---
--- WHY ONE VOCABULARY RATHER THAN FIVE SHAPES. Five subtypes with five
--- bespoke payloads would mean five renderers in Python and a Python change
--- every time a sixth turns up. Each subtype is instead mapped onto a small
--- shared vocabulary -- subject / actor / object / site / entity -- so
--- Python has ONE renderer and a new subtype is a Lua-side addition only.
--- Both the id and the resolved name are written, mirroring the slab
--- payload's topic_hf_id + topic_name: the name is what makes it readable,
--- the id is what makes it joinable.
---
--- Sources, all read from df-structures at the commit DFHack 53.15-r2 pins:
---   history_event_hist_figure_diedst          df.history_event.xml:742
---   history_event_created_sitest              :482
---   history_event_artifact_createdst          :1139
---   history_event_masterpiece_created_itemst  :1316
---     (inherits history_event_masterpiece_createdst :1302 -- maker,
---      maker_entity, site live on the PARENT, not the child)
---   history_event_add_hf_entity_linkst        :830
---   world_site         df.site.xml:306, key-field id, instance-vector
---                      $global.world.world_data.sites; .name :309
---   historical_entity  df.entity.xml:1406, same shape; .name :1419
---
--- NO NEW DFHACK CALLS. Both resolvers are already proven in this file:
---   dfhack.units.getReadableName(hf)      Lua API.rst:1854 -- the same call
---     unit_arrival, unit_death and the slab sweep use.
---   dfhack.translation.translateName(nm)  Lua API.rst:1057 -- the same call
---     fortress_logger_common uses for the fort's own site and group names.
-
--- A historical figure's readable name, or nil.
---
--- pcall for the same reason the slab sweep pcalls it: a raise here should
--- cost one label, not the scene it sits on.
-local function hf_name_of(hf_id)
-    if not hf_id or hf_id == -1 then return nil end
-    local hf = df.historical_figure.find(hf_id)
-    if not hf then return nil end
-    local ok, name = pcall(dfhack.units.getReadableName, hf)
-    if ok and name and name ~= '' then return name end
-    return nil
-end
-
--- A world site's name. `translateName` on a language_name -- the same call
--- and the same `true` (English) argument fort_identity uses, so a
--- settlement here reads the way the fort's own name does in the envelope.
-local function site_name_of(site_id)
-    if not site_id or site_id == -1 then return nil end
-    local site = df.world_site.find(site_id)
-    if not site then return nil end
-    local ok, name = pcall(dfhack.translation.translateName, site.name, true)
-    if ok and name and name ~= '' then return name end
-    return nil
-end
-
-local function entity_name_of(entity_id)
-    if not entity_id or entity_id == -1 then return nil end
-    local entity = df.historical_entity.find(entity_id)
-    if not entity then return nil end
-    local ok, name = pcall(dfhack.translation.translateName, entity.name, true)
-    if ok and name and name ~= '' then return name end
-    return nil
-end
-
--- An artifact record's name, for ARTIFACT_CREATED. Distinct from the item
--- name the sweep already builds: this is the artifact the engraving is
--- ABOUT, which is generally not the artifact the engraving is ON.
--- df.item.xml:2425 -- artifact_record, key-field id, instance-vector
--- $global.world.artifacts.all (the same vector the sweep walks), .name :2433.
-local function artifact_record_name(artifact_id)
-    if not artifact_id or artifact_id == -1 then return nil end
-    local record = df.artifact_record.find(artifact_id)
-    if not record then return nil end
-    local ok, name = pcall(dfhack.translation.translateName, record.name, true)
-    if ok and name and name ~= '' then return name end
-    return nil
-end
-
--- One resolver per subtype, each returning the shared vocabulary. Keyed by
--- the df class rather than by the enum name, so a rename in the enum cannot
--- silently disable a resolver -- the class either exists or the file fails
--- loudly at load.
---
--- Every one of these reads fields that only exist on its own subtype, and
--- reading a field a DF class does not declare RAISES (the phase-8 lesson,
--- which cost 6 artifact_creation events and 0 artifact_image). Hence the
--- pcall in commemoration_into below: a raise costs this scene's enrichment,
--- never the sweep.
-local COMMEMORATION_RESOLVERS = {
-    {   -- Whose death, and at whose hands. The one subtype that states the
-        -- roles outright, and the reason this phase exists.
-        class = df.history_event_hist_figure_diedst,
-        resolve = function(event)
-            return {
-                subject_hf = event.victim_hf,
-                actor_hf = event.slayer_hf,
-                -- A killer that is no historical figure -- a wild beast, an
-                -- unnamed goblin -- has slayer_hf == -1 but still has a
-                -- race. Logged separately so the renderer can say "slain by
-                -- a dwarf" where it cannot say who.
-                slayer_race = race_name_of(event.slayer_race),
-                site_id = event.site,
-            }
-        end,
-    },
-    {   -- The founding of a settlement. The elements never name it.
-        class = df.history_event_created_sitest,
-        resolve = function(event)
-            return {
-                subject_hf = event.builder_hf,
-                site_id = event.site,
-                entity_id = event.civ,
-            }
-        end,
-    },
-    {   -- An artifact's making. `circumstance` and `reason` are richer
-        -- still (WHY it was made) and deliberately out of scope: they are a
-        -- second vocabulary of their own with one real scene to test on.
-        class = df.history_event_artifact_createdst,
-        resolve = function(event)
-            return {
-                subject_hf = event.creator_hfid,
-                object_name = artifact_record_name(event.artifact_id),
-                site_id = event.site,
-                entity_id = event.entity,
-            }
-        end,
-    },
-    {   -- A masterwork. NOTE maker/maker_entity/site are declared on the
-        -- PARENT class (history_event_masterpiece_createdst :1302), not on
-        -- the _itemst child -- they are still reachable as plain fields
-        -- because DFHack flattens inheritance, but the citation matters for
-        -- anyone checking the xml.
-        class = df.history_event_masterpiece_created_itemst,
-        resolve = function(event)
-            return {
-                subject_hf = event.maker,
-                site_id = event.site,
-                entity_id = event.maker_entity,
-            }
-        end,
-    },
-    {   -- A figure joining a civ, or taking a position in one.
-        class = df.history_event_add_hf_entity_linkst,
-        resolve = function(event)
-            return {
-                subject_hf = event.histfig,
-                actor_hf = event.appointer_hfid,
-                entity_id = event.civ,
-                link_type = df.histfig_entity_link_type[event.link_type],
-            }
-        end,
-    },
-}
-
--- Map whatever subtype this event is onto the shared vocabulary and write
--- it into `payload`. Writes nothing at all for a subtype with no resolver,
--- which is the common case -- 47 of 57 real scenes carry no event, and
--- plenty of the rest will be types nobody has mapped. Silence is correct
--- there: the existing event_type/event_year still render as they always did.
-local function commemoration_into(payload, event)
-    for _, entry in ipairs(COMMEMORATION_RESOLVERS) do
-        if entry.class:is_instance(event) then
-            local ok, fields = pcall(entry.resolve, event)
-            if not ok or not fields then
-                -- Deliberately quiet in the payload, loud in the console:
-                -- an unreadable field is a bug worth seeing, but it must not
-                -- cost the scene, which is already rendered by this point.
-                dfhack.printerr(
-                    'fortress-logger: commemoration resolve failed for '
-                    .. tostring(payload.event_type) .. ': ' .. tostring(fields))
-                return
-            end
-            -- nil rather than -1 throughout, so an absent participant is
-            -- absent rather than a join key every unidentified event shares
-            -- -- the same rule slab topic_hf_id follows.
-            local subject_hf = fields.subject_hf
-            if subject_hf == -1 then subject_hf = nil end
-            local actor_hf = fields.actor_hf
-            if actor_hf == -1 then actor_hf = nil end
-
-            payload.event_subject_hf = subject_hf
-            payload.event_subject_name = hf_name_of(subject_hf)
-            payload.event_actor_hf = actor_hf
-            payload.event_actor_name = hf_name_of(actor_hf)
-            payload.event_object_name = fields.object_name
-            -- The ids alongside the names, which the phase spec called for
-            -- and the first implementation only did for historical figures.
-            -- The first playtest showed why it matters: all four resolved
-            -- events came back with event_site_name = 'Dangledmines', which
-            -- is either true (they all happened at this site) or a resolver
-            -- always returning the fort's own -- and with no id in the log
-            -- there is no way to tell those apart. A name is for reading; an
-            -- id is what makes a claim falsifiable.
-            local site_id = fields.site_id
-            if site_id == -1 then site_id = nil end
-            local entity_id = fields.entity_id
-            if entity_id == -1 then entity_id = nil end
-            payload.event_site_id = site_id
-            payload.event_entity_id = entity_id
-            payload.event_site_name = site_name_of(site_id)
-            payload.event_entity_name = entity_name_of(entity_id)
-            payload.event_slayer_race = fields.slayer_race
-            payload.event_link_type = fields.link_type
-            return
-        end
-    end
-end
-
--- One payload per ART_IMAGE improvement on the item -- never one payload
--- with a list of scenes.
---
--- The artifact's five improvements can resolve on five different days,
--- because chunk residency is per chunk and transient. A single event
--- carrying a `scenes` list would then have to either stop at the first
--- success (losing the rest), re-emit itself as more arrive (making the
--- reader merge partial records), or withhold everything until the last
--- sibling resolves (one stuck scene hiding four readable ones). Per-scene
--- events make the retry per-improvement instead: see plan.md phase 11.
---
--- `name` rides along because the account may have to introduce the artifact
--- itself. A scene read months later belongs on the artifact's line, and if
--- that line was written in an earlier session the reader has nothing but an
--- item_id to go on. getReadableDescription returns exactly the artifact's
--- name (and, for an artifact, nothing else -- see the note further down).
--- `skip(index)` lets the daily sweep decline an improvement it has already
--- read WITHOUT paying to resolve it. That is not a micro-optimisation: the
--- expensive part is rendering, which allocates a native string and calls a
--- vmethod per element, and without this the sweep would re-render every
--- scene of every artifact in the fort once per in-game day forever.
-local function artifact_image_payloads(item, captured, skip)
-    local payloads = {}
-    if not df.item_constructed:is_instance(item) then
-        return payloads
-    end
-
-    -- Lazy, and memoised, because the sweep calls this for EVERY artifact in
-    -- the fort every in-game day and most of them have nothing left to read.
-    -- getReadableDescription translates a language_name; read eagerly it
-    -- charged that to all ~134 artifacts daily and forever, to build a string
-    -- only ever used on a payload we actually emit. Hoisting it above the
-    -- loop looked like the cheap thing to do and was the opposite -- the
-    -- skip predicate exists precisely so a fully-read artifact costs nothing
-    -- but its `is_instance` checks, and this walked straight past it.
-    local name, name_read = nil, false
-    local function artifact_name()
-        if not name_read then
-            name_read = true
-            local ok, described = pcall(dfhack.items.getReadableDescription, item)
-            if ok then
-                name = described
-            end
-        end
-        return name
-    end
-
-    for index, imp in ipairs(item.improvements) do
-        if df.itemimprovement_art_imagest:is_instance(imp)
-                and not (skip and skip(index)) then
-            -- df.item.xml:258-265 nests the ids one level deeper than they
-            -- look: itemimprovement_art_imagest declares <compound
-            -- name='image'> holding id/subid, and the base itemimprovement
-            -- class declares no `id` at all. So imp.image.id, never imp.id
-            -- -- and reading a field a DF class doesn't declare RAISES.
-            local image_id = imp.image.id
-            local image_subid = imp.image.subid
-            local payload = {
-                item_id = item.id,
-                -- The improvement's position as ipairs yields it. Whether
-                -- DFHack numbers a df vector from 0 or 1 here is not
-                -- checkable without the game and does not matter: what the
-                -- retry needs is that the SAME improvement gets the same
-                -- number on a later day, which holds because improvements
-                -- are appended and never reordered. Treat it as an opaque
-                -- key, not as an offset into anything.
-                improvement = index,
-                captured = captured,
-                name = artifact_name(),
-                image_id = image_id,
-                image_subid = image_subid,
-            }
-
-            local art_image, reason = find_art_image(image_id, image_subid)
-            if not art_image then
-                payload.resolved = false
-                payload.unresolved_reason = reason
-            else
-                -- Behind pcall so a raise costs this scene's text rather
-                -- than the rest of the handler. An error partway through
-                -- aborts what follows while leaving what came before
-                -- written, which is how phase 8 produced 6 artifact_creation
-                -- events and 0 artifact_image with nothing looking wrong.
-                local rendered, err = pcall(function()
-                    local elements = {}
-                    for _, element in ipairs(art_image.elements) do
-                        table.insert(elements,
-                                     render_art_name(element, true, true, false))
-                    end
-
-                    local properties = {}
-                    for _, property in ipairs(art_image.properties) do
-                        table.insert(properties,
-                                     render_art_name(property, art_image, true, false))
-                    end
-
-                    payload.elements = elements
-                    payload.properties = properties
-                    payload.artist_hf_id = art_image.artist
-                    payload.image_year = art_image.year
-                    payload.quality = df.item_quality[art_image.quality]
-
-                    if art_image.event and art_image.event ~= -1 then
-                        local event = df.history_event.find(art_image.event)
-                        if event then
-                            payload.event_type =
-                                df.history_event_type[event:getType()]
-                            payload.event_year = event.year
-                            -- Phase 15. Additive: the two fields above keep
-                            -- their names and meanings, so every row ever
-                            -- written still reads the same.
-                            commemoration_into(payload, event)
-                        end
-                    end
-                    return true
-                end)
-
-                if rendered then
-                    payload.resolved = true
-                else
-                    payload.resolved = false
-                    payload.unresolved_reason = 'render_raised'
-                    payload.error = tostring(err)
-                end
-            end
-
-            table.insert(payloads, payload)
-        end
-    end
-    return payloads
-end
 
 -- The retry. Walks every artifact in the world once per in-game day and
 -- re-attempts any scene this session has not yet read.
@@ -1734,7 +1173,7 @@ function sweep_artifact_images()
         if item then
             walked = walked + 1
             local seen = artifact_image_seen[item.id]
-            local payloads = artifact_image_payloads(
+            local payloads = art.artifact_image_payloads(
                 item, 'deferred',
                 function(index) return seen ~= nil and seen[index] end)
             for _, payload in ipairs(payloads) do
@@ -1864,7 +1303,7 @@ local function memorial_payload(building, slab, use_mode)
         if ok and name and name ~= '' then
             payload.topic_name = name
         end
-        payload.topic_race_name = race_name_of(hf.race)
+        payload.topic_race_name = common.race_name_of(hf.race)
         -- The bridge for graves whose death predates phase 12. A histfig
         -- carries the unit id it belongs to, and EVERY death this project
         -- has ever logged has a unit_id -- so this is a second join key that
@@ -1932,133 +1371,6 @@ end
 -- is named, no biome is called pleasant, no level is called busy. Python
 -- does that, where it can be revised against logs already on disk.
 
--- A language_name rendered, or nil. The same call and the same guarding as
--- site_name_of/entity_name_of above; separate because those take an id and
--- this takes the name struct itself (a world_region carries its name inline
--- rather than through a findable record).
-local function translated_name(name, in_english)
-    if not name then
-        return nil
-    end
-    local ok, text = pcall(dfhack.translation.translateName, name, in_english)
-    if ok and text and text ~= '' then
-        return text
-    end
-    return nil
-end
-
--- One biome sample per 16x16 map block. A block is the unit DF stores tile
--- data in, and `getTileBiomeRgn` reads a per-TILE designation index into the
--- containing block's `region_offset` table (Maps.cpp:956-971), so tiles in
--- one block can belong to different world regions -- but sampling finer than
--- a block buys resolution nobody reads, and the display only ever names the
--- regions and their share.
-local BIOME_SAMPLE_STEP = 16
-
--- Where in the z column to try a biome sample.
---
--- Any loaded tile carries a biome index, so in fortress mode almost any z
--- works -- but "almost" is doing real work in that sentence, and a nil from
--- an unlucky z would silently drop a region from the survey. So each column
--- tries several depths before giving up. Ordered mid-map first because a
--- mid-map z is solid rock or fort in every embark, where the top of the map
--- is usually open sky and the bottom is sometimes hell.
-local function biome_sample_zs(map)
-    local mid = math.floor(map.z_count / 2)
-    return {mid, math.floor(map.z_count / 4), math.floor(map.z_count * 3 / 4),
-            map.z_count - 1, 0}
-end
-
--- Everything DF knows about one world region, resolved to strings here.
---
--- Sources:
---   Lua API.rst:2415 -- dfhack.maps.getRegionBiome(x,y) -> region_map_entry
---   df.region.xml:278-313 -- region_map_entry fields: elevation (0-99 ocean,
---     150+ mountain), rainfall/vegetation/drainage/volcanism/savagery/
---     salinity all 0-100, evilness 0-32 good / 33-65 neutral / 66-100 evil,
---     temperature in Urists (10000 = 0 C), region_id (ref-target
---     world_region), geo_index.
---   Lua API.rst:2419 -- dfhack.maps.getBiomeType(x,y) -> df.biome_type,
---     whose `caption` attribute is the readable form. Both the enum KEY and
---     the caption are logged: the key is the stable join value, the caption
---     is the only thing fit to print. Phase 9 shipped prose that read as an
---     enum name; logging one and not the other is how that happens.
---   df.region.xml:328-338 -- world_region, instance-vector
---     $global.world.world_data.regions, carrying a language_name `name` and
---     a world_region_type `type` (Swamp/Desert/Forest/Mountains/Ocean/Lake/
---     Glacier/Tundra/Grassland/Hills).
---
--- The region lookup is by INDEX, not by find(): world_region declares no
--- key-field, so `region_id` is a position in that vector. Verified against
--- the record's own `index` field, with a linear search as the fallback --
--- this runs once per session, so the cost of being sure is nothing.
-local function region_biome_payload(rx, ry)
-    local entry = dfhack.maps.getRegionBiome(rx, ry)
-    if not entry then
-        return nil
-    end
-
-    local payload = {
-        region_x = rx,
-        region_y = ry,
-        elevation = entry.elevation,
-        rainfall = entry.rainfall,
-        vegetation = entry.vegetation,
-        temperature = entry.temperature,
-        evilness = entry.evilness,
-        drainage = entry.drainage,
-        volcanism = entry.volcanism,
-        savagery = entry.savagery,
-        salinity = entry.salinity,
-    }
-
-    -- Guarded twice, because this is the one lookup in the phase with no
-    -- precedent anywhere else in this project (the pattern is copied from
-    -- DFHack's own orders.lua:318, `df.skill_rating.attrs[i].caption`).
-    -- First the enum KEY: if getBiomeType hands back something outside the
-    -- enum, `df.biome_type[id]` is nil and there is nothing worth logging.
-    -- Then pcall around `.attrs`, since an out-of-range attribute index is
-    -- exactly the shape of thing that raises rather than returning nil -- and
-    -- a raise here would cost the whole region, not just its caption.
-    local biome_id = dfhack.maps.getBiomeType(rx, ry)
-    local biome_key = biome_id and df.biome_type[biome_id]
-    if biome_key then
-        payload.biome = biome_key
-        local ok, attrs = pcall(function() return df.biome_type.attrs[biome_id] end)
-        if ok and attrs and attrs.caption and attrs.caption ~= '' then
-            payload.biome_type = attrs.caption
-        end
-    end
-
-    local region_id = entry.region_id
-    if region_id and region_id ~= -1 then
-        payload.region_id = region_id
-        local regions = df.global.world.world_data.regions
-        local region = regions[region_id]
-        if not region or region.index ~= region_id then
-            region = nil
-            for _, candidate in ipairs(regions) do
-                if candidate.index == region_id then
-                    region = candidate
-                    break
-                end
-            end
-        end
-        if region then
-            payload.region_type = df.world_region_type[region.type]
-            -- Both forms, and the display uses English. DF shows a region
-            -- as "The Bogs of Whispering" in-game while the dwarves' own
-            -- word for it is "Ustuthkiwed"; the native form is the one that
-            -- makes a fort sound like it belongs somewhere, and neither is
-            -- recoverable later from the other. pcall on each for the same
-            -- reason site_name_of does it -- a raise should cost a label.
-            payload.region_english = translated_name(region.name, true)
-            payload.region_name = translated_name(region.name, false)
-        end
-    end
-
-    return payload
-end
 
 -- The map, and which world regions it sits across.
 --
@@ -2067,219 +1379,46 @@ end
 -- as its map being populated -- and a survey that runs too early returns an
 -- empty answer that the once-per-session guard would then make permanent.
 --
+-- The sampling itself moved to fortress_logger_terrain.lua; what stayed here
+-- is the part that owns something -- the once-per-session flag and the
+-- write. A nil payload means "not ready", so the flag is NOT set and the
+-- next sweep tries again.
+--
 -- Returns the number of regions found, for the timing line.
 function survey_terrain()
-    local map = df.global.world.map
-    if not map or map.x_count == 0 or map.z_count == 0 then
-        -- Not an error, and deliberately not marked surveyed: the next
-        -- sweep tries again. Same "not now is never not ever" rule the
-        -- artifact and slab sweeps use.
+    local payload, regions = terrain.survey()
+    if not payload then
         return 0
     end
-
-    local zs = biome_sample_zs(map)
-    local found, order, sampled = {}, {}, 0
-    for x = 0, map.x_count - 1, BIOME_SAMPLE_STEP do
-        for y = 0, map.y_count - 1, BIOME_SAMPLE_STEP do
-            local rx, ry
-            for _, z in ipairs(zs) do
-                -- Returns nil (not 0,0) when the tile has no resolvable
-                -- biome: PushPosXY pushes nil for an invalid coord2d
-                -- (LuaTools.cpp:207-213) and coord2d default-constructs to
-                -- -30000,-30000 (df.dfhack.xml:578-580). So there is no
-                -- ambiguity with the world's real (0,0) corner.
-                rx, ry = dfhack.maps.getTileBiomeRgn(x, y, z)
-                if rx then
-                    break
-                end
-            end
-            if rx then
-                sampled = sampled + 1
-                local key = rx .. ',' .. ry
-                if not found[key] then
-                    local payload = region_biome_payload(rx, ry)
-                    if payload then
-                        payload.samples = 0
-                        found[key] = payload
-                        order[#order + 1] = payload
-                    end
-                end
-                if found[key] then
-                    found[key].samples = found[key].samples + 1
-                end
-            end
-        end
-    end
-
-    if #order == 0 then
-        return 0
-    end
-
-    -- Biggest share first, so the display's "a temperate marsh, on the edge
-    -- of taiga forest" reads off the order rather than re-deriving it.
-    table.sort(order, function(a, b) return a.samples > b.samples end)
-
     terrain_surveyed = true
-    write_event('fort_terrain', {
-        x_count = map.x_count,
-        y_count = map.y_count,
-        z_count = map.z_count,
-        -- WHERE THE MAP SITS IN THE WORLD, and the only reason the Depths
-        -- section can print numbers a player recognises.
-        --
-        -- `unit.pos.z` is a raw map block index counting up from the bottom of
-        -- the map; DF's UI shows an ELEVATION, and the two differ by a
-        -- constant. The conversion is `elevation = z + region_z - 100`, where
-        -- the 100 is DF v50's reported-elevation offset. Sourced from two
-        -- DFHack plugins that report elevations to the player, one of which
-        -- says so in a comment:
-        --   plugins/prospector.cpp:654-655 -- "the '- 100' is because DF v50
-        --     and later have a 100 offset in reported elevation";
-        --     int global_z = world->map.region_z + z - 100;
-        --   plugins/aquifer.cpp:178-184 -- int elev_off = region_z - 100,
-        --     printed as "z-level {} (elevation {})".
-        -- Fields: df.world.xml:595-597, region_x/region_y/region_z
-        -- (original-name mmcorner_x/y/z), read off the same struct as the
-        -- counts above.
-        --
-        -- Logged rather than converted here: this is a raw field, and the
-        -- arithmetic is presentation. Logging it also makes every level in
-        -- every past sitting convertible after the fact, which is the whole
-        -- point -- the first real playtest reported the fort's busiest level
-        -- as 142 when the player's own screen calls it 13.
-        region_x = map.region_x,
-        region_y = map.region_y,
-        region_z = map.region_z,
-        sample_step = BIOME_SAMPLE_STEP,
-        tiles_sampled = sampled,
-        regions = order,
-    })
-    return #order
-end
-
--- DFHack's stress thresholds, as a dense 1-based array.
---
--- Source: library/modules/Units.cpp:2117 --
--- stress_cutoffs {50000, 25000, 10000, -10000, -25000, -50000, -100000},
--- read live via dfhack.units.getStressCutoffs() (Lua API.rst:2003) so a
--- census is binned by the cutoffs of the DFHack that took it rather than by
--- numbers copied into this file.
---
--- Re-indexed rather than logged as returned, because LuaApi.cpp:2407 inserts
--- them with keys 0..6 and json.lua encodes a numeric-keyed table as a JSON
--- ARRAY (GOTCHAS) -- so a 0-based table would arrive in Python shifted by
--- one, which is exactly the sort of error that reads as "everyone is
--- slightly happier than they are".
-local function stress_cutoffs()
-    local ok, raw = pcall(dfhack.units.getStressCutoffs)
-    if not ok or type(raw) ~= 'table' then
-        return nil
-    end
-    local first = (raw[0] ~= nil) and 0 or 1
-    local out = {}
-    for i = first, first + 63 do
-        if raw[i] == nil then
-            break
-        end
-        out[#out + 1] = raw[i]
-    end
-    return (#out > 0) and out or nil
+    write_event('fort_terrain', payload)
+    return regions
 end
 
 -- Every citizen's stress, once per in-game day.
 --
--- Raw stress, NOT dfhack.units.getStressCategory(unit). The function is the
--- obvious call and it is the wrong one here: Units.cpp:2119-2123 returns the
--- MIDDLE category for a unit with no soul, so a soulless citizen would be
--- indistinguishable in the log from a genuinely content one. Raw stress with
--- the cutoffs beside it lets Python bin exactly as DFHack does and count the
--- soulless separately. (Source for the field: unit.status.current_soul,
--- df.unit.xml:2973 -> unit_soul.personality, df.soul.xml:69 ->
--- unit_personality.stress, df.personality.xml:1491.)
---
--- Parallel arrays rather than a list of objects: 60 citizens a day for a
--- fort's whole life is the one payload here whose size is worth caring
--- about, and two flat arrays cost about a third of what 60 two-key objects
--- do. NOT a table keyed by unit id, for the json.lua reason above.
---
--- Citizens with no soul are simply absent from the arrays rather than
--- present with a null: a Lua array cannot hold nil without ending early, so
--- a "null" here would silently truncate everyone after the first soulless
--- dwarf. `population` and `soulless` are what make the arrays' length
--- explicable.
+-- The counting (and the long note on why it reads raw stress rather than
+-- dfhack.units.getStressCategory) moved to fortress_logger_census.lua. What
+-- stayed is the write, which is this script's job.
 function take_citizen_census()
-    local citizens = dfhack.units.getCitizens()
-    local unit_ids, stress, soulless = {}, {}, 0
-    for _, unit in ipairs(citizens) do
-        local soul = unit.status.current_soul
-        if soul then
-            unit_ids[#unit_ids + 1] = unit.id
-            stress[#stress + 1] = soul.personality.stress
-        else
-            soulless = soulless + 1
-        end
-    end
-
-    write_event('citizen_census', {
-        population = #citizens,
-        soulless = soulless,
-        stress_cutoffs = stress_cutoffs(),
-        unit_ids = unit_ids,
-        stress = stress,
-    })
-    return #citizens
+    local payload, population = census.citizen_census_payload()
+    write_event('citizen_census', payload)
+    return population
 end
 
--- One sighting pass: where every citizen is, right now.
+-- One sighting pass, accumulated into level_seen.
 --
--- Three counters per level, and the second is the reason this is not just a
--- head count. A level holding twenty sleeping dwarves is the opposite of
--- busy, so `working` (does this citizen hold a job) is counted separately
--- and the display prints it beside presence rather than folding them into
--- one invented score. `outside` is what lets Python find the surface without
--- being told where it is: DF has no "surface z" field and DFHack has no call
--- for one, but a tile knows whether it can see the sky.
---
--- Sources:
---   Lua API.rst:1730 -- dfhack.units.getCitizens(), the same call
---     check_population_change uses, so the two censuses cannot disagree
---     about who counts as a citizen.
---   Lua API.rst:1736 -- dfhack.units.getPosition(unit) returns x,y,z and the
---     docs say to prefer it over unit.pos, which is wrong for a caged unit.
---     Returns nil for an invalid position, hence the `if z` guard.
---   df.unit.xml:2783 -- unit.job.current_job, a job pointer.
---   Lua API.rst:2411 -- dfhack.maps.getTileFlags(x,y,z) returns the
---     designation and occupancy refs. NOTE the name: Maps.h has a
---     getTileDesignation but Lua does NOT expose it (LuaApi.cpp:3823-3841
---     lists getTileFlags and no designation entry), so the obvious guess
---     fails at runtime.
---   df.d_basics.xml:11010 -- tile_designation.outside, original name
---     SKY_VIEW.
+-- The pass itself is in fortress_logger_census.lua; the accumulator and the
+-- two counters stay here, because start_new_session_log() has to clear them
+-- on a world change and this script is the one that knows when that is.
+-- level_seen is handed over as an argument -- a Lua table is a reference, so
+-- the module fills in the table this file owns.
 local function sample_levels()
     if not log_file then
         return
     end
-    local started = dfhack.getTickCount()
-    for _, unit in ipairs(dfhack.units.getCitizens()) do
-        local x, y, z = dfhack.units.getPosition(unit)
-        if z then
-            local level = level_seen[z]
-            if not level then
-                level = {present = 0, working = 0, outside = 0}
-                level_seen[z] = level
-            end
-            level.present = level.present + 1
-            if unit.job.current_job then
-                level.working = level.working + 1
-            end
-            local designation = dfhack.maps.getTileFlags(x, y, z)
-            if designation and designation.outside then
-                level.outside = level.outside + 1
-            end
-        end
-    end
     level_sample_count = level_sample_count + 1
-    level_sample_ms = level_sample_ms + (dfhack.getTickCount() - started)
+    level_sample_ms = level_sample_ms + census.sample_into(level_seen)
 end
 
 -- Write the sightings accumulated since the last flush, and start again.
@@ -2446,8 +1585,8 @@ eventful.onItemCreated.fortress_logger = function(item_id)
         description = dfhack.items.getReadableDescription(item),
         decorated_description = dfhack.items.getDescription(item, 0, true),
         material = material,
-        art_description = art_description_of(item),
-        improvements = improvements_of(item),
+        art_description = art.art_description_of(item),
+        improvements = art.improvements_of(item),
     })
 
     -- ------------------------------------------------------------
@@ -2529,7 +1668,7 @@ eventful.onItemCreated.fortress_logger = function(item_id)
     -- captured fine) and still emitted no artifact_image line, with no way
     -- to tell which step had failed. Now the event is always written when
     -- the improvement is present, and carries WHY it could not be resolved.
-    for _, payload in ipairs(artifact_image_payloads(item, 'immediate')) do
+    for _, payload in ipairs(art.artifact_image_payloads(item, 'immediate')) do
         write_event('artifact_image', payload)
         if payload.resolved then
             local seen = artifact_image_seen[item_id] or {}

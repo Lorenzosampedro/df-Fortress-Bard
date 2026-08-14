@@ -39,13 +39,184 @@ invisible to 278 passing unit tests.
 ## Ongoing / not phase-bound
 
 - Suggest `/session-report` after each major change lands (CLAUDE.md rule).
-- **Next playtest: run `python -m analysis.verify_playtest`.** Three phases
-  of Lua (7, 8, 9) shipped without executing. `VERIFY.md` says what to do
-  in-game to exercise each; the script grades the resulting log. The one
-  genuinely uncertain claim is whether `marked_for_slaughter` survives to
-  the moment a butchered animal dies — if it doesn't, butchery detection
-  moves to `was_killed`.
+- **Next playtest: run `python -m analysis.verify_playtest`.** `VERIFY.md`
+  says what to do in-game to exercise each claim; the script grades the
+  resulting log. Phases 7, 8, 9 and 18 have now all executed on a real fort.
+- **ANSWERED 2026-08-14 — `marked_for_slaughter` survives to death.** This
+  was the project's one genuinely uncertain claim, carried here for months:
+  if the flag were cleared before the animal died, butchery detection would
+  have to move to `was_killed`. It is not cleared. Measured over one fort's
+  entire 127-death history (109 carrying the field):
+
+  | | deaths | marked at death |
+  |---|---|---|
+  | fort livestock (`civ_id != -1`) | 39 | **29** |
+  | wildlife (`civ_id == -1`) | 70 | **0** |
+
+  `classify_death` stays on the flag. The 0-of-70 is the control and it is
+  what exposed the check that was grading this: it counted any unmarked
+  animal death as a failure, so a single wild boar — never eligible for the
+  flag — reported a broken build. Fixed to weigh only fort livestock killed
+  on purpose, with `tests/test_slaughter_flag.py` (8 tests, 5 of which fail
+  against the old logic; one passes against both, on purpose, to prove the
+  check kept its teeth rather than being silenced).
+
+  The general lesson is recorded in CLAUDE.md: the question a check asks has
+  to be the question you care about, and "no evidence" must not be able to
+  render as "evidence of failure".
 - Keep README in sync as event types/payloads change.
+
+## Phase 17 — Cleanup: one seam in Python, one in Lua
+
+A maintainability pass, not a feature. Scope was chosen from a survey of
+the whole tree against current practice; the parts deliberately **not**
+done are listed at the end so they read as decisions rather than misses.
+
+The output spec for a refactor is unusual and worth stating plainly:
+**the acceptance criterion is that nothing changes.** `render()` output
+is the product, so the golden file in `tests/fixtures/` is the contract —
+if `git diff` touches it, the refactor was wrong and gets reverted, not
+re-blessed. (CLAUDE.md's "never bless output you know is wrong" applies
+doubly here: a snapshot diff during a pure move is *evidence of a bug*,
+and blessing it would destroy the only signal the phase has.)
+
+### 17a — `bard/phrasing.py` — SHIPPED
+
+**Question it answers:** where does a sentence-fragment helper live, when
+three modules need it?
+
+**The defect that motivated it,** which is the interesting part. `curate`
+and `fort_state` had each grown their own `_article()`:
+
+```
+curate:      article("unicorn") -> "a"    # knows "uni-" opens on a consonant
+fort_state:  article("unicorn") -> "an"
+```
+
+Both were correct against their own tests. Neither test could see the
+other. That is precisely the composition failure CLAUDE.md says unit tests
+are blind to — and it was reachable in the product, since `fort_state`'s
+copy spells the biome line ("A untamed wilds") while `curate`'s spells the
+casualty list.
+
+Underneath it was a layering problem, not a duplication problem:
+`fort_state.py` **and** `app.py` were both importing `curate`'s
+underscore-private helpers by name. Three modules deep in one module's
+privates means the seam was already there and simply undrawn.
+
+**What moved** — the helpers that are about *English* rather than about DF
+events: `race_label`, `who`, `is_named_individual`, `pluralize`,
+`race_plural`, `article`, `readable_cause`, `join`, `count`,
+`tidy_df_text`, `named`. The test for the naming heuristic moved with it.
+
+**What deliberately did not move:** the `_fmt_*` event formatters.
+`fort_state` reuses four of them so the museum and the liner notes can
+never word one artifact differently — a documented dependency, not a leak.
+What was wrong was expressing it through the underscore, so `curate` now
+ends with a short block of public aliases that names its intended external
+surface. Aliases rather than renames: those four sit in a row of thirty-odd
+sibling formatters registered in `FORMATTERS`, and renaming only the four
+with an outside caller would make them look special inside the file, when
+what is special about them is outside it.
+
+**Verified:** golden snapshot byte-identical (`git diff` empty), 504/504.
+
+### 17b — splitting `fortress-logger.lua` — SHIPPED, VERIFIED IN-GAME 2026-08-14
+
+2,720 lines to 1,859, across three new `reqscript` modules.
+
+**Verified on a real fort, 2026-08-14.** `Phase 18 — split modules reported`
+PASS with `citizen_census x23, level_activity x23` (the counts climbing
+across re-runs is what proves the timers *rescheduled* rather than firing
+once), `fort_terrain x1` as designed, and 62 artifact_image across 32
+artifacts. Every moved subsystem executed: `terrain.survey()` returned a
+captioned and named region, `census.sample_into` accumulated 149 levels,
+`art.artifact_image_payloads` resolved 62/62 scenes, and
+`art.commemoration_into` resolved 11/11 across five event subtypes
+including `HIST_FIGURE_DIED` and `ARTIFACT_CREATED` — the two resolvers
+that call the relocated `common.race_name_of` and `artifact_record_name`.
+DFHack console clean at load: no "Could not find script", no "attempt to
+call a nil value". Sampling cost 0.86 ms/pass, so the module indirection
+is not measurable.
+
+**The seam moved once the code was measured, and the measurement is the
+interesting part.** The plan above assumed whole subsystems would move,
+with their state, and that the risk was the state. A dependency scan showed
+something better: `write_event` and the mutable tables are touched **only**
+inside the sweeps, never in the computation underneath them. So the split
+is not "art moves out" but *"the pure lookup moves out and the sweep that
+owns something stays"*:
+
+| module | lines | owns |
+|---|---|---|
+| `fortress_logger_art.lua` | 576 | nothing — pure lookups |
+| `fortress_logger_terrain.lua` | 244 | nothing |
+| `fortress_logger_census.lua` | 145 | nothing |
+| `fortress-logger.lua` | 1,859 | the file handle, every counter, every `_seen` table |
+
+That makes the GOTCHAS reqscript hazard structurally unreachable for the
+new modules rather than merely avoided: a module holding no state cannot
+have state silently reset by a reload, and the worst an environment rebuild
+can cost is re-running some function definitions.
+
+Three consequences worth recording:
+
+- `survey_terrain()` became `terrain.survey()` **returning** a payload
+  instead of logging one, with `nil` for "map not ready". The
+  once-per-session flag stays with the caller, which is what keeps the
+  "not now is never not ever" retry honest.
+- `sample_into(level_seen)` takes the accumulator **as an argument**. Level
+  activity genuinely accumulates across twelve passes, so the table stays
+  owned by the script that clears it on a world change; Lua passes tables
+  by reference, so the counting still happens in the module.
+- `race_name_of` moved to `fortress_logger_common.lua`. Five call sites in
+  three files now need it, and injecting a DF-raws lookup into three
+  signatures to avoid one shared pure function was the worse trade.
+
+**`LOGGER_VERSION` stays 17.** No payload changed, so bumping it would
+falsely tell a reader the log's shape moved.
+
+**What replaces the Lua interpreter this machine doesn't have:**
+`tests/test_lua_modules.py` (11 tests) asserts the module contract that
+block-counting cannot see — every `--@module = true` present and
+column-anchored, every `art.foo()` call resolving to a real global in that
+module's file, and **no module declaring chunk-scope mutable state**. That
+last one enforces the design rule rather than documenting it; a later
+`local seen = {}` added to a module would look innocent in review and
+reintroduce exactly the hazard the split was shaped around. Both checks
+were confirmed to fail against a deliberately broken file before being
+kept — an export demoted back to `local`, and a table added to a module.
+
+`analysis/verify_playtest.py` gains `check_module_split`, which is built
+not to SKIP: `fort_terrain`, `citizen_census` and `level_activity` fire on
+timers rather than on player action, so their absence is a FAIL for any
+session of real length. The art module has no timer, so it is judged only
+when the session proves a decorated artifact existed — stated in the detail
+line rather than hidden.
+
+**Not moved:** the memorial-slab sweep (~115 lines). It is the same shape
+as the others and would split the same way; it was outside the three
+modules agreed here, and bundling it in would have widened an already
+unverifiable change.
+
+### Surveyed and deliberately not done
+
+- **`src/` layout.** Its purpose is to stop a distributed library
+  importing its working copy instead of the installed one. This is an app
+  run from the checkout; flat is the right call and migrating would be
+  churn for a problem the project does not have.
+- **A blanket type-hint pass.** 0 of ~250 functions are annotated, but the
+  docstrings genuinely carry the weight here. Worth doing only at the
+  layer boundaries (`ingest.build_*` returns), where "what shape is this"
+  is a real question — not as a sweep.
+- **`pyproject.toml` / ruff / CI.** The right next cleanup, and the lowest
+  risk of any of them: it would also retire the `sys.path` insert in
+  `tests/conftest.py`, which is the pattern pytest's own docs steer away
+  from (`pythonpath` ini option or an editable install instead).
+- **Splitting `ingest.py`** (2,049 lines; source discovery / envelope
+  reading / eight `build_*` view builders that share almost nothing).
+- **The docs archive.** `IMPLEMENTED.md` is 2,630 lines — it is now what
+  `plan.md` was before the split that CLAUDE.md records.
 
 ## Phase 6 — Naming the fighters (in progress)
 
