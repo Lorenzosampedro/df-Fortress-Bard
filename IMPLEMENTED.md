@@ -515,7 +515,9 @@ terminal.** The whole load ran inline in `on_mount`, so Textual could not
 paint so much as a header until it finished.
 
 Three separate causes, fixed as three phases. Numbers are wall-clock on that
-fort, measured through Textual's headless `run_test()` harness.
+fort, measured through Textual's headless `run_test()` harness. The
+loading text itself was read in a real terminal and confirmed
+2026-08-13 — the one part a headless harness cannot grade.
 
 ### A — filter before converting (5.2s → 0.29s)
 
