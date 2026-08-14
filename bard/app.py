@@ -27,6 +27,7 @@ from textual.widgets import (
 )
 from textual_plotext import PlotextPlot
 
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 
 from analysis.ingest import (
@@ -76,6 +77,37 @@ def _total_size(files):
     if total >= 1024:
         return f"{total / 1024:.0f} KB"
     return f"{total} bytes"
+
+
+# The sitting's counts, in the order a reader wants them: how much happened,
+# then what kind. Singular forms, because the plural is derived and the
+# singular is not -- "1 artifacts" was what this looked like when the nouns
+# were hardcoded plural.
+_TALLY_FIELDS = (
+    ("events", "event"),
+    ("deaths", "death"),
+    ("arrivals", "arrival"),
+    ("artifacts", "artifact"),
+    ("combat_reports", "combat report"),
+)
+
+
+def _tally(summary):
+    """A sitting's counts as one line, each noun agreeing with its number.
+
+    Zeroes are kept: "0 deaths" is a fact about the sitting and reads as
+    one. Notes are the exception and appear only when there are some -- a
+    "0 notes" would read as a nag to write some rather than as a count.
+    """
+    parts = [
+        f"{summary.get(key, 0)} "
+        f"{noun if summary.get(key, 0) == 1 else curate_module._pluralize(noun)}"
+        for key, noun in _TALLY_FIELDS
+    ]
+    if summary.get("notes"):
+        count = summary["notes"]
+        parts.append(f"{count} {'note' if count == 1 else 'notes'}")
+    return "  ·  ".join(parts)
 
 
 def chart_width(chart):
@@ -695,18 +727,7 @@ class BardApp(App):
             self.first_read, self.later_reads)
         summary = curate_module.summarize(session["events"])
 
-        header = (
-            f"{summary.get('events', 0)} events  ·  "
-            f"{summary.get('deaths', 0)} deaths  ·  "
-            f"{summary.get('arrivals', 0)} arrivals  ·  "
-            f"{summary.get('artifacts', 0)} artifacts  ·  "
-            f"{summary.get('combat_reports', 0)} combat reports"
-        )
-        if summary.get("notes"):
-            # Only shown when there are any -- a zero here would read as a
-            # nag to write notes rather than a fact about the session.
-            count = summary["notes"]
-            header += f"  ·  {count} {'note' if count == 1 else 'notes'}"
+        header = _tally(summary)
         title = f"The Bard sings of {session['label']}"
         body = curate_module.render(entries, title)
         self.current_text = body
@@ -777,15 +798,60 @@ class BardApp(App):
         to be forwarded to whichever sub-tab is currently open, or the arrow
         keys would silently keep driving the session list.
         """
-        self._focus_pane(event.pane.id)
+        # After the refresh rather than during it. Activating a tab mounts
+        # its content, and this handler can run before that mount finishes --
+        # at which point the scroller does not exist yet and focusing it
+        # raised NoMatches out of an event handler, which takes the whole app
+        # down. Deferring means the pane is there by the time we look, so the
+        # arrow keys actually land where they should; the guards below are
+        # what stops a miss from being fatal if it ever happens anyway.
+        self.call_after_refresh(self._focus_pane, event.pane.id)
+
+    def _pane_is_showing(self, pane_id):
+        """Whether `pane_id` is the pane actually on screen right now.
+
+        Needed because the focus is deferred, and a deferred call can arrive
+        after you have moved on. That matters more than it sounds: focusing a
+        widget inside an INACTIVE TabPane makes Textual activate that tab, so
+        a stale callback does not merely focus the wrong thing -- it drags the
+        view back to a tab you already left. Switching to the liner notes
+        while a queued focus for the fort overview was still pending put the
+        fort overview back on screen, which looked like the tab click being
+        ignored. Dropping the stale call is this method's whole job.
+        """
+        try:
+            outer = self.query_one("#panes", TabbedContent).active
+        except NoMatches:
+            return False
+        if pane_id not in self._PANE_FOCUS or pane_id == "tab-data":
+            return outer == pane_id
+        # Anything else in the map is a State of the fort sub-tab, so that
+        # tab has to be open AND that sub-tab the open one.
+        if outer != "tab-state":
+            return False
+        try:
+            return self.query_one("#state-tabs", TabbedContent).active == pane_id
+        except NoMatches:
+            return False
 
     def _focus_pane(self, pane_id):
         if pane_id == "tab-state":
-            active = self.query_one("#state-tabs", TabbedContent).active
+            try:
+                active = self.query_one("#state-tabs", TabbedContent).active
+            except NoMatches:
+                active = ""
             # `active` is empty until the nested tabs have mounted, which is
             # the case on the very first activation.
             pane_id = active or "tab-overview"
-        self.query_one(self._PANE_FOCUS.get(pane_id, "#sessions")).focus()
+        if not self._pane_is_showing(pane_id):
+            return
+        try:
+            self.query_one(self._PANE_FOCUS.get(pane_id, "#sessions")).focus()
+        except NoMatches:
+            # Nothing to focus yet. The arrow keys keep driving the session
+            # list for one more keystroke, which is a small wrong thing;
+            # crashing on a tab click is a large one.
+            pass
 
     # -- actions ---------------------------------------------------
 

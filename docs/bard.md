@@ -317,6 +317,14 @@ exists.
   arrows pick sessions on the Liner notes tab and move the charts on the
   Data tab.
 
+  That focus move happens one frame *after* the tab opens, because a tab's
+  content is not mounted while the activation is being handled and focusing
+  a widget that does not exist yet took the whole app down. The deferral
+  needs a guard of its own: focusing a widget inside an inactive tab makes
+  Textual switch *to* that tab, so a focus still pending for a tab you have
+  already left would drag the view back to it. A pending focus is dropped
+  unless its pane is still the one on screen.
+
 ## Reading a battle
 
 A siege writes thousands of strike reports; the account gives each fight

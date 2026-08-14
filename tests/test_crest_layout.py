@@ -117,7 +117,13 @@ async def _open(app, pilot):
             break
     await app.workers.wait_for_complete()
     app.query_one("#panes", TabbedContent).active = "tab-notes"
-    await pilot.pause()
+    # Several pauses, not one: activating a tab lays its pane out, and the
+    # app's focus handler runs a frame later still (it defers past the mount
+    # on purpose -- see BardApp.on_tabbed_content_tab_activated). With a
+    # single pause the pane intermittently reports a width of zero, and a
+    # width of zero makes every check here pass for the wrong reason.
+    for _ in range(4):
+        await pilot.pause()
 
 
 @pytest.mark.parametrize("width", WIDTHS)
