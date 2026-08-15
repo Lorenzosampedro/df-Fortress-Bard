@@ -45,8 +45,9 @@ def two_forts(tmp_path):
 def pane_text(app, selector):
     """The text of a pane, whether the pane IS a Static or merely holds one.
 
-    `#charts` is a ScrollableContainer that the waiting state mounts a Static
-    into, where the other panes are Statics themselves.
+    A chart pane (`#chart-survival` and friends) is a ScrollableContainer
+    that the waiting state mounts a Static into, where the other panes are
+    Statics themselves.
     """
     from textual.widgets import Static
 
@@ -136,7 +137,7 @@ def test_every_pane_says_what_it_is_waiting_for(two_forts, monkeypatch):
             await pilot.pause()
             waiting = {pane: pane_text(app, pane) for pane in
                        ("#liner-notes", "#fort-overview", "#fort-cemetery")}
-            charts = pane_text(app, "#charts")
+            charts = pane_text(app, "#chart-survival")
             await settle(app, pilot)
             done = pane_text(app, "#fort-overview")
             return waiting, charts, done

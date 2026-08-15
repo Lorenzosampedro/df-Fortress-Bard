@@ -7,7 +7,8 @@ analysis/notebooks/exploration.ipynb with plotly for deeper work.
 
 Charts are registered in CHARTS rather than hard-coded into the UI, per
 plan.md's "open slot, not a fixed pair" note -- adding a chart is adding a
-builder function and one registry entry, with no UI changes.
+builder function and one registry entry, with no UI changes. The UI builds
+its tab row from that registry too, so a new entry arrives as a new tab.
 
 Every builder takes the dict of dataframes from ingest.load_sessions()
 plus the survival table, and returns either a Series spec or None when
@@ -38,10 +39,26 @@ class ChartData:
     """A chart's computed content, in a form any plotting library can draw.
 
     kind is "lines" (list of named x/y series) or "bars" (labels + values).
+
+    `orientation` applies to bars only. Horizontal is not decoration: it is
+    how a chart with long category labels stops paying for them in width
+    (see deaths_by_race), so it belongs with the data rather than with
+    whichever UI happens to draw it.
+
+    `picker` names the thing a reader may want to filter the series down to
+    ("races"), or None when the chart has nothing to choose between. The
+    chart still carries EVERY series when it is set -- filtering is a view
+    on this data, not a different computation, which is what lets a race be
+    ticked back on without refitting anything.
+
+    `y_range` pins the y axis for charts measured on a fixed scale (a
+    fraction runs 0 to 1 whether or not anything currently reaches either
+    end). Left None, the axis fits the data, which is right for a count.
     """
 
     def __init__(self, kind, title, x_label, y_label, series=None,
-                 labels=None, values=None, note=None):
+                 labels=None, values=None, note=None, orientation="vertical",
+                 picker=None, y_range=None):
         self.kind = kind
         self.title = title
         self.x_label = x_label
@@ -50,6 +67,9 @@ class ChartData:
         self.labels = labels or []
         self.values = values or []
         self.note = note
+        self.orientation = orientation
+        self.picker = picker
+        self.y_range = y_range
 
 
 def _group_label(race_name, race_id):
@@ -94,10 +114,24 @@ def survival_by_race(dataframes, survival):
         )
         function = fitter.survival_function_
         series.append({
+            # `key` is what a picker ticks and what a colour is assigned to,
+            # so it is the race itself -- `label` carries the count and would
+            # change the moment another llama arrives, which would re-key and
+            # therefore recolour a race for no reason a reader can see.
+            "key": label,
+            "name": label,
+            "n": len(group),
             "label": f"{label} (n={len(group)})",
             "x": [float(v) for v in function.index],
             "y": [float(v) for v in function.iloc[:, 0]],
         })
+
+    # Biggest cohort first. The order is the order the picker lists races in
+    # and the order colours are handed out in, and "most units tracked" is
+    # the only ranking that means anything before you know what you're
+    # looking for. groupby returns alphabetical, which puts alpaca above
+    # dwarf on a dwarf fortress.
+    series.sort(key=lambda s: (-s["n"], s["key"]))
 
     if not series:
         return ChartData(
@@ -113,7 +147,8 @@ def survival_by_race(dataframes, survival):
     if skipped:
         note = f"{skipped} race(s) hidden: fewer than {MIN_UNITS_PER_CURVE} tracked units."
     return ChartData("lines", "Survival by race", "days since arrival",
-                     "fraction surviving", series=series, note=note)
+                     "fraction surviving", series=series, note=note,
+                     picker="races", y_range=(0, 1.02))
 
 
 # A fort can produce a lot of distinct causes. `death_type` has 55 values;
@@ -123,9 +158,12 @@ def survival_by_race(dataframes, survival):
 # are exotic (boil, condense, encase_lava), but a long fort will still
 # accumulate a tail of one-death causes.
 #
-# That matters because app.py sizes a bar chart as
-# `12 + len(labels) * (widest + 2)` -- width grows linearly with the number
-# of bars, so an uncapped cause chart gets unreadable rather than dense.
+# The cap outlived the reason it was introduced with. Vertical bars made
+# width grow as `12 + len(labels) * (widest + 2)`, so an uncapped cause
+# chart panned off the screen; horizontal bars put the labels on the y axis
+# and that cost went away. What remains is height, at roughly two rows per
+# bar, and a chart past a dozen bars stops being a shape you take in at a
+# glance and becomes a table drawn in blocks.
 MAX_CAUSE_BARS = 12
 
 
@@ -208,9 +246,13 @@ def deaths_by_cause(dataframes, survival):
         )
     if folded:
         notes.append(f"{folded} rarer causes grouped as 'other'.")
-    return ChartData("bars", "Deaths by cause", "cause", "deaths",
+    # Horizontal: "killed by wounds" and "no cause recorded" are phrases,
+    # and a phrase under a vertical bar is either turned on its side or
+    # paid for in columns. See ChartData.orientation.
+    return ChartData("bars", "Deaths by cause", "deaths", "cause",
                      labels=labels, values=values,
-                     note=" ".join(notes) or None)
+                     note=" ".join(notes) or None,
+                     orientation="horizontal")
 
 
 def deaths_by_race(dataframes, survival):
@@ -224,9 +266,13 @@ def deaths_by_race(dataframes, survival):
         lambda r: _group_label(r.get("race_name"), r.get("race")), axis=1
     )
     counts = labels_series.value_counts().head(12)
-    return ChartData("bars", "Deaths by race", "race", "deaths",
+    # Horizontal, like deaths_by_cause: "cave crocodile" and "forgotten
+    # beast" are what DF calls things, and they read beside a bar rather
+    # than under one.
+    return ChartData("bars", "Deaths by race", "deaths", "race",
                      labels=[str(i) for i in counts.index],
-                     values=[int(v) for v in counts.values])
+                     values=[int(v) for v in counts.values],
+                     orientation="horizontal")
 
 
 def population_over_time(dataframes, survival):
@@ -238,11 +284,18 @@ def population_over_time(dataframes, survival):
     frame = population.copy()
     frame["absolute_tick"] = frame["year"] * TICKS_PER_YEAR + frame["tick"]
     frame = frame.sort_values("absolute_tick")
+    origin = _log_start_tick(dataframes) or 0
     return ChartData(
-        "lines", "Population over time", "days", "dwarves",
+        "lines", "Population over time", "days logged", "dwarves",
         series=[{
+            "key": "population",
             "label": "population",
-            "x": [float(t) / TICKS_PER_DAY for t in frame["absolute_tick"]],
+            # Days since the log begins, NOT since worldgen. An absolute
+            # tick counts from year 0, so this axis used to run 38,151 to
+            # 39,995 -- true, unreadable, and about the world rather than
+            # the fort. See _log_start_tick.
+            "x": [float(t - origin) / TICKS_PER_DAY
+                  for t in frame["absolute_tick"]],
             "y": [float(p) for p in frame["population"]],
         }],
     )
@@ -293,27 +346,37 @@ def artifacts_over_time(dataframes, survival):
     # a line with a visible step, rather than a single stranded dot. Skipped
     # when the first artifact IS the earliest thing logged, which would
     # otherwise emit two identical points and read as a glitch later.
+    #
+    # That same start is the axis origin: days are counted from the log, not
+    # from worldgen, or the axis would describe the world's age instead of
+    # the fort's life (see population_over_time).
     start_tick = _log_start_tick(dataframes)
+    origin = start_tick or 0
     first_tick = int(frame["absolute_tick"].iloc[0])
     if start_tick is not None and start_tick < first_tick:
-        x.append(float(start_tick) / TICKS_PER_DAY)
+        x.append(0.0)
         y.append(0.0)
 
     for count, tick in enumerate(frame["absolute_tick"]):
-        day = float(tick) / TICKS_PER_DAY
+        day = float(tick - origin) / TICKS_PER_DAY
         x.extend([day, day])
         y.extend([float(count), float(count + 1)])
 
     total = len(frame)
-    note = None
+    # The total lives in the caption rather than in a series label: a single
+    # line needs no legend (the title names it), and plotext would have drawn
+    # one inside the plot to say it.
     if total < MIN_ARTIFACTS_FOR_PACE:
         note = (
             f"Only {total} artifact(s) so far — this shows when they happened, "
             "not yet a rate worth reading a trend into."
         )
+    else:
+        note = f"{total} artifacts made so far."
 
-    return ChartData("lines", "Artifacts over time", "days", "artifacts",
-                     series=[{"label": f"artifacts (total {total})", "x": x, "y": y}],
+    return ChartData("lines", "Artifacts over time", "days logged", "artifacts",
+                     series=[{"key": "artifacts", "label": "artifacts",
+                              "x": x, "y": y}],
                      note=note)
 
 
@@ -363,26 +426,38 @@ def deaths_per_season(dataframes, survival):
                      labels=labels, values=values, note=note)
 
 
-# The open slot. Order here is the order shown in the UI.
+# The open slot. Order here is the order of the tabs in the UI, and `key`
+# is what the UI names its widgets after -- so it has to stay a valid
+# Textual id: letters, digits, dashes, no spaces.
+#
+# The middle field is the tab's label. Short on purpose: six of these sit
+# in one row of tabs, and "Deaths per season" spends the width that keeps
+# the row from wrapping. The chart's own title inside the plot is the long
+# form and says which deaths.
 CHARTS = [
-    ("survival", survival_by_race),
-    ("causes", deaths_by_cause),
-    ("victims", deaths_by_race),
-    ("population", population_over_time),
-    ("season deaths", deaths_per_season),
-    ("artifacts", artifacts_over_time),
+    ("survival", "Survival", survival_by_race),
+    ("causes", "Causes", deaths_by_cause),
+    ("victims", "Victims", deaths_by_race),
+    ("population", "Population", population_over_time),
+    ("seasons", "Seasons", deaths_per_season),
+    ("artifacts", "Artifacts", artifacts_over_time),
 ]
 
 
 def build_all(dataframes, survival):
-    """Every chart that has data, as a list of ChartData."""
-    built = []
-    for _key, builder in CHARTS:
+    """Every chart in CHARTS, keyed, with None for the ones that have no data.
+
+    Keyed rather than a bare list, and keeping the Nones, because the UI now
+    holds one tab per registry entry and has to be able to say WHICH chart
+    has nothing to draw. A list of only the charts that built would leave
+    the tabs guessing, and a fort with no artifacts yet would silently shift
+    every tab after it onto the wrong chart.
+    """
+    built = {}
+    for key, _title, builder in CHARTS:
         try:
-            chart = builder(dataframes, survival)
+            built[key] = builder(dataframes, survival)
         except Exception as error:  # a broken chart shouldn't kill the view
-            chart = ChartData("bars", getattr(builder, "__name__", "chart"),
-                              "", "", note=f"could not be built: {error}")
-        if chart is not None:
-            built.append(chart)
+            built[key] = ChartData("bars", getattr(builder, "__name__", "chart"),
+                                   "", "", note=f"could not be built: {error}")
     return built

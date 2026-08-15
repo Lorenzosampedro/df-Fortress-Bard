@@ -310,12 +310,31 @@ exists.
 - **Data** — survival curves per race and cause/victim breakdowns, drawn
   inside the terminal with `plotext`. Always fort-wide across every session
   in the log (survival statistics fitted to a single sitting are too thin
-  to mean anything), which the UI labels explicitly. Each chart claims a
-  minimum width instead of squashing to the pane, so a breakdown with a
-  dozen races stays legible; use `←`/`→` to pan across it and `↑`/`↓` to
-  move between charts. Switching tabs moves the keyboard focus with you —
-  arrows pick sessions on the Liner notes tab and move the charts on the
-  Data tab.
+  to mean anything), which the UI labels explicitly. One sub-tab per chart
+  — **Survival · Causes · Victims · Population · Seasons · Artifacts** —
+  so each gets the whole pane, rather than six charts sharing one long
+  scroll. The tabs are built from the `CHARTS` registry in `bard/charts.py`,
+  so a new chart arrives as a new tab with no UI change. Each chart claims
+  a minimum size rather than squashing to the pane, so `←`/`→` pan and
+  `↑`/`↓` scroll when one is bigger than the terminal. Switching tabs moves
+  the keyboard focus with you — arrows pick sessions on the Liner notes tab
+  and drive the chart on the Data tab.
+
+  The **Survival** tab has a race picker down its left side, which doubles
+  as the chart's legend: a coloured dot, the race, and how many tracked
+  units it has, biggest first. `space` ticks one, `a` ticks all, `n` clears
+  them. Every race starts ticked — a chart that opens pre-filtered hides
+  part of the fort behind a caption — and on a real fort that is thirty
+  curves, which is both the honest picture and the reason the picker
+  exists. Colours belong to the *race*, not to its position, so hiding
+  dwarf never repaints crundle; past eight curves they repeat, and the
+  caption under the chart says so.
+
+  The two long-label breakdowns (**Causes**, **Victims**) are drawn as
+  horizontal bars: "forgotten beast" reads beside its bar, where a vertical
+  chart had to buy `12 + labels × (widest + 2)` columns to fit it
+  underneath. **Seasons** stays vertical — four short labels whose calendar
+  order is the whole point of the chart.
 
   That focus move happens one frame *after* the tab opens, because a tab's
   content is not mounted while the activation is being handled and focusing

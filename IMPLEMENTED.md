@@ -2628,3 +2628,89 @@ as its widest value (`24  115 down█`, no gutter), and bars scaled against the
 whole fort drew a single cell for every level except the one holding 64% —
 true, and showing nothing. Bars now scale to the busiest level, the same rule
 the Spirits histogram already used.
+
+## Phase 19 — The Data tab becomes tabs (SHIPPED 2026-08-15)
+
+**Question it answers:** can I read one chart at a time, and can I choose
+which races the survival curve compares?
+
+**The measurement that motivated it,** taken on the real Dangledmines log
+rather than guessed: `survival_by_race` draws **30 curves in one plot**
+(dwarf n=106 · magma crab n=70 · crundle n=55 · llama n=39 · horse n=38 ·
+troglodyte n=38 · … · yak n=3), and 21 further races are already dropped
+for having fewer than 3 tracked units. Two separate failures come out of
+that, and only the first is the one that gets noticed:
+
+* plotext draws its legend *inside* the canvas, top-left. Ten labelled
+  series covered ten of twenty plot rows in a probe — the legend was
+  eating half the chart it was labelling.
+* the six charts share one scrolling pane, so reading the seasons chart
+  means travelling past three others, and every chart is 22 rows tall
+  whatever the terminal is.
+
+**What the reader will see.** The Data tab gains sub-tabs, one per entry
+in the `CHARTS` registry, and each chart gets the whole pane:
+
+```
+ Liner notes │ Data │ State of the fort
+ ┌ Survival │ Causes │ Victims │ Population │ Seasons │ Artifacts ───────┐
+ │ Fort-wide — every session in this log, not just the one selected.    │
+ │ ┌ races (30) ──┬────────────────────────────────────────────────────┐│
+ │ │[X] ● dwarf   │                 Survival by race                   ││
+ │ │        n=106 │ 1.00┤⡀                                             ││
+ │ │[X] ● magma c │     │⠈⠑⠒⠤⢄⣀⣀⣀⡀                                     ││
+ │ │        n=70  │ 0.50┤       ⠈⠉⠒⠤⣀⡀⠤⣀⣀⠒⠒⠤⢄⣀                        ││
+ │ │[ ] ● crundle │     └──────────────────────────────────────────    ││
+ │ │        n=55  │     0.0      500.0      1000.0      1500.0         ││
+ │ └──────────────┴─── days since arrival ───────────────────────────── ┘│
+ │ 29 of 30 races shown.  Colours repeat past 8 curves.  21 race(s)      │
+ │ hidden: fewer than 3 tracked units.                                   │
+ └───────────────────────────────────────────────────────────────────────┘
+```
+
+Every race starts ticked — the chart opens saying what the fort contains,
+and narrowing it is the reader's move, not a default that quietly hides
+data. `space` toggles a race, `a` ticks all, `n` clears them.
+
+The picker is the legend. plotext's own legend box is dropped for this
+chart, because with 30 curves it *is* the clutter; the coloured dot beside
+each name in the panel carries the same information without covering the
+data, and it stays readable at any number of races. That also means
+identity is never colour-alone, which matters once colours repeat.
+
+**Colour follows the race, not its rank.** Slots are assigned over the
+full n-sorted race list once, so unticking dwarf never repaints crundle.
+A filter that recolours the survivors makes every comparison you just made
+wrong. Eight-slot categorical palette, validated (dark mode, against this
+app's `#14100c` surface: lightness band, chroma floor, adjacent CVD ΔE
+8.4, normal-vision ΔE 19.3, contrast ≥ 3:1 — all pass).
+
+**Bars turn sideways.** `Deaths by cause` and `Deaths by race` carry long
+labels, and vertical bars paid for them in width — `12 + len(labels) *
+(widest + 2)` columns, which is why that pane had to pan at all:
+
+```
+               Deaths by race
+               ┌──────────────────────────────────────────┐
+          raven┤███████                                   │
+     magma crab┤█████████                                 │
+   pond grabber┤████████████                              │
+forgotten beast┤███████████████                           │
+ cave crocodile┤██████████████████                        │
+     troglodyte┤████████████████████████████              │
+        crundle┤████████████████████████████████████████  │
+          dwarf┤██████████████████████████████████████████│
+               └┬──────────┬──────────┬──────────┬───────┬┘
+               0.0       10.2       20.5       30.8   41.0
+                                deaths
+```
+
+`Deaths per season` stays vertical: four short labels in calendar order,
+and the shape across that sequence is the whole point of the chart.
+
+**Refuses to say:** nothing new is computed — no new statistic, no new
+event, no change to what counts as a death or an arrival. This phase moves
+what is already measured onto surfaces a person can read.
+
+**Unverifiable until playtest:** none. This is Python only; the suite and
+a real render on the Dangledmines log cover it.

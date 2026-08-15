@@ -195,3 +195,23 @@ Built in phases:
    It also retired the surface-datum question: DF's elevations carry depth by
    themselves, so nothing derives a surface, and *"Open sky was seen at
    elevation 10 up to 13"* is a fact rather than a movable reference point.
+
+18. ✅ The Data tab becomes tabs — one sub-tab per chart, plus a race picker
+   for the survival curves. Measured on the real fort first: `survival_by_race`
+   was drawing **30 Kaplan-Meier curves in one plot** (dwarf n=106 down to yak
+   n=3), and plotext puts its legend *inside* the canvas — ten labelled series
+   covered half the plot in a probe. The picker down the left of the Survival
+   tab is now that legend, coloured to match, and every race starts ticked so
+   the chart still opens saying what the fort holds. Colours are assigned to
+   the race rather than to its rank, so unticking one never repaints the
+   others — a silent way to invalidate the comparison a reader has just made,
+   and the property `ChartPanel.drawn` exists to let a test see.
+   `Deaths by cause` and `Deaths by race` turned horizontal, which is what
+   retired the pane's sideways panning: their labels are phrases and species
+   names, and a vertical chart bought room for them in columns.
+   Two defects were found by reading the rendered screen rather than by the
+   suite: every chart's caption was being laid out three rows below the pane
+   (invisible, nothing raised), and the population/artifact x axes counted
+   days from **worldgen** — an axis running 38,151 to 39,995 on a fort four
+   years old. ✅ 12 new tests, each shown failing against the behaviour it
+   claims to protect.

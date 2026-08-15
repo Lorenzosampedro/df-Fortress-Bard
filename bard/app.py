@@ -23,8 +23,10 @@ from textual.app import App, ComposeResult
 from textual.worker import get_current_worker
 from textual.containers import Horizontal, ScrollableContainer, VerticalScroll
 from textual.widgets import (
-    Footer, Header, Label, ListItem, ListView, Static, TabbedContent, TabPane,
+    Footer, Header, Label, ListItem, ListView, SelectionList, Static,
+    TabbedContent, TabPane,
 )
+from textual.widgets.selection_list import Selection
 from textual_plotext import PlotextPlot
 
 from textual.css.query import NoMatches
@@ -56,6 +58,57 @@ OUTPUT_DIR = Path(__file__).resolve().parent.parent / "logs" / "bard"
 # Below this a plot stops being a plot: the axes and legend eat the columns
 # and the data has nowhere left to go.
 MIN_CHART_WIDTH = 80
+
+# Eight categorical hues, in a fixed order, stepped for a dark surface and
+# validated as a set against this app's own background (#14100c): every hue
+# inside the L 0.48-0.67 band, chroma >= 0.1, worst adjacent colour-blind
+# separation dE 8.4, worst normal-vision separation dE 19.3, all >= 3:1
+# contrast. RGB tuples because that is what plotext takes.
+#
+# Order is fixed and slots are handed out by ENTITY, never by rank -- see
+# ChartPanel._colour_for. A palette cycled by position repaints the races
+# you kept every time you untick one, which quietly invalidates the
+# comparison the reader was in the middle of making.
+SERIES_COLOURS = [
+    (57, 135, 229),    # blue
+    (217, 89, 38),     # orange
+    (25, 158, 112),    # aqua
+    (201, 133, 0),     # yellow
+    (213, 81, 129),    # magenta
+    (0, 131, 0),       # green
+    (144, 133, 233),   # violet
+    (230, 103, 103),   # red
+]
+
+# The picker's width, as arithmetic rather than as a number that looked
+# about right. It is a legend, so it is worth only the part of each line
+# that survives -- and the widget CLIPS an option that does not fit, from
+# the end, where the count is. "dwarf  n=106" came back as "dwarf  n=1…"
+# twice while this was being sized by eye, once at 26 columns and again at
+# 30 after the scrollbar was forgotten.
+PICKER_NAME_WIDTH = 14          # ellipsised past this -- see _shorten
+PICKER_COUNT_WIDTH = len(" n=999")
+PICKER_SWATCH_WIDTH = len("● ")
+# Border 2, padding 2, the checkbox and its trailing space, and the
+# scrollbar the list always ends up with (thirty races never fit).
+PICKER_CHROME = 2 + 2 + 4 + 1
+PICKER_WIDTH = (PICKER_CHROME + PICKER_SWATCH_WIDTH + PICKER_NAME_WIDTH
+                + PICKER_COUNT_WIDTH)
+
+
+def _shorten(name, width):
+    """`name` in at most `width` columns, ellipsised rather than clipped."""
+    name = str(name)
+    if len(name) <= width:
+        return name
+    return name[:width - 1] + "…"
+
+
+# One hue for every chart that measures magnitude rather than identity --
+# bars, and the two single-line charts. Colour there would be decoration:
+# the categories are already named on the axis, so a second encoding of the
+# same fact only competes with it. Amber because the app is amber.
+ACCENT_COLOUR = SERIES_COLOURS[3]
 
 
 def _total_size(files):
@@ -119,47 +172,170 @@ def chart_width(chart):
     its own -- so a chart in a narrow pane silently squeezes instead of
     overflowing. Claiming a floor here is what gives the container something
     to scroll horizontally in the first place.
+
+    Only VERTICAL bars pay for their labels in width. A horizontal chart
+    writes them down the y axis, where a long species name costs the same
+    gutter whether there are three of them or twelve.
     """
-    if chart.kind == "bars" and chart.labels:
+    if (chart.kind == "bars" and chart.labels
+            and chart.orientation != "horizontal"):
         widest = max(len(str(label)) for label in chart.labels)
         # Axis gutter, then enough room per bar for its label to sit under it.
         return max(MIN_CHART_WIDTH, 12 + len(chart.labels) * (widest + 2))
     return MIN_CHART_WIDTH
 
 
+# What a horizontal chart pays instead: rows. Measured rather than guessed,
+# because the guess (two rows a bar, eight of chrome) claimed 32 rows for
+# the twelve-cause chart and pushed its own x axis off the bottom of a
+# 40-row terminal. Drawing that chart at every height from 8 to 19 with the
+# title and axis label the app actually sets: twelve bars keep all twelve
+# labels from 17 rows up, and lose one for each row below that. One row a
+# bar, five for the title, axis and tick labels.
+ROWS_PER_HORIZONTAL_BAR = 1
+HORIZONTAL_BAR_CHROME = 5
+
+# Rows for everything else. A line chart has no per-series height cost, so
+# this is simply the point below which the y axis has too few ticks to read.
+MIN_CHART_HEIGHT = 18
+
+
+def chart_height(chart):
+    """The number of rows this chart needs, for the same reason as width."""
+    if (chart.kind == "bars" and chart.labels
+            and chart.orientation == "horizontal"):
+        return max(MIN_CHART_HEIGHT,
+                   HORIZONTAL_BAR_CHROME
+                   + len(chart.labels) * ROWS_PER_HORIZONTAL_BAR)
+    return MIN_CHART_HEIGHT
+
+
 class ChartPanel(PlotextPlot):
-    """One chart, drawn inside the terminal with plotext."""
+    """One chart, drawn inside the terminal with plotext.
+
+    A panel whose chart carries a `picker` can be shown with only some of
+    its series (see `show_only`). It keeps every series either way: the
+    filter is a view, so ticking a race back on redraws rather than
+    recomputes, and a Kaplan-Meier fit is never repeated for a race that has
+    already been fitted once.
+    """
 
     def __init__(self, chart, **kwargs):
         super().__init__(**kwargs)
         self._chart = chart
+        # None means "all of them", which is not the same as the set of every
+        # key: it is what a chart without a picker has, and it survives a
+        # rebuild that changes which series exist.
+        self._shown = None
+        # What the last draw actually put on the canvas, as (key, colour).
+        # Recorded because plotext keeps no readable record of its own, and
+        # "the colours did not move when I unticked one" is the property this
+        # panel most needs to be able to prove -- see tests/test_chart_tabs.py.
+        self.drawn = []
 
     def on_mount(self):
         self.styles.min_width = chart_width(self._chart)
+        self.styles.min_height = chart_height(self._chart)
         self._draw()
+
+    def show_only(self, keys):
+        """Draw just these series keys, keeping every colour where it was."""
+        self._shown = set(keys)
+        self._draw()
+        self.refresh()
+
+    def _visible_series(self):
+        if self._shown is None:
+            return list(self._chart.series)
+        return [s for s in self._chart.series if s.get("key") in self._shown]
+
+    def _colour_for(self, series, index):
+        """The slot this series owns, by its position in the FULL series list.
+
+        Passed the index rather than searching, but the index is the one the
+        series has in `chart.series` -- not in whatever subset is on screen.
+        That is the whole rule: colour follows the race, so unticking dwarf
+        cannot hand dwarf's blue to magma crab.
+        """
+        return SERIES_COLOURS[index % len(SERIES_COLOURS)]
 
     def _draw(self):
         chart = self._chart
         plt = self.plt
         plt.clear_figure()
+        self.drawn = []
         # Title only -- plotext drops a title that doesn't fit the plot width
         # rather than wrapping it, and the notes are long enough to trigger
         # that at any sane terminal size. The note is a caption instead.
         plt.title(chart.title)
 
         if chart.kind == "lines" and chart.series:
-            for series in chart.series:
-                plt.plot(series["x"], series["y"], label=series["label"])
+            single = len(chart.series) == 1
+            for index, series in enumerate(chart.series):
+                if self._shown is not None and series.get("key") not in self._shown:
+                    continue
+                colour = (ACCENT_COLOUR if single
+                          else self._colour_for(series, index))
+                # No `label`: plotext draws its legend INSIDE the canvas,
+                # top-left, one row per series -- ten labelled series covered
+                # half the plot in a probe, over the curves they named. A
+                # picker chart is labelled by its picker (which is coloured to
+                # match); a single-series chart is labelled by its title.
+                plt.plot(series["x"], series["y"], color=colour,
+                         # braille packs 2x4 dots into a cell, which is what
+                         # makes a step function look like a step function
+                         # rather than a row of dots.
+                         marker="braille")
+                self.drawn.append((series.get("key"), colour))
             plt.xlabel(chart.x_label)
             plt.ylabel(chart.y_label)
+            if chart.y_range:
+                # Pinned so ticking a race off doesn't rescale the chart
+                # under the reader: a curve that fell to 0.4 has to still
+                # look like it fell to 0.4 once the race above it is hidden.
+                plt.ylim(*chart.y_range)
         elif chart.kind == "bars" and chart.labels:
-            plt.bar(chart.labels, chart.values)
+            labels = [str(label) for label in chart.labels]
+            values = list(chart.values)
+            if chart.orientation == "horizontal":
+                # plotext draws the first entry at the BOTTOM. ChartData
+                # keeps its labels in ranked order (biggest first), which is
+                # what every other reader of it expects, so the flip belongs
+                # here rather than in the data.
+                labels, values = labels[::-1], values[::-1]
+            plt.bar(labels, values, color=ACCENT_COLOUR,
+                    orientation=chart.orientation)
             plt.xlabel(chart.x_label)
-            plt.ylabel(chart.y_label)
+            if chart.orientation != "horizontal":
+                # plotext writes the y label flat, in the bottom-left corner
+                # rather than up the axis. On a horizontal chart that axis is
+                # already spelled out in full down the side -- twelve race
+                # names -- so the word "race" under them reads as debris.
+                plt.ylabel(chart.y_label)
         else:
             # Nothing to draw. The caption underneath explains why, so keep
             # this short rather than repeating the whole note inside the box.
             plt.text("not enough data yet", 0.5, 0.5)
+
+
+class SeriesPicker(SelectionList):
+    """The list of series a chart can be narrowed to -- and its legend.
+
+    `space` toggles one (SelectionList's own binding). All/none are added
+    here because a thirty-race fort makes "show me only this one" a two-key
+    job (`n`, then `space`) instead of twenty-nine unticks.
+    """
+
+    BINDINGS = [
+        ("a", "tick_all", "All"),
+        ("n", "tick_none", "None"),
+    ]
+
+    def action_tick_all(self):
+        self.select_all()
+
+    def action_tick_none(self):
+        self.deselect_all()
 
 
 class LogPicker(ModalScreen):
@@ -259,14 +435,42 @@ class BardApp(App):
     /* The nested sub-tabs sit inside a pane that already has the #panes
        border, so they carry none of their own -- two nested rounded boxes
        read as a rendering fault rather than as a hierarchy. */
-    #state-tabs { border: none; }
+    #state-tabs, #chart-tabs { border: none; }
 
-    /* Charts claim their own width (see chart_width) and the container
-       pans across them, rather than every chart squashing to fit. */
-    #charts { overflow-x: auto; }
-    #charts:focus { border: none; }
+    /* 1fr, not the default: the Data pane holds the scope note AND the tab
+       strip, and without this the strip sized itself to the whole pane --
+       three rows too tall, which pushed each chart's caption off the bottom
+       of the screen entirely. The caption was laid out at row 38 of a
+       40-row terminal, under the footer, and simply never painted. */
+    #chart-tabs { height: 1fr; }
 
-    .chart { height: 22; margin: 0 1; }
+    /* Charts claim their own width and height (see chart_width /
+       chart_height) and the container pans across them, rather than every
+       chart squashing to fit. */
+    .chart-body { height: 1fr; }
+    .chart-scroll { overflow: auto auto; }
+    .chart-scroll:focus { border: none; }
+
+    /* The picker is the survival chart's legend, so it is docked: panning
+       the curves sideways must not carry the names off the screen. Hidden
+       on every chart that has nothing to choose between. */
+    /* Width is set in Python, from PICKER_WIDTH -- the one number here that
+       is derived rather than chosen, and the one that was wrong twice. */
+    .series-picker {
+        dock: left;
+        background: #14100c;
+        border: round #7a6a4f;
+        border-title-color: #d8c9a3;
+        padding: 0 1;
+        scrollbar-size-vertical: 1;
+    }
+    .series-picker > .selection-list--button { color: #7a6a4f; }
+    .series-picker:focus > .selection-list--button-selected-highlighted,
+    .series-picker:focus > .selection-list--button-highlighted {
+        background: #4a3b22;
+    }
+
+    .chart { height: 1fr; margin: 0 1; }
 
     /* Captions stay pinned to the pane width so they wrap and stay readable
        instead of sliding away when you pan the charts. */
@@ -345,15 +549,22 @@ class BardApp(App):
                 with TabPane("Liner notes", id="tab-notes"):
                     with VerticalScroll(id="notes-scroll"):
                         yield Static(id="liner-notes")
+                # One sub-tab per chart, built from the CHARTS registry so a
+                # new chart arrives as a new tab with no UI change (the open
+                # slot the registry exists for). They shared one scrolling
+                # pane until phase 19, which meant reading the seasons chart
+                # was a journey past three others and every chart was 22 rows
+                # tall however big the terminal was.
                 with TabPane("Data", id="tab-data"):
                     yield Static(
                         "Fort-wide — every session in this log, not just the "
-                        "one selected.   ↑↓ scroll · ←→ pan",
+                        "one selected.",
                         id="scope-note",
                     )
-                    # ScrollableContainer, not VerticalScroll: the latter is
-                    # overflow-x: hidden, which is exactly what we need here.
-                    yield ScrollableContainer(id="charts")
+                    with TabbedContent(id="chart-tabs"):
+                        for key, title, _builder in charts_module.CHARTS:
+                            with TabPane(title, id=f"chart-tab-{key}"):
+                                yield from self._compose_chart_pane(key)
                 # The third view: what the fortress IS, rather than what
                 # happened to it. Fort-wide like Data, since a census of the
                 # current state is not a property of one sitting. Built from
@@ -387,6 +598,27 @@ class BardApp(App):
                             with VerticalScroll(id="museum-scroll"):
                                 yield Static(id="fort-museum")
         yield Footer()
+
+    def _compose_chart_pane(self, key):
+        """One chart's pane: picker, chart, caption.
+
+        Every pane gets a picker widget and most never show one -- whether a
+        chart HAS series worth choosing between is a property of the built
+        chart (`ChartData.picker`), and compose runs long before the fort has
+        been read. Composing it hidden and revealing it in `_build_charts` is
+        what lets the layout stay declarative; mounting a widget into a pane
+        later, from a worker's paint, is the thing that has repeatedly gone
+        wrong in this file.
+
+        The caption sits OUTSIDE the horizontal row, so it spans the pane and
+        stays put while the chart pans.
+        """
+        with Horizontal(classes="chart-body"):
+            yield SeriesPicker(id=f"picker-{key}", classes="series-picker")
+            # ScrollableContainer, not VerticalScroll: the latter is
+            # overflow-x: hidden, which is exactly what we need here.
+            yield ScrollableContainer(id=f"chart-{key}", classes="chart-scroll")
+        yield Static("", id=f"chart-note-{key}", classes="chart-note")
 
     # -- data ------------------------------------------------------
 
@@ -462,9 +694,13 @@ class BardApp(App):
                      "#fort-museum"):
             self.query_one(pane, Static).update(
                 Text("The fort's census is still being read…"))
-        charts = self.query_one("#charts", ScrollableContainer)
-        charts.remove_children()
-        charts.mount(Static("The fort's charts are still being built…"))
+        for key, _title, _builder in charts_module.CHARTS:
+            container = self.query_one(f"#chart-{key}", ScrollableContainer)
+            container.remove_children()
+            container.mount(Static("The fort's charts are still being built…"))
+            self.query_one(f"#chart-note-{key}", Static).update("")
+            picker = self.query_one(f"#picker-{key}", SeriesPicker)
+            picker.display = False
 
     @work(thread=True, exclusive=True, group="load")
     def _load_worker(self, source, unremembered):
@@ -640,23 +876,104 @@ class BardApp(App):
         self.push_screen(LogPicker(self.sources, self.source["key"]), switch)
 
     def _build_charts(self, built):
-        """Mount the charts. `built` comes from the worker thread -- see
-        `_load_worker` stage 4 for why they aren't computed here."""
-        container = self.query_one("#charts", ScrollableContainer)
-        # Clear first: this runs again on every fort switch, and mounting
-        # without removing appends the new fort's charts BELOW the old ones,
-        # leaving the previous fort's data at the top of the pane. It looked
-        # correct until logs became switchable, because the container was
-        # only ever built once into an empty pane. It now also clears the
-        # "still being built" placeholder.
-        container.remove_children()
-        if not built:
-            container.mount(Static("No chartable data in this log yet."))
+        """Mount each chart in its own tab. `built` comes from the worker
+        thread -- see `_load_worker` stage 4 for why they aren't computed
+        here -- and is keyed by CHARTS key, with None for a chart this fort
+        has no data for."""
+        for key, _title, _builder in charts_module.CHARTS:
+            container = self.query_one(f"#chart-{key}", ScrollableContainer)
+            # Clear first: this runs again on every fort switch, and mounting
+            # without removing appends the new fort's chart BELOW the old
+            # one, leaving the previous fort's data at the top of the pane.
+            # It looked correct until logs became switchable, because the
+            # container was only ever built once into an empty pane. It now
+            # also clears the "still being built" placeholder.
+            container.remove_children()
+            chart = built.get(key)
+            if chart is None:
+                container.mount(Static(
+                    "Nothing to draw here yet — this fort's log holds no "
+                    "events of the kind this chart is made of."))
+                self._set_chart_note(key, "")
+                self._build_picker(key, None)
+                continue
+            container.mount(ChartPanel(chart, classes="chart", id=f"panel-{key}"))
+            self._set_chart_note(key, chart.note or "")
+            self._build_picker(key, chart)
+
+    def _set_chart_note(self, key, text):
+        self.query_one(f"#chart-note-{key}", Static).update(Text(text))
+
+    def _build_picker(self, key, chart):
+        """Fill (or hide) a chart's series picker.
+
+        Every series is ticked. A chart that opens with half its data
+        already filtered out is a chart that lies by default: the reader has
+        to notice a caption to learn that the fort holds more than this. The
+        clutter of thirty curves is a true thing about the fort, and the
+        picker is how you cut it down deliberately.
+        """
+        picker = self.query_one(f"#picker-{key}", SeriesPicker)
+        picker.clear_options()
+        if chart is None or not chart.picker or not chart.series:
+            picker.display = False
             return
-        for chart in built:
-            container.mount(ChartPanel(chart, classes="chart"))
-            if chart.note:
-                container.mount(Static(Text(chart.note), classes="chart-note"))
+
+        picker.display = True
+        picker.styles.width = PICKER_WIDTH
+        picker.border_title = f"{chart.picker} ({len(chart.series)})"
+        options = []
+        for index, series in enumerate(chart.series):
+            colour = SERIES_COLOURS[index % len(SERIES_COLOURS)]
+            swatch = Text("● ", style=f"rgb({colour[0]},{colour[1]},{colour[2]})")
+            # The dot is the legend entry and the name beside it is what
+            # keeps identity from being colour-alone -- which matters most
+            # exactly when there are more races than colours.
+            #
+            # The name is truncated HERE rather than left to the widget,
+            # which clips the end of the line: "forgotten beast n=11" became
+            # "forgotten beas…", losing the count. The count is the reason
+            # the list is in this order, so it is the part that has to
+            # survive a narrow panel.
+            name = _shorten(series.get("name", series["key"]), PICKER_NAME_WIDTH)
+            label = Text.assemble(swatch, name.ljust(PICKER_NAME_WIDTH),
+                                  (f" n={series.get('n', '?')}", "dim"))
+            options.append(Selection(label, series["key"], True))
+        picker.add_options(options)
+        self._apply_picker(key)
+
+    def _apply_picker(self, key):
+        """Draw the panel with whatever the picker currently has ticked."""
+        try:
+            panel = self.query_one(f"#panel-{key}", ChartPanel)
+            picker = self.query_one(f"#picker-{key}", SeriesPicker)
+        except NoMatches:
+            return
+        if not picker.display:
+            return
+        selected = set(picker.selected)
+        panel.show_only(selected)
+
+        chart = panel._chart
+        total = len(chart.series)
+        parts = [f"{len(selected)} of {total} {chart.picker} shown."]
+        if len(selected) > len(SERIES_COLOURS):
+            # Said plainly rather than hidden, because the alternative --
+            # inventing a ninth hue -- produces two curves a reader cannot
+            # tell apart and no warning that they can't.
+            parts.append(
+                f"Colours repeat past {len(SERIES_COLOURS)} curves; "
+                "untick some to tell them apart.")
+        if chart.note:
+            parts.append(chart.note)
+        self._set_chart_note(key, "  ".join(parts))
+
+    def on_selection_list_selected_changed(self, event):
+        """A race was ticked or unticked -- redraw that chart."""
+        picker_id = event.selection_list.id or ""
+        if not picker_id.startswith("picker-"):
+            return
+        self._apply_picker(picker_id[len("picker-"):])
 
     # Columns of chrome around a pane's text: the sessions list (38, fixed
     # in the CSS), #panes' border, the pane's own padding, and the vertical
@@ -772,16 +1089,39 @@ class BardApp(App):
         if self._session_index is not None:
             self._show_session(self._session_index)
 
-    # Which scroller owns the arrow keys once a given pane is showing.
-    # "State of the fort" is not in here because it is no longer a pane with
-    # content of its own -- it holds sub-tabs, and the answer depends on
-    # which one of those is open. See _focus_pane.
+    # The two panes that hold sub-tabs instead of content, and the sub-tab
+    # each falls back to before its nested tabs have mounted. Neither can
+    # take the focus itself, so activating one has to be forwarded -- see
+    # _focus_pane.
+    _NESTED_TABS = {
+        "tab-state": ("#state-tabs", "tab-overview"),
+        "tab-data": ("#chart-tabs", "chart-tab-survival"),
+    }
+
+    # Which widget owns the arrow keys once a given pane is showing.
+    #
+    # On a chart tab that is the chart's own scroller -- except the survival
+    # tab, where it is the race picker: the picker is the only thing on that
+    # screen you can act on, and a chart that fits needs no arrows at all.
     _PANE_FOCUS = {
-        "tab-data": "#charts",
         "tab-overview": "#overview-scroll",
         "tab-depths": "#depths-scroll",
         "tab-cemetery": "#cemetery-scroll",
         "tab-museum": "#museum-scroll",
+        **{f"chart-tab-{key}": f"#chart-{key}"
+           for key, _title, _builder in charts_module.CHARTS},
+        "chart-tab-survival": "#picker-survival",
+    }
+
+    # Every sub-tab, mapped back to the outer pane and the nested tab strip
+    # that owns it. Derived rather than written out, so a new chart cannot
+    # arrive with a tab and no answer to "is this pane on screen".
+    _PARENT_TABS = {
+        **{pane: ("tab-state", "#state-tabs")
+           for pane in ("tab-overview", "tab-depths", "tab-cemetery",
+                        "tab-museum")},
+        **{f"chart-tab-{key}": ("tab-data", "#chart-tabs")
+           for key, _title, _builder in charts_module.CHARTS},
     }
 
     def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated):
@@ -792,12 +1132,12 @@ class BardApp(App):
         moving around the charts. On the notes tab picking a session *is* the
         navigation, so focus goes back to the list there.
 
-        This now fires for the nested TabbedContent as well as the outer one,
+        This fires for the nested TabbedContents as well as the outer one,
         and the two need opposite treatment: activating an inner sub-tab
-        names its own scroller, while activating "State of the fort" from
-        outside names a pane that holds no content at all -- so that case has
-        to be forwarded to whichever sub-tab is currently open, or the arrow
-        keys would silently keep driving the session list.
+        names its own scroller, while activating "Data" or "State of the
+        fort" from outside names a pane that holds no content at all -- so
+        those cases have to be forwarded to whichever sub-tab is currently
+        open, or the arrow keys would silently keep driving the session list.
         """
         # After the refresh rather than during it. Activating a tab mounts
         # its content, and this handler can run before that mount finishes --
@@ -824,26 +1164,29 @@ class BardApp(App):
             outer = self.query_one("#panes", TabbedContent).active
         except NoMatches:
             return False
-        if pane_id not in self._PANE_FOCUS or pane_id == "tab-data":
+        parent = self._PARENT_TABS.get(pane_id)
+        if parent is None:
             return outer == pane_id
-        # Anything else in the map is a State of the fort sub-tab, so that
-        # tab has to be open AND that sub-tab the open one.
-        if outer != "tab-state":
+        # A sub-tab: its own pane has to be open AND it has to be the open
+        # one within it.
+        outer_id, tabs = parent
+        if outer != outer_id:
             return False
         try:
-            return self.query_one("#state-tabs", TabbedContent).active == pane_id
+            return self.query_one(tabs, TabbedContent).active == pane_id
         except NoMatches:
             return False
 
     def _focus_pane(self, pane_id):
-        if pane_id == "tab-state":
+        if pane_id in self._NESTED_TABS:
+            tabs, fallback = self._NESTED_TABS[pane_id]
             try:
-                active = self.query_one("#state-tabs", TabbedContent).active
+                active = self.query_one(tabs, TabbedContent).active
             except NoMatches:
                 active = ""
             # `active` is empty until the nested tabs have mounted, which is
             # the case on the very first activation.
-            pane_id = active or "tab-overview"
+            pane_id = active or fallback
         if not self._pane_is_showing(pane_id):
             return
         try:

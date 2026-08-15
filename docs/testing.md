@@ -34,8 +34,24 @@ The suite covers the two places where a bug is invisible rather than loud:
   class a 2,400-line hand-edited file actually suffers, a missing or stray
   `end` after an edit deep inside a nested function.
 
+- **`tests/test_chart_tabs.py`** — the Data tab, where "wrong" and
+  "plausible" look identical. A chart mounted in the wrong sub-tab is still
+  a real chart under a believable heading; a survival curve whose colour
+  moved because you unticked a *different* race is still a survival curve,
+  and it silently invalidates the comparison you just made. `ChartPanel`
+  therefore records what it actually drew — `drawn`, a list of series key
+  and colour, since plotext keeps no readable record of its own — and the
+  checks read that rather than the picture. Two more are layout arithmetic
+  that was wrong in a real terminal while every unit test stayed green: a
+  caption laid out three rows below its own pane, and the race picker
+  clipping the unit count off the end of every line.
+
 Both of the first two suites were checked by breaking the code they cover and
 confirming they fail: 6 failures without the trailing-history fix, 7 with the
-naive name heuristic. A regression test that has never failed hasn't been
+naive name heuristic. The chart suite was checked the same way, one break at
+a time — colour by rank, one race ticked at open, alphabetical order, bars
+back to vertical, no extra rows, days from worldgen, charts as a list, a lone
+line in a categorical hue, a narrower picker, a taller tab strip — and all
+ten went red. A regression test that has never failed hasn't been
 tested itself — which is why the Lua check includes a test that it *can*
 fail, in both directions.
