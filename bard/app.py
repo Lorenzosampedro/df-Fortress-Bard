@@ -657,8 +657,16 @@ class BardApp(App):
         Paints the waiting state, then hands the actual reading to a thread
         worker. This used to do the whole load inline from `on_mount`, which
         meant Textual could not paint even the header until every builder had
-        finished -- 13 seconds of black terminal on a real 25 MB fort, with no
-        way to tell a slow load from a hung one.
+        finished -- a black terminal with no way to tell a slow load from a
+        hung one.
+
+        The cost, measured on the 8-file / 27 MB / 91,820-event Dangledmines
+        fort (warm file cache): ~3.3s in a cold process, of which ~1.4s is
+        the read and ~1.1s is stage 4 paying for the first `lifelines`
+        import. A reload in the same process is ~1.8s, those imports being
+        already bought. An earlier version of this docstring claimed 13s;
+        nothing here reproduces that, and it made the load look an order of
+        magnitude more expensive than it measures.
 
         The worker is exclusive within the "load" group, so pressing `u`
         twice, or switching forts while one is still loading, cancels the
