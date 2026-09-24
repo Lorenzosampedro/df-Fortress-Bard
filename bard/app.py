@@ -15,6 +15,7 @@ Both scopes are labelled in the UI so it's never ambiguous which you're
 looking at.
 """
 
+import time
 from pathlib import Path
 
 from rich.text import Text
@@ -49,6 +50,7 @@ from bard import charts as charts_module
 from bard import crests
 from bard import curate as curate_module
 from bard import fort_state as fort_state_module
+from bard import live as live_module
 from bard import phrasing
 from bard.prompt import build_prompt
 
@@ -400,6 +402,60 @@ class LogPicker(ModalScreen):
         self.dismiss(None)
 
 
+class SettledTabbedContent(TabbedContent):
+    """A nested `TabbedContent` that does not re-derive `.active` from focus.
+
+    Textual's `TabbedContent._on_tab_pane_focused` re-syncs `.active` to
+    whichever pane last had a widget inside it receive focus -- but that
+    notification (`TabPane.Focused`) is *posted*, not delivered
+    synchronously: `TabPane._on_descendant_focus` queues it, so it can
+    still be in flight several pump cycles after the focus() call that
+    triggered it. Confirmed by instrumenting the reactive watchers and
+    forcing a repro: `_focus_pane`'s call to `#overview-scroll.focus()`,
+    made while Overview was genuinely showing, generated a `TabPane.Focused`
+    that only arrived *after* the app had already switched to a different
+    sub-tab -- and Textual's handler applied it unconditionally, snapping
+    `.active` (and focus) back to Overview. See GOTCHAS.md.
+
+    Comparing the message against the CURRENT focus at delivery time is
+    not enough to tell stale from live: the same lag means "current focus"
+    can still read as the old pane too, at the exact moment a message about
+    that old pane arrives (measured, not assumed -- the first attempt at
+    this fix used that comparison and still reproduced the bug). What
+    actually distinguishes the two nested strips here is that neither
+    needs Textual's auto-sync at all: `on_tabbed_content_tab_activated` /
+    `_focus_pane` already own the active-tab <-> focused-widget
+    relationship end to end, with their own staleness guard
+    (`_pane_is_showing`). So rather than adjudicate which focus message is
+    current, this drops the built-in re-derivation entirely for these two
+    -- it has nothing left to do that isn't already done, correctly, by
+    the app's own forwarding.
+
+    `event.stop()` alone does NOT do this: Textual dispatches an `_on_*`
+    handler once per class in the MRO that defines one
+    (`MessagePump._get_dispatch_methods`), derived class first, not only
+    the most-derived override -- so a same-named method in a subclass
+    does not shadow the base class's version the way plain attribute
+    lookup would, and `TabbedContent._on_tab_pane_focused` still ran
+    right after this one (confirmed by re-running the instrumented repro:
+    the first version of this fix, using only `event.stop()`, still
+    reproduced the snap-back). `prevent_default()` is the call that
+    actually skips the remaining MRO, because the dispatch loop checks
+    `message._no_default_action` before invoking each further class's
+    handler -- but it has to be paired with `event.stop()` too, or the
+    message keeps bubbling past this widget to the *outer* `#panes`
+    TabbedContent, whose own (un-overridden) handler then tries to
+    activate a pane id -- "tab-overview" -- that isn't one of *its*
+    tabs at all, and Textual raises rather than ignoring it. Also
+    confirmed by re-running the repro: dropping `event.stop()` traded
+    the snap-back for a crash instead of a fix.
+    """
+
+    def _on_tab_pane_focused(self, event: TabPane.Focused) -> None:
+        event.stop()
+        event.prevent_default()
+
+
 class BardApp(App):
     """The Bard."""
 
@@ -485,9 +541,21 @@ class BardApp(App):
         color: #8a7a5a;
         padding: 0 2;
     }
+
+    /* One row, and the height is fixed rather than auto so the panes above
+       never resize when the wording changes length. Rows are the scarce
+       resource on this screen -- MIN_CHART_HEIGHT is already 18 and a
+       caption has been laid out below the bottom of a 40-row terminal
+       before now -- which is why this is a line and not a bordered box. */
+    #live-status {
+        height: 1;
+        padding: 0 1;
+        background: #14100c;
+    }
     """
 
     BINDINGS = [
+        ("f", "toggle_follow", "Follow live"),
         ("l", "pick_log", "Switch fort/log"),
         ("u", "toggle_unremembered", "Unremembered history"),
         ("c", "copy_log", "Copy notes"),
@@ -529,6 +597,40 @@ class BardApp(App):
         self._indexes_ready = False
         # Which sitting is on screen, so a resize can re-render it.
         self._session_index = None
+        # The sittings list as text, so a refresh that would rebuild it
+        # identically can decline to. See _replace_sessions.
+        self._session_rows = []
+
+        # -- live follow. On by default, which is only defensible because a
+        # tick over an unchanged directory is a handful of stat() calls: a
+        # fort you have finished playing costs nothing to keep watching.
+        self.following = True
+        # The last (size, mtime) seen, i.e. the gate. None means "look next
+        # tick regardless", which is what re-enabling follow wants.
+        self._live_fingerprint = None
+        # Two counts, deliberately from different sources. `_live_events` is
+        # what the account on screen holds and matches the number the liner
+        # notes print; `_scan_events` is lines on disk, which is the only
+        # thing a delta can honestly be computed from (the timeline drops
+        # abandoned branches, so it is not a running total of the file).
+        self._live_events = 0
+        self._scan_events = 0
+        self._live_new = 0
+        self._live_updated_at = None
+        self._live_reading = False
+        self._live_ended = False
+        # A fort DF has started writing that we are not showing. Set instead
+        # of swapped to whenever the reader was not pinned when it appeared,
+        # and then it stays an offer -- it never becomes automatic later.
+        self._pending_fort = None
+        # The label being switched TO, while that switch's read is in flight.
+        self._switching_to = None
+        # Whether the fort on screen was chosen by hand with `l`. A deliberate
+        # choice outranks "follow whatever DF is writing": without this the
+        # next tick would drag the reader straight back off the fort they
+        # just picked, which is the same teleport the pause rule exists to
+        # prevent.
+        self._fort_pinned_by_hand = False
 
     def _source_for(self, log_path):
         """The source that owns `log_path`, or one wrapping it alone."""
@@ -561,7 +663,7 @@ class BardApp(App):
                         "one selected.",
                         id="scope-note",
                     )
-                    with TabbedContent(id="chart-tabs"):
+                    with SettledTabbedContent(id="chart-tabs"):
                         for key, title, _builder in charts_module.CHARTS:
                             with TabPane(title, id=f"chart-tab-{key}"):
                                 yield from self._compose_chart_pane(key)
@@ -579,7 +681,7 @@ class BardApp(App):
                 # They are also dated by different sweeps, so stacking them
                 # under one "as of" would have made one of the dates a lie.
                 with TabPane("State of the fort", id="tab-state"):
-                    with TabbedContent(id="state-tabs"):
+                    with SettledTabbedContent(id="state-tabs"):
                         # Overview leads: it is the only section that answers
                         # "how is my fort" in one screen, and the only one
                         # that points at the others (its Estate block prints
@@ -597,6 +699,10 @@ class BardApp(App):
                         with TabPane("The Museum", id="tab-museum"):
                             with VerticalScroll(id="museum-scroll"):
                                 yield Static(id="fort-museum")
+        # Footer-adjacent rather than inside a pane: what the app is doing
+        # with the log is true of the whole app, not of the tab you happen to
+        # be on, and it has to stay readable while you are three charts deep.
+        yield Static(id="live-status")
         yield Footer()
 
     def _compose_chart_pane(self, key):
@@ -625,6 +731,14 @@ class BardApp(App):
     def on_mount(self):
         self._load_source()
         self._warn_if_probably_a_fragment()
+        # The fingerprint is taken NOW rather than left at None, so the first
+        # tick after a load of an idle fort does nothing. Left unset, every
+        # startup would spend a scan proving the file it just read had not
+        # changed since it read it.
+        self._live_fingerprint = live_module.fingerprint(self.log_path.parent)
+        self.set_interval(live_module.POLL_SECONDS, self._live_tick)
+        self.set_interval(live_module.TICK_SECONDS, self._paint_status)
+        self._paint_status()
 
     def _warn_if_probably_a_fragment(self):
         """Say so when the log we opened looks like a piece of a bigger one.
@@ -651,7 +765,7 @@ class BardApp(App):
             timeout=12,
         )
 
-    def _load_source(self):
+    def _load_source(self, live=False, quiet=None):
         """(Re)read whatever source is selected and rebuild every tab.
 
         Paints the waiting state, then hands the actual reading to a thread
@@ -672,9 +786,36 @@ class BardApp(App):
         twice, or switching forts while one is still loading, cancels the
         load in flight instead of stacking two of them and letting whichever
         finished last win.
+
+        `live` is a refresh of the fort already on screen, and skips the
+        waiting paint entirely: the data is still there and still true, so
+        blanking it for 1.8 seconds every ten would be a flash that costs
+        the reader their place and buys nothing. A fort SWITCH is not a live
+        refresh even when follow mode triggered it -- there the screen must
+        be reset, because everything on it is about to become another fort's.
+
+        `quiet` is a separate question from `live`, and conflating them was a
+        bug: it suppresses the torn-line warnings, which is right for ANY
+        read follow mode triggered -- including a fort switch, which reads a
+        file DF is actively writing and is exactly where a half-written last
+        line is most likely. Seen on the real logs, where a follow-triggered
+        switch put a UserWarning through the middle of the running TUI.
+        Defaults to `live`; the user-initiated loads (startup, `u`, `l`) stay
+        loud, because for them nothing is coming along behind to fix it.
         """
-        self._paint_waiting()
-        self._load_worker(self.source, self.unremembered)
+        quiet = live if quiet is None else quiet
+        self._live_reading = True
+        # The one place the "new events" baseline is set, whatever kind of
+        # load this is: we are about to read the fort as it stands, so
+        # anything appended after this moment is what "new" means. Keeping
+        # this in one place is what stops the count drifting -- an earlier
+        # arrangement set it at three call sites and one of them was a
+        # different number.
+        self._scan_events = self.source.get("events", self._scan_events)
+        if not live:
+            self._paint_waiting()
+        self._paint_status()
+        self._load_worker(self.source, self.unremembered, live, quiet)
 
     def _paint_waiting(self):
         """The screen as it looks the instant a load starts.
@@ -691,6 +832,11 @@ class BardApp(App):
         self.sessions = []
         self.current_text = ""
         self._indexes_ready = False
+        # Emptied here AND recorded as empty: `_apply_sessions` decides
+        # whether to rebuild the list by comparing against this, so leaving
+        # the old rows recorded after clearing the widget would convince the
+        # next load that the list it can no longer see is already correct.
+        self._session_rows = []
         self.query_one("#sessions", ListView).clear()
 
         files = self.source["files"]
@@ -711,7 +857,7 @@ class BardApp(App):
             picker.display = False
 
     @work(thread=True, exclusive=True, group="load")
-    def _load_worker(self, source, unremembered):
+    def _load_worker(self, source, unremembered, live=False, quiet=False):
         """Read the fort in stages, painting each one as it lands.
 
         A thread rather than an async worker because every step is
@@ -736,11 +882,17 @@ class BardApp(App):
 
         try:
             # Stage 1 -- the read itself, which everything else waits on.
-            fort = load_fort(files, include_abandoned=unremembered)
+            # `quiet_torn_lines` only silences anything on a read follow mode
+            # asked for, where the last line in the file is routinely
+            # half-written and the warning would go to stderr through a
+            # running TUI. The batch path keeps its warnings; see
+            # bard/live.py.
+            with live_module.quiet_torn_lines(quiet):
+                fort = load_fort(files, include_abandoned=unremembered)
             timeline = fort["timeline"]
             sessions = load_timeline_sessions(timeline)
             if not paint(self._apply_sessions, sessions, fort["dataframes"],
-                         len(timeline)):
+                         len(timeline), live):
                 return
 
             # Stage 2 -- the indexes the account needs, then the account.
@@ -800,25 +952,40 @@ class BardApp(App):
 
     # -- stages, each applied on the main thread --------------------
 
-    def _apply_sessions(self, sessions, dataframes, events_read):
+    def _apply_sessions(self, sessions, dataframes, events_read, live=False):
         self.sessions = sessions
         self.dataframes = dataframes
+        self._live_events = events_read
+        # The fort has been put away when its newest sitting carries an end
+        # marker -- `split_sessions` sets `complete` from the `session_ended`
+        # the Lua writes on world unload. Nothing else in the log says the
+        # game is no longer running.
+        self._live_ended = bool(sessions) and bool(sessions[-1]["complete"])
 
-        listing = self.query_one("#sessions", ListView)
-        listing.clear()
-        for session in sessions:
-            marker = "" if session["complete"] else "  (open)"
-            listing.append(ListItem(Label(f"{session['label']}{marker}")))
+        # The rows this fort wants, as text. Compared against what is already
+        # on screen rather than rebuilt unconditionally, because a live
+        # refresh almost never changes them: a new row appears only when DF
+        # starts a new sitting, which is once per world load, while the
+        # refresh runs every ten seconds. Rebuilding 29 identical rows on a
+        # timer is not merely wasted work -- see `_replace_sessions` for what
+        # it cost.
+        rows = [f"{s['label']}" + ("" if s["complete"] else "  (open)")
+                for s in sessions]
+        if rows != self._session_rows:
+            self._replace_sessions(rows)
 
         if not sessions:
             self.query_one("#liner-notes", Static).update(
                 Text(f"No events found in {self.source['label']}."))
             return
 
-        # Default to the most recent session -- the one you just played.
-        # Selecting it fires on_list_view_highlighted, which is why
-        # `_show_session` has to tolerate being called before stage 2.
-        listing.index = len(sessions) - 1
+        # On a live refresh the account already on screen stays there until
+        # stage 2 replaces it with the re-curated one. It is the same
+        # reasoning as skipping `_paint_waiting`: the reader is pinned to
+        # this sitting, so replacing a page of prose with a progress line
+        # for a quarter of a second is a flash and nothing more.
+        if live:
+            return
 
         # The count is the whole timeline, NOT the sum over the sittings
         # listed. `load_timeline_sessions` hides sittings that hold nothing
@@ -831,6 +998,42 @@ class BardApp(App):
             f"✓ {events_read:,} events · {sittings}\n"
             f"Curating the latest sitting…"
         ))
+
+    def _replace_sessions(self, rows):
+        """Rebuild the sittings list, in the two halves it has to be in.
+
+        This is `_build_charts`' hazard in the other widget, and it reached a
+        player before the pattern was recognised here: `ListView.clear()` is
+        DEFERRED, so clearing and appending in one call leaves the old rows
+        detached -- `parent is None` -- while the screen's cached spatial map
+        still points at them. Textual's text-selection code then resolves a
+        MouseDown to one of those orphans and does `container.region` on the
+        `None` parent, which takes the app down. Clicking the sittings list
+        during a refresh crashed the Bard exactly that way (2026-08-16).
+
+        It was invisible before live follow for the same reason the chart
+        version was: every rebuild used to be preceded by `_paint_waiting`,
+        which had already cleared this list one refresh earlier.
+
+        So: clear now, fill after a refresh. And the guard in `_fill_sessions`
+        matters -- two loads in quick succession would otherwise queue two
+        fills and stack one fort's rows on top of another's.
+        """
+        self._session_rows = rows
+        self.query_one("#sessions", ListView).clear()
+        self.call_after_refresh(self._fill_sessions, rows)
+
+    def _fill_sessions(self, rows):
+        if rows != self._session_rows:
+            return  # a newer load has already claimed the list
+        listing = self.query_one("#sessions", ListView)
+        for row in rows:
+            listing.append(ListItem(Label(row)))
+        if rows:
+            # Default to the most recent sitting -- the one you just played.
+            # Selecting it fires on_list_view_highlighted, which is why
+            # `_show_session` has to tolerate being called before stage 2.
+            listing.index = len(rows) - 1
 
     def _apply_indexes(self, indexes):
         self.attribution = indexes["attribution"]
@@ -854,11 +1057,249 @@ class BardApp(App):
     def _apply_charts(self, survival, built):
         self.survival = survival
         self._build_charts(built)
+        # The last stage, so this is where a read is finished -- including a
+        # fort with no chartable data at all, which still lands here.
+        self._read_finished()
 
     def _apply_error(self, error):
         self.query_one("#liner-notes", Static).update(
             Text(f"Could not read {self.source['label']}:\n\n{error}")
         )
+        self._read_finished()
+
+    def _read_finished(self):
+        """Whatever the read was, it is over: stop saying it is happening."""
+        self._live_reading = False
+        self._switching_to = None
+        self._live_new = 0
+        self._live_updated_at = time.monotonic()
+        self._paint_status()
+
+    # -- live follow -----------------------------------------------
+    #
+    # The rule the whole feature turns on: a refresh is only allowed while
+    # the reader is pinned to the live edge. A rebuild is destructive by
+    # construction -- it clears the sittings list, re-selects the newest,
+    # and destroys and re-mounts every chart widget -- so doing it under a
+    # reader who has navigated somewhere would take them off it every ten
+    # seconds. Pausing is deliberately cheaper than reconciling widget state
+    # in place, and it is also the more honest thing to show.
+
+    def _is_pinned(self):
+        """Whether live may repaint: newest sitting, nothing filtered.
+
+        Compared as sets rather than tracked with a "the user touched
+        something" flag, and that is not a style choice. `_build_picker`
+        re-ticks every option programmatically on every rebuild, so a flag
+        fed by SelectionList's changed message would latch on the app's own
+        repaint and pause live permanently -- while looking entirely correct
+        in review. The set comparison also gives the resume gesture for
+        free: tick everything back on and you are pinned again.
+        """
+        if not self.sessions:
+            return True  # nothing yet to be off the edge of
+        try:
+            listing = self.query_one("#sessions", ListView)
+        except NoMatches:
+            return True
+        if listing.index is not None and listing.index != len(self.sessions) - 1:
+            return False
+        for key, _title, _builder in charts_module.CHARTS:
+            try:
+                picker = self.query_one(f"#picker-{key}", SeriesPicker)
+            except NoMatches:
+                continue
+            # A hidden picker has nothing to choose between, so it can never
+            # be "filtered" -- only the ones actually offered to the reader
+            # count against being pinned.
+            if picker.display and len(picker.selected) != picker.option_count:
+                return False
+        return True
+
+    def _load_in_flight(self):
+        return any(worker.is_running for worker in self.workers)
+
+    def _live_mode(self):
+        """Which status the bar is in. Precedence is documented on
+        `live.status_line`; this is the only place that can decide it,
+        because it is the only place that can see whether we are pinned."""
+        if not self.following:
+            return "off"
+        if self._switching_to:
+            return "switching"
+        if self._live_reading:
+            return "reading"
+        pinned = self._is_pinned()
+        if not pinned:
+            return "paused_pending" if self._pending_fort else "paused"
+        if self._pending_fort:
+            return "live_pending"
+        if self._live_ended:
+            return "ended"
+        return "live"
+
+    def _paint_status(self):
+        try:
+            bar = self.query_one("#live-status", Static)
+        except NoMatches:
+            return
+        mode = self._live_mode()
+        age = (None if self._live_updated_at is None
+               else time.monotonic() - self._live_updated_at)
+        pending = self._switching_to or (
+            self._pending_fort["label"] if self._pending_fort else "")
+        line = live_module.status_line(live_module.LiveState(
+            mode=mode,
+            events=self._live_events,
+            new_events=self._live_new,
+            pending_fort=pending,
+            age_seconds=age,
+        ))
+        bar.update(Text(line, style=self._STATUS_COLOURS.get(mode, "#8a7a5a")))
+
+    # Dim for everything that is not currently following, bright for the two
+    # states where something is actually happening to the screen.
+    _STATUS_COLOURS = {
+        "live": "#d8c9a3",
+        "reading": "#d8c9a3",
+        "switching": "#d8c9a3",
+        "live_pending": "#d8c9a3",
+        "paused": "#8a7a5a",
+        "paused_pending": "#8a7a5a",
+        "ended": "#8a7a5a",
+        "off": "#6a5a3a",
+    }
+
+    def _live_tick(self):
+        """Ten seconds have passed. Usually this does nothing, on purpose.
+
+        The order here is the cost order. A `stat()` per log file gates
+        everything else, so a fort nobody is playing costs a few syscalls
+        every ten seconds forever -- which is what makes follow mode
+        defensible as a default. Only once the directory has actually grown
+        do we pay the 0.05s scan, and only if the reader is pinned do we pay
+        the ~1.8s rebuild.
+        """
+        if not self.following:
+            return
+        # A read still in flight means the last tick's work has not landed.
+        # Starting another would cancel it (the worker is exclusive), so a
+        # fort slower than its own poll would rebuild forever and never
+        # paint. Skipping degrades it to back-to-back rebuilds instead.
+        if self._load_in_flight():
+            return
+
+        seen = live_module.fingerprint(self.log_path.parent)
+        if seen == self._live_fingerprint:
+            return
+        self._live_fingerprint = seen
+
+        sources = list_log_sources(self.log_path.parent)
+        if not sources:
+            return
+        self.sources = sources
+
+        # Re-resolve our own fort rather than trusting the dict we hold: a
+        # new session file is a new member of the group, so the source's file
+        # list and event count both move while the key stays put.
+        current = next((s for s in sources if s["key"] == self.source["key"]),
+                       None)
+        if current is None:
+            # The fort we were reading is no longer offered -- it regrouped
+            # under a new identity, or its files were moved out from under
+            # us. Nothing to follow, so leave the account alone and let the
+            # next tick (or `l`) sort it out.
+            self._paint_status()
+            return
+        self.source = current
+
+        pinned = self._is_pinned()
+        newest = max(sources, key=lambda s: s["modified"])
+        if newest["key"] != current["key"]:
+            if pinned and not self._fort_pinned_by_hand:
+                self._switch_to(newest)
+                return
+            # Offered rather than taken. Once offered it stays an offer: a
+            # swap the reader was not pinned for must never become automatic
+            # later, or resuming would teleport them to a fort they never
+            # asked to see.
+            self._pending_fort = newest
+
+        new = current["events"] - self._scan_events
+        if new <= 0:
+            self._paint_status()
+            return
+        self._live_new = new
+        if pinned:
+            self._load_source(live=True)
+        else:
+            self._paint_status()
+
+    def _switch_to(self, source):
+        """Follow a fort DF has started writing instead of this one."""
+        self.source = source
+        self._pending_fort = None
+        self._fort_pinned_by_hand = False
+        self._switching_to = source["label"]
+        self._live_new = 0
+        # NOT a live refresh -- everything on screen is about to belong to
+        # another fort, so the waiting paint is exactly right here -- but
+        # still a quiet one: this reads a file DF is writing to right now,
+        # which is the likeliest place of all to catch a half-written line.
+        self._load_source(quiet=True)
+
+    def action_toggle_follow(self):
+        """`f`, which means four different things and only one at a time.
+
+        off        -> follow.
+        paused     -> resume: back to the newest sitting, every series ticked.
+        pending    -> take the fort DF is writing (the second `f`).
+        following  -> stop.
+
+        Resuming and accepting a swap are separated on purpose. Resuming
+        rebuilds the fort you were READING; only the next press moves you to
+        another one. That is the whole of "resuming must not teleport you",
+        and it is why an offer outlives the resume that ignored it.
+        """
+        if not self.following:
+            self.following = True
+            # Forget the gate so the next tick looks properly, rather than
+            # comparing against whatever the directory looked like when
+            # follow was switched off.
+            self._live_fingerprint = None
+            self._paint_status()
+            self._live_tick()
+            return
+
+        if not self._is_pinned():
+            self._resume()
+            return
+
+        if self._pending_fort is not None:
+            self._switch_to(self._pending_fort)
+            return
+
+        self.following = False
+        self._paint_status()
+
+    def _resume(self):
+        """Back to the live edge: newest sitting, every series shown."""
+        for key, _title, _builder in charts_module.CHARTS:
+            try:
+                picker = self.query_one(f"#picker-{key}", SeriesPicker)
+            except NoMatches:
+                continue
+            if picker.display and len(picker.selected) != picker.option_count:
+                picker.select_all()
+        if self.sessions:
+            self.query_one("#sessions", ListView).index = len(self.sessions) - 1
+        # Rebuild immediately rather than waiting up to ten seconds for the
+        # next tick: `f` was a request to see what has happened since, and
+        # the count in the bar has already promised there is something.
+        if self._live_new:
+            self._load_source(live=True)
+        else:
+            self._paint_status()
 
     def action_toggle_unremembered(self):
         """Show or hide the playthroughs a later reload discarded.
@@ -879,24 +1320,50 @@ class BardApp(App):
         def switch(source):
             if source is not None and source["key"] != self.source["key"]:
                 self.source = source
+                # Chosen by hand, so follow mode stops choosing: it keeps
+                # refreshing THIS fort, and a fort DF starts writing becomes
+                # an offer rather than a swap. Without this the next tick
+                # would drag the reader off the fort they just picked.
+                self._fort_pinned_by_hand = True
+                self._pending_fort = None
                 self._load_source()
 
         self.push_screen(LogPicker(self.sources, self.source["key"]), switch)
 
     def _build_charts(self, built):
-        """Mount each chart in its own tab. `built` comes from the worker
-        thread -- see `_load_worker` stage 4 for why they aren't computed
-        here -- and is keyed by CHARTS key, with None for a chart this fort
-        has no data for."""
+        """Replace every chart. `built` comes from the worker thread -- see
+        `_load_worker` stage 4 for why they aren't computed here -- and is
+        keyed by CHARTS key, with None for a chart this fort has no data for.
+
+        Clearing first matters: this runs again on every fort switch, and
+        mounting without removing appends the new fort's chart BELOW the old
+        one, leaving the previous fort's data at the top of the pane. It
+        looked correct until logs became switchable, because the container
+        was only ever built once into an empty pane.
+
+        The removal and the mount are a refresh apart, and that is the part
+        that is load-bearing rather than tidy. `remove_children()` is
+        DEFERRED, so mounting in the same call leaves the container holding
+        two widgets with id `panel-<key>` -- the one on its way out and the
+        one just arriving -- and the outgoing one, whose message pump has
+        already stopped, is the one `query_one` finds. Drawing into it posts
+        messages nothing will ever read, and the screen wedges: not an
+        exception, not a wrong chart, just an app that stops repainting.
+
+        This was invisible until live refresh existed, because every rebuild
+        used to be preceded by `_paint_waiting`, which had already swapped
+        the old panel for a placeholder one cycle earlier. Skipping that
+        paint is exactly what phase 20 does while pinned, so the latent bug
+        became a reachable one.
+        """
+        for key, _title, _builder in charts_module.CHARTS:
+            self.query_one(f"#chart-{key}", ScrollableContainer).remove_children()
+        self.call_after_refresh(self._mount_charts, built)
+
+    def _mount_charts(self, built):
+        """The second half of `_build_charts`, once the old panels are gone."""
         for key, _title, _builder in charts_module.CHARTS:
             container = self.query_one(f"#chart-{key}", ScrollableContainer)
-            # Clear first: this runs again on every fort switch, and mounting
-            # without removing appends the new fort's chart BELOW the old
-            # one, leaving the previous fort's data at the top of the pane.
-            # It looked correct until logs became switchable, because the
-            # container was only ever built once into an empty pane. It now
-            # also clears the "still being built" placeholder.
-            container.remove_children()
             chart = built.get(key)
             if chart is None:
                 container.mount(Static(
@@ -905,14 +1372,15 @@ class BardApp(App):
                 self._set_chart_note(key, "")
                 self._build_picker(key, None)
                 continue
-            container.mount(ChartPanel(chart, classes="chart", id=f"panel-{key}"))
+            panel = ChartPanel(chart, classes="chart", id=f"panel-{key}")
+            container.mount(panel)
             self._set_chart_note(key, chart.note or "")
-            self._build_picker(key, chart)
+            self._build_picker(key, chart, panel)
 
     def _set_chart_note(self, key, text):
         self.query_one(f"#chart-note-{key}", Static).update(Text(text))
 
-    def _build_picker(self, key, chart):
+    def _build_picker(self, key, chart, panel=None):
         """Fill (or hide) a chart's series picker.
 
         Every series is ticked. A chart that opens with half its data
@@ -948,12 +1416,18 @@ class BardApp(App):
                                   (f" n={series.get('n', '?')}", "dim"))
             options.append(Selection(label, series["key"], True))
         picker.add_options(options)
-        self._apply_picker(key)
+        self._apply_picker(key, panel)
 
-    def _apply_picker(self, key):
-        """Draw the panel with whatever the picker currently has ticked."""
+    def _apply_picker(self, key, panel=None):
+        """Draw the panel with whatever the picker currently has ticked.
+
+        `panel` is passed while a rebuild is in flight, when looking it up by
+        id would find the outgoing one -- see `_build_charts`. Every other
+        caller is an event on a settled screen, where the lookup is right.
+        """
         try:
-            panel = self.query_one(f"#panel-{key}", ChartPanel)
+            if panel is None:
+                panel = self.query_one(f"#panel-{key}", ChartPanel)
             picker = self.query_one(f"#picker-{key}", SeriesPicker)
         except NoMatches:
             return

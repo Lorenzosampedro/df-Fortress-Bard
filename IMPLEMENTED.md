@@ -2714,3 +2714,185 @@ what is already measured onto surfaces a person can read.
 
 **Unverifiable until playtest:** none. This is Python only; the suite and
 a real render on the Dangledmines log cover it.
+
+## Phase 20 — Live follow (SHIPPED 2026-08-16; playtested same day, one crash found)
+
+**Question it answered:** can the Bard stay open on a second monitor while
+you play, keep up, and be provably incapable of touching your game?
+
+Yes to all three, with the safety claim now enforced by a test rather than
+asserted in prose. What is *not* yet known is whether DF's frame rate
+notices — that needs two processes running at once and is in `VERIFY.md` as
+a human check, the first claim in this project that `verify_playtest.py`
+cannot grade even in principle.
+
+### What shipped
+
+`bard/live.py` (new, 190 lines, no Textual in it) — `LiveState`,
+`status_line`, `fingerprint`, `quiet_torn_lines`, and the two intervals.
+`app.py` gained the status widget, the poll, the pinned test and the F key.
+
+The seam paid for itself immediately: because `status_line` is a pure
+function of a small record, the seven agreed status strings are asserted
+**as literal strings** by unit tests, with no Textual pilot. The output spec
+became the test rather than a picture of one.
+
+### The measurements, on the real 8-file / 91,820-event fort
+
+| | |
+|---|---|
+| cold load | 3.39 s |
+| live refresh (200 new events) | 2.56 s |
+| **5 poll ticks over an unchanged fort** | **16 ms total** |
+
+That last row is the whole argument for follow-on-by-default. A finished
+fort is stat() calls and nothing else, so leaving it running costs nothing.
+
+### Two bugs, and neither was found by a test
+
+Both came out of driving the real logs, which is the CLAUDE.md rule that
+keeps earning its place.
+
+**1. A latent Textual bug that live refresh made reachable.**
+`remove_children()` is deferred, so `_build_charts` removing a `ChartPanel`
+and mounting its replacement in the same call left both in the tree —
+and `query_one` returned the outgoing one, whose message pump had stopped.
+Drawing into it wedged the entire screen: no exception, no wrong chart,
+just an app that stops repainting. It had been latent since charts existed,
+because every rebuild used to be preceded by `_paint_waiting`, which
+replaced the panel with a placeholder one refresh earlier. Skipping that
+paint while pinned — the whole point of the feature — turned it into a
+10-second timer on a hang. Only the survival chart wedged, because it is
+the only one with a picker and therefore the only one drawn into after
+mounting. Fixed by splitting `_build_charts` in two across a
+`call_after_refresh`. See GOTCHAS.
+
+**2. `quiet` and `live` were the same flag, and should not have been.**
+Torn-line suppression was tied to "is this a live refresh", but a fort
+*switch* is not one — it repaints everything, because everything is about
+to belong to another fort. It is still a read follow mode asked for, of the
+file DF is writing *right now*, which is the likeliest place of all to
+catch a half-written line. The real logs put a `UserWarning` straight
+through the running TUI. Now two parameters:
+`_load_source(live=..., quiet=...)`, defaulting `quiet` to `live`, with the
+swap passing `quiet=True`. `tests/test_live_follow.py::
+test_a_follow_triggered_fort_switch_is_silent_too` was confirmed to fail
+against the unfixed code.
+
+### The three checks, each shown failing before it was kept
+
+- **`test_never_writes.py`** — an AST scan of every module in `bard/` and
+  `analysis/` for any filesystem write, allowlisted per *function* (only
+  `action_save`, which writes to `logs/bard`). Shown red by adding a real
+  `open(..., "a")` to `bard/live.py`. Its second half — the allowlist must
+  hold nothing stale — was shown red by adding an exemption for a function
+  that does not write, so the list can never rot into a blanket pass.
+  Its own discrimination tests found a genuine hole while being written:
+  `path.open("wb")` puts the mode in a different argument position than
+  `open(f, "wb")`, so every `Path.open` write in the tree was invisible.
+- **refresh == cold load** — shown red twice, once per failure mode it
+  claims to cover: a refresh reading only the newest *file* of a multi-file
+  fort (9 events against 17), and a refresh dropping `include_abandoned`
+  (needs a fixture with an actual rewound branch, which is why `_reload`
+  exists — without one the flag changes nothing and the test would pass
+  while blind).
+- **torn-line recovery** — shown red in both directions: suppression doing
+  nothing (the warning reaches the TUI), and suppression applied globally
+  (the batch path goes silent, which would be worse — for `--text` there is
+  no next refresh coming).
+
+### Departures from the agreed spec, all deliberate
+
+- **One test does use the Textual pilot**, against the spec's "no pilot
+  test". Equality between the app's own live and cold paths cannot be
+  asserted any other way, and the failures worth catching are in what the
+  app *passes* to the loader, not in the loader. One test, not a suite;
+  the pause/resume key behaviour is still deliberately untested.
+- **Two status strings were added** to the seven agreed. `◐ LIVE reading…`
+  covers the ~2.5 s a rebuild takes, which the given set had no state for
+  and which is invisible while pinned. `● LIVE … · F to follow it` covers
+  being pinned with a swap still on offer — reachable by resuming while an
+  offer stands, and without it the second `F` is unexplained.
+- **`⏸ paused · nothing new yet`** for the degenerate case. "0 new events"
+  is the arithmetic rather than the fact.
+
+### Refused, and still refused
+
+Incremental reading, sub-10s polling, and in-place widget reconciliation.
+The reasons are in the phase brief and none of them moved: three passes in
+`_read_envelopes` retroactively mutate already-read events, a battle cannot
+settle inside `BATTLE_GAP_TICKS`, and pausing is both cheaper and more
+honest than reconciling. Full rebuild is also self-healing on torn lines,
+which an incremental reader would have to be taught to be.
+
+### The playtest, same day — and the third bug
+
+Five of the six `VERIFY.md` checks passed at the keyboard, frame rate
+included. Then clicking the sittings list crashed the app, inside Textual's
+text-selection code: `get_widget_and_offset_at` returned a `ListItem` with
+`parent is None`, and Textual does `container.region` on it unguarded.
+
+**It was the chart bug again, in the widget that had not been fixed with the
+charts.** `_apply_sessions` cleared the `ListView` and re-appended in the
+same call; `clear()` is deferred, so the old rows were detached while the
+screen's cached spatial map still pointed at them. `_paint_waiting` used to
+do that clearing a refresh earlier — skipping it while pinned is what made
+this reachable, exactly as with `_build_charts`. Having written the GOTCHAS
+entry for one widget and not looked for the same pattern in the other is the
+lesson worth keeping.
+
+The fix goes further than the chart one, because it turned out the work was
+unnecessary in the first place: the sittings list is compared as text and
+**not rebuilt at all unless the rows changed**, which on a live refresh they
+almost never do (a row appears once per world load; the refresh runs every
+ten seconds). When they do change, clear and fill are split across a
+refresh.
+
+**This fix is reasoned from the traceback, not proven.** Four reproduction
+attempts failed — clicks driven through refreshes, raw `MouseDown` posted
+into the rebuild window, a 25-sitting fixture, and looking for orphans with
+`app.query` (which cannot see them: a detached widget is not in the DOM).
+The headless pilot rebuilds its spatial map too eagerly to reach the window.
+That is recorded in `VERIFY.md` as an outstanding re-test rather than
+claimed as fixed — and after a further play session it had
+**not recurred**, which is weak evidence rather than a clean bill: the
+original was a single occurrence, so the base rate was never known. The
+dossier there (traceback signature, the four failed reproduction attempts,
+the containment steps in order) exists so this can be resumed cold if it
+comes back.
+
+### A pre-existing flake this surfaced, measured rather than guessed
+
+`test_the_arrow_keys_still_reach_the_pane_that_was_opened` started failing
+intermittently. Measured across variants rather than theorised about:
+
+| code | failures |
+|---|---|
+| pre-phase-20 | 2 in 15 |
+| with the deferred `_fill_sessions` | 5 in 15 |
+| + a "newest focus request wins" token | 8 in 20 |
+| + the test waiting for the sub-tabs to settle | 3 in 25 |
+
+So: **pre-existing, and phase 20 tripled it** by adding another deferred
+callback during load. The token was an incorrect hypothesis about message
+ordering and was reverted rather than kept — it made things worse, which is
+the only reason that was knowable.
+
+A second flake was found the same way and this one WAS phase 20's, with a
+real cause rather than a timing one: deferring the chart mount means "the
+load worker finished" no longer implies "the charts exist". There is now a
+genuine window in which the panes are empty, and `test_app_switching` read
+the previous fort's numbers through it about one run in fifteen. The shared
+`settle()` helper now waits for the chart panes to be populated as well as
+for the workers to stop, which is waiting on the actual end of a load —
+0 failures in 20 runs after, and it is the honest description of the
+lifecycle rather than a fudge. Worth noting as a contract change: anything
+asserting on charts must wait for the mount, not the worker.
+
+Tracing the real mechanism showed it is not a focus bug at all: a nested
+`TabbedContent` mounts lazily and posts its own default activation when it
+finishes, which can arrive *after* an explicit sub-tab selection and revert
+it — tab and focus together. `#state-tabs.active` reads `tab-overview` at
+the end of a failing run. The test now waits for that default to land, which
+returns it to the pre-existing rate; the underlying bug is real, is in
+GOTCHAS, and is deliberately left open in `plan.md` rather than papered over.

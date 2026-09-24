@@ -62,18 +62,36 @@ def pane_text(app, selector):
 
 
 async def settle(app, pilot, timeout=15):
-    """Wait until no load is still in flight.
+    """Wait until no load is still in flight AND its charts have mounted.
 
     Not `app.workers.wait_for_complete()`, which raises `WorkerCancelled` if
     any worker in the set was cancelled — and cancelling a superseded load is
     the behaviour half of this file is about, so raising on it would make the
     tests unable to observe their own subject.
+
+    "No worker running" stopped being the whole of "settled" in phase 20.
+    `_build_charts` now clears the chart panes and defers the mount to
+    `call_after_refresh`, because removing a widget and mounting its
+    replacement in one call leaves the removed one findable by `query_one`
+    and wedges the screen (GOTCHAS). So there is a real window, after the
+    worker has finished, in which the panes are EMPTY — and a test that read
+    the charts during it saw the previous fort's numbers, or none. Waiting on
+    the panes being populated is waiting on the actual end of the load.
     """
+    from textual.containers import ScrollableContainer
+    from bard import charts as charts_module
+
+    def charts_mounted():
+        return all(
+            app.query_one(f"#chart-{key}", ScrollableContainer).children
+            for key, _title, _builder in charts_module.CHARTS
+        )
+
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         await pilot.pause()
         await asyncio.sleep(0.05)
-        if not any(w.is_running for w in app.workers):
+        if not any(w.is_running for w in app.workers) and charts_mounted():
             await pilot.pause()
             return
     raise AssertionError("the fort never finished loading")

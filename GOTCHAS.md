@@ -5,6 +5,78 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **FIXED 2026-09-24 — a nested `TabbedContent` can silently revert an
+  explicit sub-tab selection, tab and focus together.** Open "State of the
+  fort" and select The Cemetery quickly enough and (pre-fix) the app snapped
+  back to Overview. Not phase 20's doing: measured at **2 failures in 15
+  runs on pre-phase-20 code**, and it is what
+  `test_the_arrow_keys_still_reach_the_pane_that_was_opened` has always been
+  racing.
+  - **The original hypothesis here was wrong** — it blamed the nested
+    `Tabs` widget's own lazy default-activation-on-mount. Instrumenting
+    every relevant reactive watcher (`TabbedContent._watch_active`,
+    `Tabs._on_mount`, `Tabs.watch_active`, `TabbedContent._on_tab_pane_focused`)
+    and forcing a repro found the real source: `_focus_pane`'s own
+    `#overview-scroll.focus()` call — made while Overview was genuinely on
+    screen, entirely correctly — makes the focused widget's `TabPane` post a
+    `TabPane.Focused` message (`TabPane._on_descendant_focus`). That message
+    is *queued*, not delivered synchronously, so it can still be in flight
+    several pump cycles later; when it finally arrives, `TabbedContent`'s
+    built-in `_on_tab_pane_focused` unconditionally sets `.active` back to
+    the pane it names — even after the app has since switched to Cemetery.
+    Waiting for `#state-tabs.active` to read as set is **not** a sufficient
+    precondition against this — it reads as set while the activation's
+    message is still in flight. Waiting for the default focus to land is
+    better and still not fully sufficient (3 failures in 25) for the same
+    reason: it doesn't wait for the focus-echo message the earlier focus()
+    call itself queued.
+  - Phase 20 tripled the rate to 5-in-15 by adding another deferred callback
+    during load (`_fill_sessions`), which widened the window.
+  - **The fix:** `SettledTabbedContent` in `bard/app.py` overrides
+    `_on_tab_pane_focused` for the two nested strips (`#state-tabs`,
+    `#chart-tabs`) to drop the message outright, since
+    `on_tabbed_content_tab_activated` / `_focus_pane` already own the
+    active-tab ↔ focused-widget relationship end to end, with their own
+    staleness guard (`_pane_is_showing`) — Textual's auto-sync has nothing
+    left to do that isn't already done correctly.
+  - **`event.stop()` alone does not disable a built-in handler.** Textual
+    dispatches an `_on_*` handler once per class in the MRO that defines
+    one (`MessagePump._get_dispatch_methods`), most-derived first — a
+    same-named method in a subclass does *not* shadow the base class's
+    version the way plain attribute lookup would; both run. Two things are
+    needed: `event.prevent_default()` to stop the dispatch loop from also
+    calling the base class's version (it checks `message._no_default_action`
+    before each further class), *and* `event.stop()` to stop the message
+    bubbling past this widget to an ancestor — without `stop()`, the
+    message reached the outer `#panes` TabbedContent, whose own handler
+    tried to activate "tab-overview" (not one of *its* tab ids) and Textual
+    raised. Both failure modes were reproduced with the instrumented harness
+    before landing the version that uses both. Confirmed by rerunning the
+    instrumented scenario 60/60 clean (vs. the ~1-in-8 to 1-in-15 baseline)
+    and the real test 10/10 uninstrumented.
+
+- **Textual's `remove_children()` is DEFERRED, so removing a widget and
+  mounting its replacement in the same call leaves both in the tree — and
+  `query_one` finds the one on its way out.** Its message pump has already
+  stopped, so anything drawn into it posts messages nobody will ever read,
+  and the **whole screen stops repainting**. Not an exception, not a wrong
+  chart: an app that looks alive and is not. `pilot.pause()` in a test hangs
+  for its full 30-second timeout, which is the only reason this surfaced.
+  - `_build_charts` had done exactly this since charts existed, and got away
+    with it because every rebuild was preceded by `_paint_waiting`, which
+    had already swapped each `ChartPanel` for a placeholder one refresh
+    earlier. Phase 20's live refresh skips that paint while the reader is
+    pinned, which turned a latent bug into a reachable one on a 10-second
+    timer.
+  - Only the chart with a **picker** wedged, because it is the only one the
+    rebuild draws into after mounting (`_apply_picker` → `show_only`). The
+    other three zombie panels sat there harmlessly; the fourth took the
+    screen down.
+  - The fix is a refresh between the two halves — `remove_children()` for
+    every pane, then `call_after_refresh(_mount_charts)`. Passing the new
+    panel object around instead fixes the *lookup* and leaves the zombie,
+    which still hangs the screen. Both were tried; only the first works.
+
 - **A DFHack command's name is its file path relative to a script *root*, so
   where you install this folder changes what the player has to type.** DFHack
   joins the typed command onto each script directory in turn — *"if `teleport`

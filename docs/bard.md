@@ -22,6 +22,60 @@ launch a process and there's no reverse bridge, so the JSONL file is the
 only channel between the two halves of this project. Run it during or
 after a session, whenever you like.
 
+## Following a fort while you play
+
+The Bard keeps up on its own. Leave it open on a second monitor: every ten
+seconds it checks whether the log has grown, and if it has, it re-reads the
+fort and re-renders every view. This is **on by default**; `f` turns it off
+and on.
+
+It cannot touch your game. The app only ever opens a log for *reading* —
+`tests/test_never_writes.py` enforces that across the whole of `bard/` and
+`analysis/`, so it is a property of the build rather than a promise — and a
+check over an unchanged fort is a handful of `stat()` calls, about 3 ms on
+the 27 MB / 91,820-event fort this was measured against. A fort you have
+finished playing costs nothing to keep watching.
+
+A row above the footer says what it is doing:
+
+```
+● LIVE  following the latest sitting · 92,140 events · updated 3s ago
+◐ LIVE  reading 118 new events…
+⏸ paused · 118 new events · F to resume
+⏸ paused · Boatmurdered is now being written · F F to follow it
+● LIVE  Boatmurdered is now being written — switching…
+■ the fort was put away · 92,140 events
+○ live off · F to follow
+```
+
+**It pauses the moment you go anywhere.** A refresh rebuilds the screen —
+it re-selects the newest sitting and re-draws every chart — so it is only
+allowed while you are *pinned to the live edge*: newest sitting selected,
+no series unticked. Select an older sitting or untick a race and the
+refresh stops, counts what arrives, and waits. `f` resumes, and so does
+ticking every series back on. Nothing is lost meanwhile; the count in the
+bar is how much is waiting.
+
+**It follows whatever DF is writing.** Start a different fort and the Bard
+moves to it — but only if you were pinned when it noticed. If you were
+paused, or had picked this fort by hand with `l`, the swap becomes an offer
+instead: the bar names the new fort and `f` accepts it. Resuming never
+teleports you. It re-reads the fort *you* were reading, and the press after
+that is the one that moves you.
+
+**Ten seconds is deliberate, not a limit.** The account is retrospective by
+construction: a battle line groups strikes within an in-game day of each
+other, so a fight cannot settle until about twelve wall-seconds of quiet.
+Polling faster would show a line rewriting itself — "1 blow struck"
+becoming "5 blows struck" — which is flicker rather than freshness.
+
+Because DFHack flushes after every event, the last line in the file is
+often half-written when the Bard reads it. It is skipped, and picked up
+whole on the next pass. The warning that would normally print is suppressed
+on live reads only, since writing to stderr through a running terminal app
+corrupts the screen; `--text` still warns, because there no next pass is
+coming.
+
 Press `l` to switch which fort you're reading. A fort's log is not
 necessarily one file: the logger used to name each log after the *save
 folder*, which DF changes on every save-as and every autosave, so a single

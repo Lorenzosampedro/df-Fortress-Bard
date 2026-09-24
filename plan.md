@@ -65,6 +65,36 @@ invisible to 278 passing unit tests.
   to be the question you care about, and "no evidence" must not be able to
   render as "evidence of failure".
 - Keep README in sync as event types/payloads change.
+- **Phase 20 (live follow) shipped 2026-08-16. Five of six checks pass; one
+  is outstanding.** It is the first claim in this project that no script can
+  grade — it is about the Bard keeping up with a DF that is still running,
+  and nothing in the log records whether it did — so it was watched beside a
+  running fort instead, frame rate included. **Then it crashed on a click
+  into the sittings list.** The cause is fixed (deferred `ListView.clear()`
+  leaving detached rows in Textual's spatial map, the same hazard as the
+  chart panels) but it was never reproducible on demand — 4 harness attempts
+  failed — and **has not recurred in a play session since (2026-08-16)**.
+  That is weak evidence, not a clean bill: the original was a single
+  occurrence, so the base rate is unknown. Carried here rather than closed.
+  `VERIFY.md` → "Phase 20" holds the full dossier — traceback signature,
+  what was already tried, and the containment steps in order — so this can
+  be picked up cold if it resurges. The spec and measurements are in
+  `IMPLEMENTED.md`.
+- **FIXED 2026-09-24 — a nested `TabbedContent` could revert an explicit
+  sub-tab selection.** Click "State of the fort" then The Cemetery fast
+  enough and it used to snap back to Overview. Root cause was not the
+  original hypothesis (lazy default-activation racing the mount) but a
+  stale `TabPane.Focused` echo from the app's own earlier `.focus()` call,
+  confirmed by instrumenting Textual's reactive watchers and forcing a
+  repro. Fixed with `SettledTabbedContent` in `bard/app.py`, which drops
+  that echo for the two nested strips since the app's own focus-forwarding
+  already owns the relationship. Verified 60/60 clean on the instrumented
+  repro (vs. the ~1-in-8–15 baseline) and 10/10 on the real test,
+  uninstrumented; full suite 599/599. GOTCHAS has the full mechanism,
+  including the two ways a half-fix still failed (`event.stop()` alone
+  doesn't disable a same-named base-class handler; dropping `event.stop()`
+  crashed the outer `#panes` tab strip instead of fixing anything) before
+  landing the version that closes it.
 
 ## Phase 17 — Cleanup: one seam in Python, one in Lua
 

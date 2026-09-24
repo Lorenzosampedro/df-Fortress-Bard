@@ -932,6 +932,144 @@ citizens were, how many held a job, how many stood under open sky).
 - [ ] **Save, autosave and save-as** — still outstanding from phase 6 and
       cheap to fold into the same sitting.
 
+## Phase 20 — live follow (five checks PASSED 2026-08-16; one crash, fix NOT REPRODUCED SINCE)
+
+**This one cannot be graded by `verify_playtest.py`, and that is not an
+oversight.** Every other claim in this file is about what a log contains, so
+a script can read the log and decide. This claim is about *two processes at
+once* — a Bard keeping up with a DF that is still running — and nothing in
+the log records whether it did. It had to be watched, and it was: Lorenzo
+confirmed all five beside a running fort on 2026-08-16.
+
+**Then the app crashed**, which is the part to read before trusting this.
+
+### The crash of 2026-08-16 — dossier, so this can be resumed cold
+
+**Status: fixed by reasoning, not reproduced since, never reproduced on
+demand.** Read the "what this does not prove" line before closing it.
+
+**Signature to match, if it comes back.** An `AttributeError` raised from
+inside Textual, not from this repo's code, with this shape:
+
+```
+textual/app.py         on_event      -> self.screen._forward_event(event)
+textual/screen.py:1914 _forward_event-> event.screen_offset - container.region.offset
+    locals: container = None
+            content_widget = ListItem()
+            event = MouseDown(...)
+```
+
+The tell is `container = None` next to `content_widget = ListItem()`. Any
+other Textual traceback is a different bug and this section does not apply.
+
+**Trigger.** A mouse click into the sittings list (left-hand pane) while a
+fort was being followed live. Reported as happening "when I paused the
+game", though nothing in the code paths depends on DF being paused — a
+paused game stops the log growing, which stops refreshes, so if anything
+that is the *quiet* state. Treat the pause as coincidental unless a second
+report also mentions it.
+
+**Cause.** `_apply_sessions` called `ListView.clear()` and then re-appended
+rows in the same call. `clear()` is deferred, so the old rows were detached
+(`parent is None`) while the screen's cached spatial map still pointed at
+them; `get_widget_and_offset_at` handed one of those orphans to Textual's
+text-selection code, which does `container.region` on the `None` parent
+without a guard. Identical hazard to the chart panels — see the
+`remove_children()` entry in GOTCHAS — in the one widget that had not been
+fixed alongside them. Latent for months; live refresh made it reachable by
+skipping `_paint_waiting`, which used to do the clearing a refresh earlier.
+
+**Fix applied.** `_apply_sessions` now compares the rows as text and does
+not touch the ListView at all unless they changed (on a live refresh they
+almost never do — a row appears once per world load, the refresh runs every
+ten seconds). When they do change, `_replace_sessions` clears and then fills
+from `call_after_refresh`, so removal completes first.
+
+**Evidence for the fix, stated honestly:**
+
+| | |
+|---|---|
+| reproduced on demand in the harness | **no** — 4 attempts, all failed |
+| observed again after the fix | **no** — one play session, 2026-08-16/17 |
+| the *cause* is provably gone | **not asserted by any test** |
+
+Reproduction attempts that failed, so they are not repeated: `pilot.click`
+driven through several refreshes; raw `MouseDown` posted into the rebuild
+window without a pause; a 25-sitting fixture at real scale; and searching
+for orphans with `app.query`, which *cannot* find them — a detached widget
+is not in the DOM, so the query walks straight past it. The headless pilot
+rebuilds its spatial map too eagerly to hold the window open.
+
+**What this does not prove.** One session without a crash is weak evidence
+at best: the original was itself a single occurrence, so the base rate is
+unknown and could easily be "once every few hours of play". Absence of the
+crash is not evidence the fix worked — it is only the absence of evidence
+that it did not.
+
+**If it resurges, in order:**
+
+1. Capture the traceback and check it against the signature above.
+2. Note what was clicked and whether a refresh was in flight (the status bar
+   reads `◐ LIVE reading …` during one).
+3. The cheap containment is `allow_select = False` on the sittings rows — a
+   `ListItem` subclass — which disables Textual's selection path for exactly
+   the widget that crashed while leaving text selection working on the liner
+   notes, where a reader might actually want it. `ALLOW_SELECT = False` on
+   the whole app is the bigger hammer if a *different* widget is implicated.
+4. Only then look for a third instance of the deferred-removal pattern.
+
+- [ ] **Optional, and the best value here: assert the cause instead of the
+      crash.** Call `_apply_sessions` twice with identical sessions and
+      assert the ListView holds the *same widget objects* both times
+      (compare `id()`). That is the actual new invariant, it is cheap, it
+      needs no mouse, and it would fail loudly if a future edit reinstated
+      the churn. It would not have caught the original crash — but it does
+      stop the fix from being silently undone, which is the realistic way
+      this comes back.
+
+### The five checks
+
+Kept as a regression checklist. Run the Bard (`python -m bard`) beside a
+fort you are actually playing, on a second monitor or another workspace:
+
+- [x] **It keeps up.** The bar reads `● LIVE` with an event count, and within
+      about ten seconds of something happening in the fort — a death, a
+      migrant wave — the count moves and the account gains a line. Note
+      roughly how long a refresh visibly takes; on the 8-file Dangledmines
+      fort it measured 2.6s, and it grows with the log.
+- [x] **DF does not stutter.** The Bard is a separate process doing a ~2s
+      burst of pandas work every ten seconds while DF is single-threaded on
+      a 16-core machine, so this *should* be invisible. Confirmed 2026-08-16:
+      the FPS counter held across refreshes. If it ever does dip, that is the
+      finding, and the answer is a longer poll interval
+      (`live.POLL_SECONDS`), not a smaller read.
+- [x] **Nothing appears that shouldn't.** No `UserWarning` text through the
+      middle of the UI (torn last lines are routine and are suppressed on
+      live reads), no flicker of the account blanking and re-appearing while
+      pinned, and no stray characters in the status row. This is also the
+      only confirmation that `●◐⏸■○` render in a real terminal — they cannot
+      be checked from this machine, and they did.
+- [x] **Pausing holds.** Select an older sitting. The bar must change to
+      `⏸ paused · N new events · F to resume` and **stay** on that sitting
+      while the fort keeps being played. Press `f`; it should jump forward
+      to the newest sitting with everything since folded in.
+- [x] **The end is noticed.** Save and quit DF. Within ten seconds the bar
+      should read `■ the fort was put away`.
+
+**What is still unproven:** all five were confirmed on one fort, on one
+machine, at 91,820 events. The interval is fixed at ten seconds while the
+rebuild grows linearly with the log (~16 µs/event), so a fort several times
+this size eventually spends more time reading than waiting. Nothing breaks
+when it does — a tick is skipped while a load is in flight — but the
+"updated Ns ago" figure would start climbing, and that is the signal to
+raise `live.POLL_SECONDS` rather than to make the read smaller.
+
+The safety claim underneath all of this — that the Bard cannot write to
+`logs/raw` — is checked by `tests/test_never_writes.py` on every run, so it
+is not a playtest item. If anything ever appears in `logs/raw` that DFHack
+did not write, that test has a hole and it is the highest-priority bug in
+the repo.
+
 ## Phase 7 — announcements
 
 **Verified**, kept for regression. Re-confirmed at real scale on the third

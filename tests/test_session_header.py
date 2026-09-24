@@ -196,6 +196,17 @@ def test_the_arrow_keys_still_reach_the_pane_that_was_opened(fort):
     The cheap fix for the crash was to swallow NoMatches, which would have
     left the arrow keys driving the session list -- the exact bug the focus
     handler exists to fix. Deferring past the mount is what keeps both.
+
+    The wait for `#state-tabs` to report an active tab is a real precondition
+    and not padding. It used to be standing in for a second, unrelated bug:
+    the app's own `_focus_pane` focusing Overview's scroller could make a
+    stale `TabPane.Focused` echo arrive after a later, explicit sub-tab
+    selection and silently revert it, tab and focus together (see GOTCHAS,
+    fixed 2026-09-24 via `SettledTabbedContent`). That raced this test's own
+    subject at about one run in seven-to-fifteen depending on what else was
+    deferred. The wait stays -- it is still the correct precondition for the
+    crash this test actually covers -- but it is no longer also load-bearing
+    against the tab-revert bug.
     """
     async def scenario():
         app = BardApp(fort)
@@ -207,7 +218,17 @@ def test_the_arrow_keys_still_reach_the_pane_that_was_opened(fort):
             await app.workers.wait_for_complete()
 
             app.query_one("#panes", TabbedContent).active = "tab-state"
-            await pilot.pause()
+            # Wait for the DEFAULT activation to have fully landed, focus and
+            # all -- not merely for `.active` to read as set, which it does
+            # while that activation's message is still in flight. Waiting on
+            # the weaker condition still lost one run in ten.
+            for _ in range(40):
+                await pilot.pause()
+                if app.focused is not None and app.focused.id == "overview-scroll":
+                    break
+            else:
+                raise AssertionError("the fort's sub-tabs never settled")
+
             app.query_one("#state-tabs", TabbedContent).active = "tab-cemetery"
             await pilot.pause()
             await pilot.pause()

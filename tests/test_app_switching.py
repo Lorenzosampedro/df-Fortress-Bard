@@ -65,9 +65,16 @@ def run_switch(log_dir, first_log):
         async with app.run_test() as pilot:
 
             async def settled():
-                """Wait out the staged load, then read the charts."""
-                await app.workers.wait_for_complete()
-                await pilot.pause()
+                """Wait out the staged load, then read the charts.
+
+                Via the shared `settle`, which also waits for the charts to
+                be MOUNTED — since phase 20 they arrive one refresh after the
+                worker finishes, so `wait_for_complete()` alone returned
+                while the panes were still empty and this read the previous
+                fort about one run in fifteen.
+                """
+                from tests.test_app_loading import settle
+                await settle(app, pilot)
                 return [(p._chart.title,
                          sum(p._chart.values) if getattr(p._chart, "values", None) else None)
                         for p in app.query(ChartPanel)]
