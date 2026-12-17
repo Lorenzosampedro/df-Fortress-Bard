@@ -215,3 +215,10 @@ Built in phases:
    days from **worldgen** — an axis running 38,151 to 39,995 on a fort four
    years old. ✅ 12 new tests, each shown failing against the behaviour it
    claims to protect.
+
+19. ✅ Phase 23, the audit fixes — fifteen faults found by opening the Bard on
+   a real fort and reading every screen while 599 tests passed. The worst:
+   saving one fort overwrote another's notes, bars were drawn against the
+   wrong label, and 28 of 106 "dwarves" in the survival curve were ghosts and
+   visitors counted as alive. See `IMPLEMENTED.md`. Python only, so nothing
+   here needs a playtest.

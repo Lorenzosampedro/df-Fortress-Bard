@@ -33,8 +33,7 @@ from bard.curate import (
 # dwarf lost before the logger existed, or under a build too old to record a
 # historical figure id. That is a fact about the fort's memory being older
 # than ours, not a failure to look up.
-NO_DEATH_NOTE = ("no death in this log — the stone remembers someone the "
-                 "logger never saw die")
+NO_DEATH_NOTE = "not in this log"
 
 
 # DF's own line separator inside a slab's engraved text. Measured, not

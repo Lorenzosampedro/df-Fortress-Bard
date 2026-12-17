@@ -1525,6 +1525,20 @@ def _aggregate_combat(rows, death_ticks, attribution=None, unit_names=None):
         first = fighting[0]["row"]
         total = len(fighting)
 
+        # One blow that killed nobody is a scuffle, not a battle. Only when
+        # both parties can be named; otherwise the plain count is all we know.
+        if total == 1 and not _killing_blows(fighting, death_ticks):
+            attributed = _attributed_pair(fighting[0], attribution, unit_names)
+            pair = (attributed[0] if attributed
+                    else _combatant_pair(fighting[0]["text"]))
+            if pair:
+                entries.append(Entry(
+                    first["absolute_tick"], first["year"], first["season"],
+                    f"⚔ A scuffle — {pair[0]} and {pair[1]}, one blow.",
+                    "combat",
+                ))
+                continue
+
         # Placed at the battle's first blow, so it introduces the fight
         # rather than trailing it. Counts every blow, quoted ones included.
         entries.append(Entry(

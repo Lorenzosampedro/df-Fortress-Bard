@@ -18,6 +18,7 @@ the contact this whole feature has with the directory DFHack is appending
 to, and `tests/test_never_writes.py` is what keeps it that way.
 """
 
+import time
 import warnings
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -32,6 +33,12 @@ from pathlib import Path
 # line rewriting itself -- "1 blow struck" becoming "5 blows struck" -- which
 # is flicker, not freshness. The Bard is retrospective by construction.
 POLL_SECONDS = 10.0
+
+# How long the log may stay silent before "LIVE" stops being true. The daily
+# sweeps write about every twelve seconds of play, so five minutes of nothing
+# means the game is closed or paused -- and a crash or a hard quit leaves no
+# end marker, so silence is the only sign there will ever be.
+IDLE_AFTER_SECONDS = 300.0
 
 # How often the *string* is repainted, which is a different question. Only
 # so "updated 3s ago" ages honestly; it re-renders text already in memory
@@ -57,6 +64,7 @@ class LiveState:
     new_events: int = 0        # appended since, not yet read
     pending_fort: str = ""     # a fort DF is writing that we are not showing
     age_seconds: float = None  # since the last completed read; None = never
+    last_write: float = None   # epoch seconds the log was last appended to
 
 
 def _ago(seconds):
@@ -75,7 +83,25 @@ def _ago(seconds):
     return f"{int(seconds // 3600)}h ago"
 
 
-def status_line(state):
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _since(stamp, now):
+    """A wall-clock moment, as short as it can be and still be unambiguous."""
+    then, today = time.localtime(stamp), time.localtime(now)
+    if then[:3] == today[:3]:
+        return f"{then.tm_hour:02d}:{then.tm_min:02d}"
+    day = f"{then.tm_mday} {_MONTHS[then.tm_mon - 1]}"
+    return day if then.tm_year == today.tm_year else f"{day} {then.tm_year}"
+
+
+def is_idle(last_write, now):
+    """Whether the log has been silent long enough to stop saying LIVE."""
+    return bool(last_write) and now - last_write > IDLE_AFTER_SECONDS
+
+
+def status_line(state, now=None):
     """One row, the whole feature's user-visible surface.
 
     The modes, in the precedence the app applies them:
@@ -96,6 +122,8 @@ def status_line(state):
                        teleport you, so the offer outlives it and needs
                        somewhere to be said.
     ``ended``          the log's newest sitting carries its end marker.
+    ``idle``           no end marker, but nothing written for a while. Still
+                       following: the next line DF writes turns it live.
     ``live``           pinned, following, nothing outstanding.
     """
     if state.mode == "off":
@@ -120,6 +148,9 @@ def status_line(state):
         return f"● LIVE  {state.pending_fort} is now being written · F to follow it"
     if state.mode == "ended":
         return f"■ the fort was put away · {state.events:,} events"
+    if state.mode == "idle":
+        when = _since(state.last_write, time.time() if now is None else now)
+        return f"○ IDLE  nothing written since {when} · {state.events:,} events"
     return (f"● LIVE  following the latest sitting · {state.events:,} events"
             f" · updated {_ago(state.age_seconds)}")
 

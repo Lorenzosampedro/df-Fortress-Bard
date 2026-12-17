@@ -437,4 +437,4 @@ def test_an_ungrouped_file_resolves_to_itself(tmp_path):
     # `list_log_sources` still lists it, as a source of one, with the
     # `session_` prefix stripped -- so the literal-stem fallback inside
     # `_source_for` is only reached for a path outside the log directory.
-    assert label == "ancient"
+    assert label == "ancient (year 100)"

@@ -1229,3 +1229,15 @@ pipeline; add an entry here immediately whenever a new one turns up.
   read the same creature table and are idempotent. A non-idempotent payload
   mutation would make the analysis frames depend on which view was built
   first, and nothing would raise. `tests/test_load_fort.py` pins both orders.
+
+**Silence is not survival.** Nothing in the log records a unit *leaving*, so
+"no death logged" means "alive" only for units that came to stay. Merchants,
+wild animals that wander off and, least obviously, **ghosts** all have arrivals
+and no death: a ghost's rising fires the same arrival hook as a migrant, with a
+name like "Ghostly Miner". On Dangledmines that made 28 of 106 "dwarves"
+immortal. `build_survival_table` marks who counts in `resident`.
+
+**plotext shares out rows fractionally, so horizontal bars drift off their
+labels.** N bars in a pane that is not a multiple of N rows overlap, and a bar
+can land on its neighbour's label: "cat" (43) was drawn as long as "dwarf"
+(82). Nothing raises. `bar_rows` in `bard/app.py` draws them as text instead.

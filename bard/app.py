@@ -15,6 +15,7 @@ Both scopes are labelled in the UI so it's never ambiguous which you're
 looking at.
 """
 
+import re
 import time
 from pathlib import Path
 
@@ -32,6 +33,7 @@ from textual_plotext import PlotextPlot
 
 from textual.css.query import NoMatches
 from textual.screen import ModalScreen
+from textual.theme import Theme
 
 from analysis.ingest import (
     build_artifact_commemoration_reads,
@@ -43,6 +45,7 @@ from analysis.ingest import (
     build_report_attribution,
     build_survival_table,
     build_unit_names,
+    describe_source,
     list_log_sources,
     load_fort,
 )
@@ -59,7 +62,37 @@ OUTPUT_DIR = Path(__file__).resolve().parent.parent / "logs" / "bard"
 
 # Below this a plot stops being a plot: the axes and legend eat the columns
 # and the data has nowhere left to go.
-MIN_CHART_WIDTH = 80
+MIN_CHART_WIDTH = 44
+
+# Below this many columns the sittings list shrinks to when each one began.
+WIDE_SCREEN = 100
+
+# The sittings list: border 2, item padding 2, scrollbar 2, then a row --
+# "43  winter 118 → spring 119" in full, or cut at the arrow when narrow.
+SESSIONS_WIDTH = 34
+SESSIONS_WIDTH_NARROW = 20
+
+# The app's own palette, so that the parts Textual draws (tabs, selection,
+# scrollbars, plot backgrounds) belong to the same page as the parts we do.
+BARD_THEME = Theme(
+    name="bard", dark=True,
+    primary="#c98500", secondary="#7a6a4f", accent="#c98500",
+    foreground="#d8c9a3", background="#14100c", surface="#14100c",
+    panel="#1b1611", warning="#c98500", error="#d95926", success="#199e70",
+    variables={
+        "block-cursor-background": "#4a3b22",
+        "block-cursor-foreground": "#f2e6c4",
+        "block-cursor-blurred-background": "#2e2618",
+        "block-cursor-blurred-foreground": "#d8c9a3",
+        "scrollbar": "#4a3b22",
+        "scrollbar-hover": "#7a6a4f",
+        "scrollbar-active": "#c98500",
+        "scrollbar-background": "#1b1611",
+        "scrollbar-background-hover": "#1b1611",
+        "scrollbar-background-active": "#1b1611",
+        "scrollbar-corner-color": "#1b1611",
+    },
+)
 
 # Eight categorical hues, in a fixed order, stepped for a dark surface and
 # validated as a set against this app's own background (#14100c): every hue
@@ -166,6 +199,57 @@ def _tally(summary):
     return "  ·  ".join(parts)
 
 
+def _slug(text):
+    """`text` as part of a file name: letters and digits, dashes between."""
+    return re.sub(r"[^\w]+", "-", str(text)).strip("-_") or "fort"
+
+
+def _sitting_row(session):
+    """One line of the sittings list: "43  winter 118 → spring 119".
+
+    The number first and no "Session" in front, because the words were
+    pushing the end year off the edge of the list. A stretch no marker
+    claims has no number to give.
+    """
+    number = session["number"]
+    return f"{'··' if number is None else number:>2}  {session['span']}"
+
+
+# A title, a blank line, and a blank line under the last bar.
+BAR_CHART_CHROME = 3
+
+# What is left of a bar once its label and value are paid for, at worst.
+MIN_BAR_WIDTH = 12
+
+
+def bar_rows(chart, width, height):
+    """A horizontal bar chart as text: one bar per row, its value beside it.
+
+    Drawn here rather than by plotext, which spreads N bars over however many
+    rows the pane has. The shares are fractional, so a bar two rows tall ran
+    into its neighbour's label: "cat" (43 deaths) was drawn exactly as long
+    as "dwarf" (82). A row per bar cannot drift from its label, and a printed
+    value does not have to be read off an axis.
+    """
+    names = [str(label) for label in chart.labels]
+    figures = [f"{value:,}" for value in chart.values]
+    gutter = max(map(len, names))
+    room = max(MIN_BAR_WIDTH, width - gutter - max(map(len, figures)) - 5)
+    longest = max(chart.values) or 1
+    airy = height >= len(names) * 2 + BAR_CHART_CHROME
+    out = Text(f" {chart.title}", style="bold", no_wrap=True)
+    out.append("\n")
+    colour = "rgb({},{},{})".format(*ACCENT_COLOUR)
+    for name, value, figure in zip(names, chart.values, figures):
+        # Never rounded away: one death is still a death.
+        cells = max(1, round(value / longest * room)) if value else 0
+        out.append("\n" + ("\n" if airy else ""))
+        out.append(f" {name:>{gutter}}  ", style="not bold")
+        out.append("█" * cells, style=f"not bold {colour}")
+        out.append(f" {figure}", style="not bold")
+    return out
+
+
 def chart_width(chart):
     """The number of columns this chart needs before plotext crushes it.
 
@@ -179,36 +263,28 @@ def chart_width(chart):
     writes them down the y axis, where a long species name costs the same
     gutter whether there are three of them or twelve.
     """
-    if (chart.kind == "bars" and chart.labels
-            and chart.orientation != "horizontal"):
+    if chart.kind == "bars" and chart.labels:
+        if chart.orientation == "horizontal":
+            return (max(len(str(label)) for label in chart.labels)
+                    + max(len(f"{value:,}") for value in chart.values)
+                    + MIN_BAR_WIDTH + 5)
         widest = max(len(str(label)) for label in chart.labels)
         # Axis gutter, then enough room per bar for its label to sit under it.
         return max(MIN_CHART_WIDTH, 12 + len(chart.labels) * (widest + 2))
     return MIN_CHART_WIDTH
 
 
-# What a horizontal chart pays instead: rows. Measured rather than guessed,
-# because the guess (two rows a bar, eight of chrome) claimed 32 rows for
-# the twelve-cause chart and pushed its own x axis off the bottom of a
-# 40-row terminal. Drawing that chart at every height from 8 to 19 with the
-# title and axis label the app actually sets: twelve bars keep all twelve
-# labels from 17 rows up, and lose one for each row below that. One row a
-# bar, five for the title, axis and tick labels.
-ROWS_PER_HORIZONTAL_BAR = 1
-HORIZONTAL_BAR_CHROME = 5
-
-# Rows for everything else. A line chart has no per-series height cost, so
+# Rows a drawn plot needs. A line chart has no per-series height cost, so
 # this is simply the point below which the y axis has too few ticks to read.
-MIN_CHART_HEIGHT = 18
+MIN_CHART_HEIGHT = 10
 
 
 def chart_height(chart):
     """The number of rows this chart needs, for the same reason as width."""
     if (chart.kind == "bars" and chart.labels
             and chart.orientation == "horizontal"):
-        return max(MIN_CHART_HEIGHT,
-                   HORIZONTAL_BAR_CHROME
-                   + len(chart.labels) * ROWS_PER_HORIZONTAL_BAR)
+        # What a horizontal chart pays instead of columns: a row per bar.
+        return BAR_CHART_CHROME + len(chart.labels)
     return MIN_CHART_HEIGHT
 
 
@@ -246,6 +322,13 @@ class ChartPanel(PlotextPlot):
         self._draw()
         self.refresh()
 
+    def render(self):
+        chart = self._chart
+        if (chart.kind == "bars" and chart.labels
+                and chart.orientation == "horizontal"):
+            return bar_rows(chart, self.size.width, self.size.height)
+        return super().render()
+
     def _visible_series(self):
         if self._shown is None:
             return list(self._chart.series)
@@ -273,7 +356,9 @@ class ChartPanel(PlotextPlot):
 
         if chart.kind == "lines" and chart.series:
             single = len(chart.series) == 1
-            for index, series in enumerate(chart.series):
+            # Last to first, so where curves overlap the biggest cohort is the
+            # one on top. `index` stays the series' own: it owns the colour.
+            for index, series in reversed(list(enumerate(chart.series))):
                 if self._shown is not None and series.get("key") not in self._shown:
                     continue
                 colour = (ACCENT_COLOUR if single
@@ -291,33 +376,32 @@ class ChartPanel(PlotextPlot):
                 self.drawn.append((series.get("key"), colour))
             plt.xlabel(chart.x_label)
             plt.ylabel(chart.y_label)
-            if chart.y_range:
-                # Pinned so ticking a race off doesn't rescale the chart
-                # under the reader: a curve that fell to 0.4 has to still
-                # look like it fell to 0.4 once the race above it is hidden.
-                plt.ylim(*chart.y_range)
+            self._draw_axes()
         elif chart.kind == "bars" and chart.labels:
-            labels = [str(label) for label in chart.labels]
-            values = list(chart.values)
             if chart.orientation == "horizontal":
-                # plotext draws the first entry at the BOTTOM. ChartData
-                # keeps its labels in ranked order (biggest first), which is
-                # what every other reader of it expects, so the flip belongs
-                # here rather than in the data.
-                labels, values = labels[::-1], values[::-1]
-            plt.bar(labels, values, color=ACCENT_COLOUR,
-                    orientation=chart.orientation)
+                return  # drawn as text, row by row; see render and bar_rows
+            labels = [f"{label} · {value:,}"
+                      for label, value in zip(chart.labels, chart.values)]
+            plt.bar(labels, list(chart.values), color=ACCENT_COLOUR)
             plt.xlabel(chart.x_label)
-            if chart.orientation != "horizontal":
-                # plotext writes the y label flat, in the bottom-left corner
-                # rather than up the axis. On a horizontal chart that axis is
-                # already spelled out in full down the side -- twelve race
-                # names -- so the word "race" under them reads as debris.
-                plt.ylabel(chart.y_label)
+            plt.ylabel(chart.y_label)
+            self._draw_axes()
         else:
             # Nothing to draw. The caption underneath explains why, so keep
             # this short rather than repeating the whole note inside the box.
             plt.text("not enough data yet", 0.5, 0.5)
+
+    def _draw_axes(self):
+        chart = self._chart
+        if chart.y_range:
+            # Pinned so ticking a race off doesn't rescale the chart under
+            # the reader: a curve that fell to 0.4 has to still look like it
+            # fell to 0.4 once the race above it is hidden.
+            self.plt.ylim(*chart.y_range)
+        if chart.y_ticks:
+            self.plt.yticks(*zip(*chart.y_ticks))
+        if chart.x_ticks:
+            self.plt.xticks(*zip(*chart.x_ticks))
 
 
 class SeriesPicker(SelectionList):
@@ -385,7 +469,7 @@ class LogPicker(ModalScreen):
             here = " ←" if source["key"] == self.current_key else ""
             spread = "" if len(source["files"]) == 1 else f", {len(source['files'])} files"
             listing.append(ListItem(Label(
-                f"{source['label']}  ({source['events']:,} events{spread}){here}"
+                f"{describe_source(source)}  ({source['events']:,} events{spread}){here}"
             )))
             if source["key"] == self.current_key:
                 listing.index = index
@@ -465,17 +549,15 @@ class BardApp(App):
     CSS = """
     Screen { background: #14100c; }
 
+    /* Width is set in Python (see _fit_sessions_list). */
     #sessions {
-        width: 38;
-        border: round #7a6a4f;
+        border: round #4a3b22;
         background: #14100c;
     }
+    #sessions:focus { border: round #7a6a4f; }
     #sessions > ListItem { padding: 0 1; }
-    #sessions > ListItem.--highlight { background: #4a3b22; }
+    #notes-scroll { width: 1fr; }
 
-    /* 1fr, not the inherited 100%: TabbedContent sized itself to the full
-       Horizontal and hung its right-hand 38 columns -- the session list's
-       width -- off the edge of the screen, clipping every chart. */
     #panes {
         width: 1fr;
         height: 1fr;
@@ -555,12 +637,13 @@ class BardApp(App):
     """
 
     BINDINGS = [
-        ("f", "toggle_follow", "Follow live"),
-        ("l", "pick_log", "Switch fort/log"),
-        ("u", "toggle_unremembered", "Unremembered history"),
-        ("c", "copy_log", "Copy notes"),
-        ("p", "copy_prompt", "Copy notes + bard prompt"),
-        ("s", "save", "Save to file"),
+        # One word each: the long forms pushed Quit off a 120-column footer.
+        ("f", "toggle_follow", "Follow"),
+        ("l", "pick_log", "Forts"),
+        ("u", "toggle_unremembered", "Unremembered"),
+        ("c", "copy_log", "Copy"),
+        ("p", "copy_prompt", "Prompt"),
+        ("s", "save", "Save"),
         ("q", "quit", "Quit"),
     ]
 
@@ -592,6 +675,9 @@ class BardApp(App):
         self.first_read = {}
         self.later_reads = {}
         self.current_text = ""
+        # What to call `current_text` in a file: the fort and the sitting it
+        # belongs to, fixed when it is rendered rather than when it is saved.
+        self._current_stem = ""
         # False until the account's indexes are built. The sittings list is
         # clickable before that, and a click renders one -- see _show_session.
         self._indexes_ready = False
@@ -646,11 +732,16 @@ class BardApp(App):
     def compose(self) -> ComposeResult:
         yield Header()
         with Horizontal():
-            yield ListView(id="sessions")
-            with TabbedContent(id="panes"):
+            with SettledTabbedContent(id="panes"):
+                # The sittings list lives in here and not beside the tabs: it
+                # picks a sitting, and only this tab is about one. Beside
+                # them it took a third of the screen from every fort-wide
+                # view while doing nothing in any of them.
                 with TabPane("Liner notes", id="tab-notes"):
-                    with VerticalScroll(id="notes-scroll"):
-                        yield Static(id="liner-notes")
+                    with Horizontal():
+                        yield ListView(id="sessions")
+                        with VerticalScroll(id="notes-scroll"):
+                            yield Static(id="liner-notes")
                 # One sub-tab per chart, built from the CHARTS registry so a
                 # new chart arrives as a new tab with no UI change (the open
                 # slot the registry exists for). They shared one scrolling
@@ -703,7 +794,7 @@ class BardApp(App):
         # with the log is true of the whole app, not of the tab you happen to
         # be on, and it has to stay readable while you are three charts deep.
         yield Static(id="live-status")
-        yield Footer()
+        yield Footer(show_command_palette=False)
 
     def _compose_chart_pane(self, key):
         """One chart's pane: picker, chart, caption.
@@ -729,6 +820,9 @@ class BardApp(App):
     # -- data ------------------------------------------------------
 
     def on_mount(self):
+        self.register_theme(BARD_THEME)
+        self.theme = BARD_THEME.name
+        self._fit_sessions_list()
         self._load_source()
         self._warn_if_probably_a_fragment()
         # The fingerprint is taken NOW rather than left at None, so the first
@@ -817,6 +911,22 @@ class BardApp(App):
         self._paint_status()
         self._load_worker(self.source, self.unremembered, live, quiet)
 
+    def _paint_title(self):
+        self.sub_title = describe_source(self.source)
+        if self.unremembered:
+            self.sub_title += "  ·  including unremembered history"
+
+    def _fit_sessions_list(self):
+        """Full dates where there is room, starting dates where there isn't."""
+        self.query_one("#sessions", ListView).styles.width = self._sessions_width()
+        # The race picker adds two keys of its own, which at 80 columns is
+        # what it takes to push Quit off the end.
+        self.query_one(Footer).compact = self.size.width < WIDE_SCREEN
+
+    def _sessions_width(self):
+        return (SESSIONS_WIDTH if self.size.width >= WIDE_SCREEN
+                else SESSIONS_WIDTH_NARROW)
+
     def _paint_waiting(self):
         """The screen as it looks the instant a load starts.
 
@@ -825,10 +935,7 @@ class BardApp(App):
         already gave, and the panes genuinely wait on different things --
         the charts on `lifelines`, the census on its sweeps.
         """
-        self.sub_title = self.source["label"]
-        if self.unremembered:
-            self.sub_title += "  ·  including unremembered history"
-
+        self._paint_title()
         self.sessions = []
         self.current_text = ""
         self._indexes_ready = False
@@ -842,7 +949,7 @@ class BardApp(App):
         files = self.source["files"]
         count = f"{len(files)} log file" + ("" if len(files) == 1 else "s")
         self.query_one("#liner-notes", Static).update(Text(
-            f"{self.source['label']}\n\nReading {count} · {_total_size(files)}"
+            f"{describe_source(self.source)}\n\nReading {count} · {_total_size(files)}"
         ))
         for pane in ("#fort-overview", "#fort-depths", "#fort-cemetery",
                      "#fort-museum"):
@@ -969,8 +1076,8 @@ class BardApp(App):
         # refresh runs every ten seconds. Rebuilding 29 identical rows on a
         # timer is not merely wasted work -- see `_replace_sessions` for what
         # it cost.
-        rows = [f"{s['label']}" + ("" if s["complete"] else "  (open)")
-                for s in sessions]
+        self._paint_title()  # a live fort can reach a new year
+        rows = [_sitting_row(s) for s in sessions]
         if rows != self._session_rows:
             self._replace_sessions(rows)
 
@@ -994,7 +1101,7 @@ class BardApp(App):
         # sittings would report a smaller fort than the Data tab measures.
         sittings = f"{len(sessions)} sitting" + ("" if len(sessions) == 1 else "s")
         self.query_one("#liner-notes", Static).update(Text(
-            f"{self.source['label']}\n\n"
+            f"{describe_source(self.source)}\n\n"
             f"✓ {events_read:,} events · {sittings}\n"
             f"Curating the latest sitting…"
         ))
@@ -1136,6 +1243,8 @@ class BardApp(App):
             return "live_pending"
         if self._live_ended:
             return "ended"
+        if live_module.is_idle(self.source.get("modified"), time.time()):
+            return "idle"
         return "live"
 
     def _paint_status(self):
@@ -1154,6 +1263,7 @@ class BardApp(App):
             new_events=self._live_new,
             pending_fort=pending,
             age_seconds=age,
+            last_write=self.source.get("modified"),
         ))
         bar.update(Text(line, style=self._STATUS_COLOURS.get(mode, "#8a7a5a")))
 
@@ -1167,6 +1277,7 @@ class BardApp(App):
         "paused": "#8a7a5a",
         "paused_pending": "#8a7a5a",
         "ended": "#8a7a5a",
+        "idle": "#8a7a5a",
         "off": "#6a5a3a",
     }
 
@@ -1457,13 +1568,13 @@ class BardApp(App):
             return
         self._apply_picker(picker_id[len("picker-"):])
 
-    # Columns of chrome around a pane's text: the sessions list (38, fixed
-    # in the CSS), #panes' border, the pane's own padding, and the vertical
-    # scrollbar. Every one of those is a fixed width, which is what makes
-    # this derivable at all -- see _pane_width.
-    PANE_CHROME = 46
+    # Columns of chrome around a pane's text: #panes' border, the pane's own
+    # padding, and the vertical scrollbar. The liner notes pay for the
+    # sittings list as well. Every one of those is a known width, which is
+    # what makes this derivable at all -- see _pane_width.
+    PANE_CHROME = 8
 
-    def _pane_width(self):
+    def _pane_width(self, tab=None):
         """Columns a pane has for text, for wrapping the crest headings.
 
         Derived from the terminal rather than measured off the widgets, which
@@ -1481,32 +1592,34 @@ class BardApp(App):
 
         The terminal's own width has neither problem. PANE_CHROME is exact
         and pinned by test_crest_layout, which fails if the CSS drifts.
+
+        `tab` is the outer tab being composed for, defaulting to the open one.
+        Pages are composed while another tab is showing, so callers that
+        know which they are writing say so.
         """
-        return (self.size.width - self.PANE_CHROME) or None
+        if tab is None:
+            tab = self.query_one("#panes", TabbedContent).active
+        beside = self._sessions_width() if tab == "tab-notes" else 0
+        return (self.size.width - self.PANE_CHROME - beside) or None
 
     def _build_fort_state(self):
         # rich Text rather than markup, same as the liner notes: DF's own
         # strings carry brackets Textual would try to parse -- and a
         # tombstone's epitaph and an artifact's engraving are both DF's,
         # verbatim.
-        label = self.source["label"]
-        width = self._pane_width()
-        self.query_one("#fort-overview", Static).update(
-            Text(fort_state_module.render_overview_page(
-                self.overview, label, self.cemetery, self.museum, width=width))
-        )
-        self.query_one("#fort-depths", Static).update(
-            Text(fort_state_module.render_depths_page(
-                self.depths, label, width=width))
-        )
-        self.query_one("#fort-cemetery", Static).update(
-            Text(fort_state_module.render_cemetery_page(
-                self.cemetery, label, width=width))
-        )
-        self.query_one("#fort-museum", Static).update(
-            Text(fort_state_module.render_museum_page(
-                self.museum, label, width=width))
-        )
+        label = describe_source(self.source)
+        width = self._pane_width("tab-state")
+        state = fort_state_module
+        for pane, page in (
+                ("#fort-overview", state.render_overview_page(
+                    self.overview, label, self.cemetery, self.museum, width=width)),
+                ("#fort-depths", state.render_depths_page(
+                    self.depths, label, width=width)),
+                ("#fort-cemetery", state.render_cemetery_page(
+                    self.cemetery, label, width=width)),
+                ("#fort-museum", state.render_museum_page(
+                    self.museum, label, width=width))):
+            self.query_one(pane, Static).update(Text(phrasing.hang(page, width)))
 
     def _show_session(self, index):
         # The sittings list is populated in stage 1 but the indexes it needs
@@ -1531,6 +1644,14 @@ class BardApp(App):
         title = f"The Bard sings of {session['label']}"
         body = curate_module.render(entries, title)
         self.current_text = body
+        # The start tick tells apart stretches that have no number, and the
+        # marker keeps an account that includes discarded history from
+        # overwriting the one that does not.
+        number = session["number"]
+        sitting = (f"session-{number}" if number is not None
+                   else f"unmarked-{session['start_tick']}")
+        self._current_stem = f"{_slug(self.source['label'])}_{sitting}" + (
+            "_unremembered" if self.unremembered else "")
 
         # The crest is added HERE and not in curate.render, which is why the
         # title is rebuilt rather than reused: render's output is what 'c'
@@ -1541,8 +1662,9 @@ class BardApp(App):
         # stays the clean account; the picture is for the screen only.
         heading = crests.beside(
             "bard", [title, "=" * len(title), header],
-            width=self._pane_width())
-        shown = "\n".join(heading) + "\n\n" + curate_module.render(entries)
+            width=self._pane_width("tab-notes"))
+        shown = "\n".join(heading) + "\n\n" + phrasing.hang(
+            curate_module.render(entries), self._pane_width("tab-notes"))
         # rich Text rather than markup: DF's own report strings contain
         # brackets and other characters Textual would try to parse.
         self.query_one("#liner-notes", Static).update(Text(shown))
@@ -1565,6 +1687,7 @@ class BardApp(App):
         Cheap enough to do on every resize: it re-renders text that is
         already in memory, and does not re-read the log.
         """
+        self._fit_sessions_list()
         if not self._indexes_ready:
             return
         self._build_fort_state()
@@ -1710,12 +1833,12 @@ class BardApp(App):
         if self._no_notes_yet():
             return
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-        stem = self.log_path.stem
+        stem = self._current_stem
         notes_path = OUTPUT_DIR / f"{stem}_liner_notes.txt"
         prompt_path = OUTPUT_DIR / f"{stem}_bard_prompt.txt"
         notes_path.write_text(self.current_text, encoding="utf-8")
         prompt_path.write_text(build_prompt(self.current_text), encoding="utf-8")
-        self.notify(f"Saved to {notes_path.parent}")
+        self.notify(f"Saved {notes_path.name} and its prompt to {OUTPUT_DIR}")
 
 
 # Events that mean "the logger was running", not "something happened in the

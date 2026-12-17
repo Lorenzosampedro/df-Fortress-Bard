@@ -2896,3 +2896,87 @@ it — tab and focus together. `#state-tabs.active` reads `tab-overview` at
 the end of a failing run. The test now waits for that default to land, which
 returns it to the pre-existing rate; the underlying bug is real, is in
 GOTCHAS, and is deliberately left open in `plan.md` rather than papered over.
+
+## Phase 23 — The audit fixes (SHIPPED 2026-12-16)
+
+The app was run on the 96,958-event Dangledmines fort at 120x36 and 80x24 and
+every screen read. 599 tests passed; none of these was visible to them.
+
+### Findings, worst first
+
+**Wrong — the app states something untrue, or loses work**
+
+| # | Finding | Evidence |
+|---|---|---|
+| 1 | `s` overwrites other forts' notes | `action_save` names files from `self.log_path`, which never changes. Save Dangledmines, switch to region2, save: region2's notes replace Dangledmines'. Every sitting shares the one file too |
+| 2 | Bar charts misattribute bars | In **Victims**, the row labelled `cat` is drawn as long as `dwarf` (82); cats are 43. Bars touch, each spans a fractional number of rows, some go unlabelled, and no value is printed |
+| 3 | Survival counts visitors as immortal | 28 of the 106 "dwarves" are ghosts, non-citizen soldiers and a few visitors. All are censored at the end of the log, as if still here. All 106: 27 died (25%). Migrants only: 26 of 78 (33%). Wildlife (magma crab, n=70) has the same fault |
+| 4 | "LIVE" on a log nobody is writing | The last sitting has no end marker, so a log untouched since August reads `● LIVE … updated 2s ago`. The age is that of our read, not of the log |
+| 5 | Fort titled "years 113-116" holds 113-119 | Hand-written label in `fort_groups.json`, contradicted by the page under it |
+
+**Hard to use**
+
+| # | Finding |
+|---|---|
+| 6 | The sittings list cuts off the last digit of the end year on most rows (`spring 118 → spring 11`), the part that tells rows apart |
+| 7 | At 80x24 the list takes half the screen and survival has about 5 columns of plot left |
+| 8 | Survival opens with 30 curves in 8 repeating colours. Dwarves are the question; the rest is opt-in |
+| 9 | The sittings list stays up on Data and State, where it does nothing |
+| 10 | The footer overflows: `q Quit` is never visible at 120 columns |
+| 11 | Axes: survival up to `1.02`, `52.8` dwarves, time as `days logged 463.7` rather than years |
+| 12 | Long lines wrap to column 0, breaking the account's indentation |
+
+**Rough**
+
+| # | Finding |
+|---|---|
+| 13 | Textual's default blue (tabs, selection, scrollbars) sits on the parchment palette |
+| 14 | `no death in this log — the stone remembers someone…` is repeated under 18 graves after the header already gives the count |
+| 15 | `Fighting broke out — 1 blow struck.` A one-blow scuffle gets the battle treatment |
+
+### The samples agreed first
+
+```
+1   logs/bard/Dangledmines_session-44_liner_notes.txt
+2   olm man   ██████████████████████████████████████████  350
+    dwarf     ██████████                                   82
+    cat       █████                                        43
+3   Survival of migrants — 78 arrived, 26 died.
+4   ○ IDLE  nothing written since 16 Aug · 96,958 events
+5   Dangledmines (years 113-119)
+6   44  spring 119
+    43  winter 118 → spring 119
+15  A scuffle: Lokum "Ownerbridge" and Zas "Mergedpage", one blow.
+```
+
+### What shipped differently
+
+- **3** is the survival chart's own caption ("344 visitors, ghosts and wild
+  creatures left out: the log never sees them leave."), not a new title.
+- **8** needed no change of its own. Once visitors and wildlife were out, 30
+  curves became 9. "Every race starts ticked" stays, because live follow
+  pauses when one is unticked. Curves are also drawn smallest cohort first, so
+  dwarves are on top where lines overlap.
+- **15** keeps the account's dash and full names: "⚔ A scuffle — A and B, one
+  blow." Only when both can be named and nobody died of it.
+
+### Rejected
+
+- **Fixing plotext's bar spacing** by claiming exact heights. The shares are
+  fractional at any height that is not a multiple of the bar count, and the
+  pane's height belongs to the terminal. Text rows cannot drift.
+- **Keeping the sittings list beside the tabs and hiding it** on Data and
+  State: the tab strip jumps sideways on every switch. It lives inside the
+  Liner notes tab instead.
+- **Wrapping inside `curate.render`.** That text is copied, saved, sent to an
+  LLM and pinned by the snapshot, so wrapping happens at display time only.
+
+### Found on the way
+
+- Moving the list gave the outer tab strip a focusable child, and Textual's
+  focus sync began pulling the reader back to Liner notes. The outer strip is
+  now a `SettledTabbedContent` like the nested two.
+- Sixteen deliberate breaks, one per fix, were used to see a test go red. Two
+  were not caught at first (the status bar asking the idle rule, the list's
+  width) and gained checks.
+- Two older tests raced the screen, and now wait for the thing they are about.

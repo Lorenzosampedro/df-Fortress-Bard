@@ -45,8 +45,13 @@ A row above the footer says what it is doing:
 ⏸ paused · Boatmurdered is now being written · F F to follow it
 ● LIVE  Boatmurdered is now being written — switching…
 ■ the fort was put away · 92,140 events
+○ IDLE  nothing written since 16 Aug · 96,958 events
 ○ live off · F to follow
 ```
+
+`IDLE` means five minutes without a new line. A crash or a hard quit leaves
+no end marker, so silence is the only sign that nobody is playing. It is
+still following: the next line DF writes turns it back to `LIVE`.
 
 **It pauses the moment you go anywhere.** A refresh rebuilds the screen —
 it re-selects the newest sitting and re-draws every chart — so it is only
@@ -66,7 +71,7 @@ that is the one that moves you.
 **Ten seconds is deliberate, not a limit.** The account is retrospective by
 construction: a battle line groups strikes within an in-game day of each
 other, so a fight cannot settle until about twelve wall-seconds of quiet.
-Polling faster would show a line rewriting itself — "1 blow struck"
+Polling faster would show a line rewriting itself — "one blow"
 becoming "5 blows struck" — which is flicker rather than freshness.
 
 Because DFHack flushes after every event, the last line in the file is
@@ -90,7 +95,9 @@ opened appears to be part of a much larger one.
 For legacy logs, `logs/raw/fort_groups.json` states the answer by hand —
 `{"groups": [{"label": ..., "files": [...]}]}`, paths relative to the log
 directory. Nothing infers this: guessing wrong splices two forts into one
-timeline, which is worse than leaving them apart. A missing or corrupt
+timeline, which is worse than leaving them apart. The years
+beside a fort's name are read from its log, so they never belong in the
+label. A missing or corrupt
 manifest is ignored rather than fatal, and files it doesn't mention are
 still listed on their own.
 
@@ -165,7 +172,7 @@ are readable at ~2.7s, and the charts finish at ~4.9s. Before this it was
 Each pane says what it is still waiting for, so the wait is legible:
 
 ```
-  Dangledmines (years 113-116)
+  Dangledmines (years 113-119)
 
   Reading 8 log files · 24.8 MB
 ```
@@ -360,7 +367,10 @@ exists.
   named units keep their own line, and DF's own announcement wording is
   used verbatim wherever it exists. Press `c` to
   copy it, `p` to copy it wrapped in a ready-made "dwarven bard" prompt for
-  whatever LLM you already use, or `s` to save both to `logs/bard/`.
+  whatever LLM you already use, or `s` to save both to `logs/bard/`, named
+  for the fort and the sitting (`Dangledmines_session-44_liner_notes.txt`).
+  A fight of one blow that killed nobody is a line, not a battle. Long lines
+  wrap under their own indentation on screen; copies keep one line per fact.
 - **Data** — survival curves per race and cause/victim breakdowns, drawn
   inside the terminal with `plotext`. Always fort-wide across every session
   in the log (survival statistics fitted to a single sitting are too thin
@@ -378,14 +388,16 @@ exists.
   as the chart's legend: a coloured dot, the race, and how many tracked
   units it has, biggest first. `space` ticks one, `a` ticks all, `n` clears
   them. Every race starts ticked — a chart that opens pre-filtered hides
-  part of the fort behind a caption — and on a real fort that is thirty
-  curves, which is both the honest picture and the reason the picker
-  exists. Colours belong to the *race*, not to its position, so hiding
+  part of the fort behind a caption. The curves cover only those who came
+  to **stay**: migrants, the fort-born and its own animals. The log never
+  sees a merchant, a ghost or a wild animal leave, so each would count as
+  alive to the end. The caption says how many were left out. Colours belong to the *race*, not to its position, so hiding
   dwarf never repaints crundle; past eight curves they repeat, and the
   caption under the chart says so.
 
   The two long-label breakdowns (**Causes**, **Victims**) are drawn as
-  horizontal bars: "forgotten beast" reads beside its bar, where a vertical
+  horizontal bars, a row each with the count at its end: "forgotten beast"
+  reads beside its bar, where a vertical
   chart had to buy `12 + labels × (widest + 2)` columns to fit it
   underneath. **Seasons** stays vertical — four short labels whose calendar
   order is the whole point of the chart.

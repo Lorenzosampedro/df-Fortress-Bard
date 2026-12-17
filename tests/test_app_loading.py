@@ -27,6 +27,7 @@ observe, rather than by racing a fast fixture and hoping.
 """
 
 import asyncio
+import threading
 import time
 
 import pytest
@@ -121,7 +122,19 @@ def slow_reader(monkeypatch, delay, only=None):
 def test_the_app_paints_before_the_fort_has_loaded(two_forts, monkeypatch):
     """The whole point: chrome and a waiting message, not a frozen terminal."""
     log_dir, first = two_forts
-    slow_reader(monkeypatch, 0.6)
+    # A gate, not a delay: the read cannot finish until the waiting screen has
+    # been looked at. This used to sleep 0.6s and lost that race on a busy
+    # machine. The timeout is what makes an inline load FAIL here instead of
+    # deadlocking: the app would block, then show the finished account.
+    from bard import app as app_module
+    looked = threading.Event()
+    real = app_module.load_fort
+
+    def gated(files, *args, **kwargs):
+        looked.wait(5)
+        return real(files, *args, **kwargs)
+
+    monkeypatch.setattr(app_module, "load_fort", gated)
 
     async def drive():
         app = BardApp(first)
@@ -130,6 +143,7 @@ def test_the_app_paints_before_the_fort_has_loaded(two_forts, monkeypatch):
             early = pane_text(app, "#liner-notes")
             early_charts = list(app.query(ChartPanel))
             early_text = app.current_text
+            looked.set()
 
             await settle(app, pilot)
             return early, early_charts, early_text, app.current_text

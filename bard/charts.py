@@ -54,11 +54,16 @@ class ChartData:
     `y_range` pins the y axis for charts measured on a fixed scale (a
     fraction runs 0 to 1 whether or not anything currently reaches either
     end). Left None, the axis fits the data, which is right for a count.
+
+    `x_ticks` / `y_ticks` are (position, label) pairs, for an axis whose
+    natural marks are not where a plotting library would put them: years
+    rather than "463.7", whole dwarves rather than 52.8. None leaves the
+    library to choose.
     """
 
     def __init__(self, kind, title, x_label, y_label, series=None,
                  labels=None, values=None, note=None, orientation="vertical",
-                 picker=None, y_range=None):
+                 picker=None, y_range=None, x_ticks=None, y_ticks=None):
         self.kind = kind
         self.title = title
         self.x_label = x_label
@@ -70,6 +75,47 @@ class ChartData:
         self.orientation = orientation
         self.picker = picker
         self.y_range = y_range
+        self.x_ticks = x_ticks
+        self.y_ticks = y_ticks
+
+
+DAYS_PER_YEAR = TICKS_PER_YEAR // TICKS_PER_DAY
+
+# More marks than this along an axis and they start to collide.
+MAX_TICKS = 8
+
+
+def _count_axis(highest):
+    """(range, ticks) for an axis that counts whole things from zero."""
+    highest = max(1, int(highest))
+    step = next(s * 10 ** e for e in range(12) for s in (1, 2, 5)
+                if highest <= s * 10 ** e * 5)
+    top = -(-highest // step) * step
+    return (0, top), [(v, f"{v:,}") for v in range(0, top + 1, step)]
+
+
+def _thinned(ticks):
+    """Every nth tick, so that at most MAX_TICKS remain."""
+    return ticks[::-(-len(ticks) // MAX_TICKS)] if ticks else ticks
+
+
+def _calendar_ticks(origin, last_day):
+    """In-game dates along an axis measured in days since `origin`.
+
+    Years for a log that spans them, seasons for one that does not.
+    """
+    quarter = TICKS_PER_YEAR // 4
+    end = origin + last_day * TICKS_PER_DAY
+    seasons = [(tick, divmod(tick, TICKS_PER_YEAR))
+               for tick in range(-(-origin // quarter) * quarter,
+                                 int(end) + 1, quarter)]
+    ticks = [((tick - origin) / TICKS_PER_DAY, str(year))
+             for tick, (year, rest) in seasons if rest == 0]
+    if len(ticks) < 2:
+        ticks = [((tick - origin) / TICKS_PER_DAY,
+                  f"{SEASON_ORDER[rest // quarter]} {year}")
+                 for tick, (year, rest) in seasons]
+    return _thinned(ticks) or None
 
 
 def _group_label(race_name, race_id):
@@ -89,6 +135,15 @@ def survival_by_race(dataframes, survival):
     """
     if survival is None or survival.empty:
         return None
+
+    # Only those who came to stay: for anyone else "no death logged" is not
+    # evidence of being alive. See ingest._belongs_to_fort.
+    passing = 0
+    if "resident" in survival:
+        passing = int((~survival["resident"].astype(bool)).sum())
+        survival = survival[survival["resident"].astype(bool)]
+        if survival.empty:
+            return None
 
     try:
         from lifelines import KaplanMeierFitter
@@ -143,12 +198,24 @@ def survival_by_race(dataframes, survival):
             ),
         )
 
-    note = None
+    notes = []
     if skipped:
-        note = f"{skipped} race(s) hidden: fewer than {MIN_UNITS_PER_CURVE} tracked units."
-    return ChartData("lines", "Survival by race", "days since arrival",
-                     "fraction surviving", series=series, note=note,
-                     picker="races", y_range=(0, 1.02))
+        notes.append(f"{skipped} {'race' if skipped == 1 else 'races'} hidden: "
+                     f"fewer than {MIN_UNITS_PER_CURVE} tracked units.")
+    if passing:
+        notes.append(f"{passing} visitors, ghosts and wild creatures left out: "
+                     "the log never sees them leave.")
+
+    longest = max(s["x"][-1] for s in series)
+    years = int(longest // DAYS_PER_YEAR)
+    x_label, x_ticks = "days since arrival", None
+    if years >= 1:
+        x_label = "years since arrival"
+        x_ticks = _thinned([(y * DAYS_PER_YEAR, str(y)) for y in range(years + 1)])
+    return ChartData("lines", "Survival by race", x_label,
+                     "still alive", series=series, note="  ".join(notes) or None,
+                     picker="races", y_range=(0, 1.02), x_ticks=x_ticks,
+                     y_ticks=[(q / 4, f"{q * 25}%") for q in range(5)])
 
 
 # A fort can produce a lot of distinct causes. `death_type` has 55 values;
@@ -265,13 +332,17 @@ def deaths_by_race(dataframes, survival):
     labels_series = deaths.apply(
         lambda r: _group_label(r.get("race_name"), r.get("race")), axis=1
     )
-    counts = labels_series.value_counts().head(12)
+    counts = labels_series.value_counts()
+    rarer = len(counts) - 12
+    counts = counts.head(12)
     # Horizontal, like deaths_by_cause: "cave crocodile" and "forgotten
     # beast" are what DF calls things, and they read beside a bar rather
     # than under one.
     return ChartData("bars", "Deaths by race", "deaths", "race",
                      labels=[str(i) for i in counts.index],
                      values=[int(v) for v in counts.values],
+                     note=(f"{rarer} rarer {'race' if rarer == 1 else 'races'} "
+                           "not shown." if rarer > 0 else None),
                      orientation="horizontal")
 
 
@@ -285,8 +356,12 @@ def population_over_time(dataframes, survival):
     frame["absolute_tick"] = frame["year"] * TICKS_PER_YEAR + frame["tick"]
     frame = frame.sort_values("absolute_tick")
     origin = _log_start_tick(dataframes) or 0
+    y_range, y_ticks = _count_axis(frame["population"].max())
+    last_day = float(frame["absolute_tick"].max() - origin) / TICKS_PER_DAY
     return ChartData(
-        "lines", "Population over time", "days logged", "dwarves",
+        "lines", "Population over time", "year", "dwarves",
+        y_range=y_range, y_ticks=y_ticks,
+        x_ticks=_calendar_ticks(origin, last_day),
         series=[{
             "key": "population",
             "label": "population",
@@ -374,7 +449,10 @@ def artifacts_over_time(dataframes, survival):
     else:
         note = f"{total} artifacts made so far."
 
-    return ChartData("lines", "Artifacts over time", "days logged", "artifacts",
+    y_range, y_ticks = _count_axis(total)
+    return ChartData("lines", "Artifacts over time", "year", "artifacts",
+                     y_range=y_range, y_ticks=y_ticks,
+                     x_ticks=_calendar_ticks(origin, x[-1]),
                      series=[{"key": "artifacts", "label": "artifacts",
                               "x": x, "y": y}],
                      note=note)
@@ -422,8 +500,10 @@ def deaths_per_season(dataframes, survival):
             "timeline than a seasonal pattern so far."
         )
 
+    y_range, y_ticks = _count_axis(max(values))
     return ChartData("bars", "Deaths per season", "season", "deaths",
-                     labels=labels, values=values, note=note)
+                     labels=labels, values=values, note=note,
+                     y_range=y_range, y_ticks=y_ticks)
 
 
 # The open slot. Order here is the order of the tabs in the UI, and `key`

@@ -98,13 +98,13 @@ def _source_for(log_path):
     resolved the group and `--text` did not, so the same command line read
     the whole fort in one view and a single arbitrary file in the other.
     """
-    from analysis.ingest import list_log_sources
+    from analysis.ingest import describe_source, list_log_sources
     from pathlib import Path
 
     log_path = Path(log_path)
     for source in list_log_sources(log_path.parent):
         if any(Path(f) == log_path for f in source["files"]):
-            return source["label"], source["files"]
+            return describe_source(source), source["files"]
     return log_path.stem, [log_path]
 
 

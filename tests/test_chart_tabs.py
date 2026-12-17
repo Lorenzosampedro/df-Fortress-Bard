@@ -129,7 +129,13 @@ def test_unticking_a_race_does_not_repaint_the_others(fort):
         picker = app.query_one("#picker-survival", SeriesPicker)
         before = dict(panel.drawn)
         picker.deselect(panel._chart.series[0]["key"])
-        await pilot.pause()
+        # The redraw arrives by message, and one pause does not always cover
+        # it (2 runs in 9 read the old drawing). Bounded, so a toggle that
+        # truly does nothing still fails below.
+        for _ in range(100):
+            await pilot.pause(0.02)
+            if dict(panel.drawn) != before:
+                break
         return before, dict(panel.drawn)
 
     before, after = drive(fort, narrow)

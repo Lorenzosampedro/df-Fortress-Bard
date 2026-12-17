@@ -83,6 +83,8 @@ survival = build_survival_table(dfs["arrivals"], dfs["deaths"])
   the last one ("unmarked later history" — play continued past a
   `session_ended`), and a session with no end marker because the game is
   still running.
+  Each entry carries `label`, plus `number` (`None` for an unmarked stretch)
+  and `span` ("winter 118 → spring 119") for callers laying out their own row.
 - `load_creature_names` — reads a `creature_raws_<world>.json` dump (see
   [setup step 3b](setup.md#3b-dump-the-creature-raws-only-for-old-logs)) into `{race_id: name}`. Pass `form="name_plural"` for
   DF's own plurals ("rodent men", "ibexes"), which the Bard uses when
@@ -105,5 +107,8 @@ survival = build_survival_table(dfs["arrivals"], dfs["deaths"])
   measures how long the dead lived, not how long dwarves live. Units still
   alive at the end of the log are censored observations — real evidence,
   not missing data — and this function includes them.
+  **Filter on `resident` first.** "No death logged" only means "alive" for
+  those who came to stay. Nothing logs a departure, so merchants, ghosts and
+  wild animals would all read as survivors.
 
 Then explore in `analysis/notebooks/exploration.ipynb`.

@@ -8,6 +8,7 @@
 # first-pass classification).
 
 import json
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -88,8 +89,15 @@ def _decode_log_line(raw):
         return raw.decode("cp437")
 
 
+_ENVELOPE_YEAR = re.compile(r'"year": ?(\d+)')
+
+
 def _scan_session_file(session_file):
-    """(identity, event_count) for one log, without parsing every line.
+    """(identity, event_count, years) for one log, without parsing every line.
+
+    `years` is the (first, last) in-game year any line carries, or None. It
+    is read here because a fort's span used to be typed by hand into a label
+    ("years 113-116") and went on saying so while the log reached 119.
 
     A real log runs to tens of thousands of lines and this is called for
     every file just to build a menu, so only the `session_started` lines are
@@ -98,6 +106,7 @@ def _scan_session_file(session_file):
     """
     identity = {}
     count = 0
+    years = None
     try:
         with open(session_file, "rb") as handle:
             for raw_line in handle:
@@ -105,6 +114,13 @@ def _scan_session_file(session_file):
                 if not line.strip():
                     continue
                 count += 1
+                # The last match, because a payload may carry a "year" of its
+                # own and the envelope's is written after it.
+                found = _ENVELOPE_YEAR.findall(line)
+                if found:
+                    year = int(found[-1])
+                    years = ((year, year) if years is None
+                             else (min(years[0], year), max(years[1], year)))
                 if '"session_started"' not in line:
                     continue
                 try:
@@ -119,8 +135,25 @@ def _scan_session_file(session_file):
                     # the most recent identity is the current truth.
                     identity.update({k: v for k, v in payload.items() if v not in (None, "")})
     except OSError:
-        return {}, 0
-    return identity, count
+        return {}, 0, None
+    return identity, count, years
+
+
+def _widest(a, b):
+    """The span covering both of two (first, last) pairs, either maybe None."""
+    if a is None or b is None:
+        return a or b
+    return min(a[0], b[0]), max(a[1], b[1])
+
+
+def describe_source(source):
+    """A source's label with the years its log actually covers."""
+    years = source.get("years")
+    if not years:
+        return source["label"]
+    first, last = years
+    span = f"year {first}" if first == last else f"years {first}-{last}"
+    return f"{source['label']} ({span})"
 
 
 FORT_GROUPS_FILE = "fort_groups.json"
@@ -190,8 +223,10 @@ def list_log_sources(path):
         events = 0
         modified = 0.0
         identity = {}
+        years = None
         for session_file in group["files"]:
-            file_identity, count = _scan_session_file(session_file)
+            file_identity, count, file_years = _scan_session_file(session_file)
+            years = _widest(years, file_years)
             events += count
             modified = max(modified, session_file.stat().st_mtime)
             identity = {**file_identity, **identity}
@@ -203,13 +238,14 @@ def list_log_sources(path):
                 "files": list(group["files"]),
                 "events": events,
                 "modified": modified,
+                "years": years,
                 "label": group["label"],
             }
 
     for session_file in session_files:
         if session_file in claimed:
             continue
-        identity, count = _scan_session_file(session_file)
+        identity, count, years = _scan_session_file(session_file)
         if count == 0:
             continue  # empty or unreadable; nothing to offer
         key = _fort_key(identity, session_file)
@@ -221,10 +257,12 @@ def list_log_sources(path):
                 "files": [],
                 "events": 0,
                 "modified": 0.0,
+                "years": None,
             }
             sources[key] = source
         source["files"].append(session_file)
         source["events"] += count
+        source["years"] = _widest(source["years"], years)
         source["modified"] = max(source["modified"], session_file.stat().st_mtime)
         # A group's identity is the union of what its files knew.
         source["identity"] = {**identity, **source["identity"]}
@@ -1828,15 +1866,18 @@ def split_sessions(timeline):
 
     sessions = []
 
-    def _make(slice_df, label_prefix, complete):
+    def _make(slice_df, label_prefix, complete, number=None):
         if slice_df.empty:
             return None
         first, last = slice_df.iloc[0], slice_df.iloc[-1]
+        began = f"{first['season']} {first['year']}"
+        ended = f"{last['season']} {last['year']}"
+        span = began if began == ended else f"{began} → {ended}"
         return {
-            "label": (
-                f"{label_prefix}: {first['season']} {first['year']}"
-                f" → {last['season']} {last['year']}"
-            ),
+            "label": f"{label_prefix}: {span}",
+            "span": span,
+            # None for a stretch no marker claims; see the docstring.
+            "number": number,
             "start_tick": int(first["absolute_tick"]),
             "end_tick": int(last["absolute_tick"]),
             "events": slice_df.reset_index(drop=True),
@@ -1882,7 +1923,8 @@ def split_sessions(timeline):
             if gap:
                 sessions.append(gap)
 
-        entry = _make(timeline.iloc[start:stop], f"Session {n + 1}", complete)
+        entry = _make(timeline.iloc[start:stop], f"Session {n + 1}", complete,
+                      number=n + 1)
         if entry:
             sessions.append(entry)
         covered_until = max(covered_until, stop)
@@ -1895,6 +1937,38 @@ def split_sessions(timeline):
         sessions.append(trailing)
 
     return sessions
+
+
+def _home_civilization(arrivals_df):
+    """The civ_id the fort's own migrants carry, or None."""
+    if "civ_id" not in arrivals_df or "arrival_type" not in arrivals_df:
+        return None
+    civs = arrivals_df.loc[arrivals_df["arrival_type"] == "migrant", "civ_id"].dropna()
+    return civs.mode().iloc[0] if len(civs) else None
+
+
+def _belongs_to_fort(record, home_civ):
+    """Whether an arrival came to STAY, so its silence means it is alive.
+
+    Survival reads "no death logged" as "still here", which is only true of
+    the fort's own. Nothing logs a departure, so a merchant, a wild crab that
+    wandered off, or a *ghost* -- a dwarf already dead, whose rising fires
+    the arrival hook -- would each be counted as surviving to the end of the
+    log. On a real fort that was 28 of 106 "dwarves".
+
+    A field the log does not carry is not evidence against anyone: an animal
+    is left out for a civ that is known to be somebody else's, never for one
+    that is missing.
+    """
+    kind = record.get("arrival_type") or classify_arrival(record)
+    if kind in ("migrant", "born_in_fort"):
+        return ", Ghostly " not in str(record.get("name") or "")
+    if kind != "animal" or record.get("is_merchant") == True:  # noqa: E712
+        return False  # a caravan's pack animals leave with the caravan
+    civ = record.get("civ_id")
+    if civ is None or pd.isna(civ):
+        return True
+    return civ != -1 and (home_civ is None or civ == home_civ)
 
 
 def build_survival_table(arrivals_df, deaths_df, observed_until_tick=None):
@@ -1917,11 +1991,14 @@ def build_survival_table(arrivals_df, deaths_df, observed_until_tick=None):
     wildlife, which is arguably the right population to exclude anyway.
 
     Columns: unit_id, name, race, race_name, arrival_tick, duration,
-    observed (1 = died, 0 = still alive at the end of observation).
+    observed (1 = died, 0 = no death seen by the end of observation), and
+    `resident`. Filter on `resident` before fitting anything: for the rest,
+    observed == 0 means "left or died, unseen", not "alive" (see
+    _belongs_to_fort).
     """
     columns = [
         "unit_id", "name", "race", "race_name",
-        "arrival_tick", "duration", "observed",
+        "arrival_tick", "duration", "observed", "resident",
     ]
     if arrivals_df.empty:
         return pd.DataFrame(columns=columns)
@@ -1940,6 +2017,7 @@ def build_survival_table(arrivals_df, deaths_df, observed_until_tick=None):
             if unit_id not in death_lookup or tick < death_lookup[unit_id]:
                 death_lookup[unit_id] = tick
 
+    home_civ = _home_civilization(arrivals_df)
     rows = []
     seen = set()
     for record in arrivals_df.to_dict("records"):
@@ -1960,6 +2038,7 @@ def build_survival_table(arrivals_df, deaths_df, observed_until_tick=None):
             "arrival_tick": arrival_tick,
             "duration": end_tick - arrival_tick,
             "observed": 1 if death_tick is not None else 0,
+            "resident": _belongs_to_fort(record, home_civ),
         })
 
     table = pd.DataFrame(rows, columns=columns)

@@ -42,7 +42,7 @@
   ],
   "groups": [
     {
-      "label": "Dangledmines (years 113-116)",
+      "label": "Dangledmines",
       "files": [
         "session_region4.jsonl",
         "session_autosave_2.jsonl",

@@ -245,7 +245,7 @@ def test_the_ledger_line_dates_a_death_by_season():
 
 def test_an_unjoined_grave_says_so_plainly():
     text = render(slab(1, topic_hf_id=999, topic_name="Aban, Clothier"))
-    assert "never saw die" in text
+    assert "not in this log" in text
     assert "1 stone names a figure this fort never recorded dying." in text
 
 

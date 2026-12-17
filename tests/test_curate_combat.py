@@ -159,7 +159,7 @@ def test_a_blow_and_its_continuations_count_once():
     entries = curate._aggregate_combat(rows, [])
 
     assert [e.text for e in entries if e.text.startswith("⚔")] == [
-        "⚔ Fighting broke out — 1 blow struck."
+        "⚔ A scuffle — champion and olm man spearman, one blow."
     ]
 
 
@@ -179,7 +179,7 @@ def test_continuations_chain_to_the_original_blow():
     entries = curate._aggregate_combat(rows, [])
 
     assert [e.text for e in entries if e.text.startswith("⚔")] == [
-        "⚔ Fighting broke out — 1 blow struck."
+        "⚔ A scuffle — champion and olm man spearman, one blow."
     ]
 
 

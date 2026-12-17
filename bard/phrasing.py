@@ -23,6 +23,7 @@ each right and disagree with each other -- so there is now one of each.
 """
 
 import re
+import textwrap
 
 
 def race_label(payload, prefix="race_"):
@@ -102,6 +103,27 @@ def race_plural(payload, prefix="race_"):
 # and DF has real creatures in both shapes (a unicorn, a one-humped camel).
 # Short on purpose -- this is a spelling nicety, not a pronunciation engine.
 _CONSONANT_SOUND_PREFIXES = ("uni", "use", "eu", "ewe", "one")
+
+
+def hang(text, width):
+    """`text` with long lines wrapped under their own indentation.
+
+    For the screen only. A terminal wraps to column 0, which puts the second
+    half of "    Blows traded ..." further left than the line it belongs to.
+    What the player copies or saves stays one line per fact. Bars and rules
+    are left alone: reflowing a table destroys it.
+    """
+    if not width or width < 24:
+        return text
+    out = []
+    for line in text.split("\n"):
+        if len(line) <= width or any(mark in line for mark in "█░▓═"):
+            out.append(line)
+            continue
+        indent = " " * (len(line) - len(line.lstrip()) + 2)
+        out += textwrap.wrap(line, width, subsequent_indent=indent,
+                             break_on_hyphens=False) or [line]
+    return "\n".join(out)
 
 
 def article(word):
