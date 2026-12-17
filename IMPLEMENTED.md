@@ -2980,3 +2980,229 @@ every screen read. 599 tests passed; none of these was visible to them.
   were not caught at first (the status bar asking the idle rule, the list's
   width) and gained checks.
 - Two older tests raced the screen, and now wait for the thing they are about.
+
+## Phase 21 — The Map (SHIPPED 2026-12-16)
+
+The plan as agreed:
+
+**Question it answers:** where in the fort do things happen?
+
+**What made it possible:** every `report` already carries `pos_x/y/z` (92,625
+placed on this fort) and every slab `x/y/z`. Nothing has ever read them.
+
+**What the reader will see** — working prototypes on the real fort:
+
+```
+python prototypes/fort3d/web.py    # writes logs/bard/fort3d.html, offline
+python prototypes/fort3d/tui.py    # the same fort in braille, ~14 ms a frame
+```
+
+```
+Dangledmines lives at 13, dies at −106 and buries its dead at 14.
+The Portentous Domain, years 113 to 119 · 489 of 664 deaths placed
+
+  1 dwarf death · elevation −105
+  Domas Bomrekuzol "Whipoil", Planter, slain by olm man · autumn 113 · place inferred
+```
+
+| by elevation | life | dwarf deaths | graves |
+|---|---|---|---|
+| 13 to 17 | 50% | 0 | 57 |
+| −105 to −108 | ~22% | 62 of 69 placed | 0 |
+
+In the Bard it is a fifth State sub-tab, **The Map**; `o` there writes the web
+version and opens it. Placement logic moves to `analysis/` (presentation-
+agnostic), both renderers to `bard/`.
+
+**How a death is placed:** `exact` from the victim's own attributed report
+within a day (66), else `inferred` from the last blow within 100 ticks naming
+its kind (423), else not drawn (175). Where both methods apply they agree to a
+median of 0 tiles, 5 at worst, never a wrong level (n=58). That check comes
+from 116 onward; the 113 siege is denser and could be worse.
+
+**Refuses to say:**
+- Where a death happened with no fight nearby. 13 of 82 dwarf deaths are
+  counted, not drawn, so the picture leans toward violent deaths.
+- Where on a level the dwarves walk. `level_activity` logs z only, so daily
+  life is drawn as whole floors, never as points.
+- That early blows were battle. 16,440 predate attribution and are labelled.
+
+### What shipped
+
+`analysis/places.py` (where), `bard/fort_map.py` (the braille map and its
+widget), `bard/web.py` + `bard/map_page.html` (the page `o` opened; phase 25's
+Codex replaced both the same day). The
+prototype in `prototypes/fort3d/` was deleted; every death, blow and creature
+was checked to land exactly where it had put them.
+
+- The dead are placed in 0.4 s on the 96,958-event fort, down from about a
+  second, by not building a row object per event.
+- A fort whose log has no `region_z` says "level 25", never "elevation 25".
+  The prototype added an offset of zero there, which is a wrong number.
+- The map prints its own keys under itself. In the footer they would have
+  pushed Quit off the screen, as finding 10 did.
+- `o` opens the page with Textual's `open_url`. `webbrowser.open` trips the
+  check that nothing here opens a file it cannot prove is read-only, and the
+  check was right to be that blunt.
+- `write_map_page` is the second function allowed to write. It refuses any
+  path that is not `.html`, so it cannot be pointed at a log.
+
+## Phase 25 — The Codex (SHIPPED 2026-12-16)
+
+The plan as it stood:
+
+**Question it answers:** can I read my whole fort in a browser, offline?
+
+Everything the Bard knows about a fort as one local web page: no server, no
+network, no library. The sample runs on the real fort:
+
+```
+python -X utf8 prototypes/codex/build.py    # writes logs/bard/<fort>_codex.html
+```
+
+**What the reader will see.** Six chapters with the terminal's own names, each
+on the key lit in its name, as in the game's menus:
+
+| Chapter | Holds |
+|---|---|
+| Overview | The sentence, the ground, the living, the estate, and dwarves lost each season; choosing a season opens its notes |
+| Liner notes | Every sitting, filtered by kind, with a search across all of them |
+| Map | The 3D fort set in glyphs, with the fort's levels as a shaft beside it |
+| Data | All six charts, the curves drawn as stairs of box lines |
+| Cemetery | Every slab as a solid stone set in glyphs, its epitaph carved on the face; drag to turn it, and "Find on the map" |
+| Museum | Every work, with its scenes |
+
+**How it looks.** The game's character screen in the pigments of an
+illuminated page: gold, vermilion, lapis and verdigris on lampblack. Headings
+are an uncial alphabet cut on a nine-row grid for this page. Death, beast and
+grave keep the colours they have in the terminal.
+
+**The stones.** Asked for on 2026-12-16. Each is a block with a cut outline,
+lit from one side, drawn a character cell at a time. What varies is read from
+the log, and the page says so above them: a broken stone for a death in a
+named beast's rampage, a pointed one for any other killing, an uncut one for
+the missing, a round one for the rest; a stepped foot for an officeholder, and
+moss by the years since the death. DF itself has only the one slab.
+
+**Look:** not approved. The author finds it good but possibly still generic.
+
+**To decide or do if it is kept:**
+- Today only the script above makes the page; the Bard does not know of it.
+- `o` would work from every tab and write this page instead of the map alone,
+  and `map_page.html` would be deleted.
+- `fort_state`'s private helpers, which the sample borrows, become public
+  first. `curate`'s kinds get their families there, not in the page.
+- Forts with no positions, no graves, or only an old log need a pass: the
+  sample has only met the big one.
+- Building it means curating every sitting, about 7 s with the read on this fort, so it runs
+  in a worker.
+- It is a snapshot and says nothing about being live.
+
+### What shipped
+
+`bard/codex.py` (the data) and `bard/codex.html` (the page), written by `o`
+from any tab. It took the place of phase 21's map page, whose `bard/web.py`
+and `bard/map_page.html` are gone, and of the script the sample was made with.
+
+- **The page is built from the tables the app already holds**, not from a
+  second read of the log. Pressing `o` on the 96,958-event fort takes about
+  three seconds, nearly all of it curating the 30 sittings.
+- Six things moved so that two modules could share them: ten `fort_state`
+  helpers lost their underscore, `tally` went to `curate`, the series colours
+  to `charts`. No rendered text changed; the snapshot did not move.
+- `curate.FAMILIES` says which kinds of entry a reader filters by. A test
+  holds every name in it to a kind the account really produces.
+- The key costs a footer column at 80, so `f` is now labelled "Live", the
+  word the status bar already used.
+- A failure inside the thread is said on screen, and `o` works again after it.
+
+### The solids
+
+Every gravestone and artifact is a distance function, marched once per
+character cell: no image, no library. 48 forms cover DF's item nouns, listed
+in `NOUNS` in `codex.html`; a word that matches none gets the shroud. To add a
+form, add it to `FORMS` inside roughly x ±15, y 0 to 34, z ±10, and a pattern
+to `NOUNS`.
+
+- Text on stone cannot be foreshortened by half a letter, so a carved line
+  stays whole until the stone is well turned, then loses letters.
+- A box answers for the far half of every ray. Without it a large artifact
+  took 72 ms a frame.
+- Rejected: drawing the decorations themselves on the object. The log gives
+  their number and material, never their place.
+
+## Phase 26 — The first page is the mountain (SHIPPED 2026-12-16)
+
+The sample written before the code:
+
+**Question it answers:** what kind of place was this fort, before reading a word.
+
+**What the reader will see** (on the real fort, from the top down): a crag
+under a moon, cut open, with beside it
+
+```
+14 to 17, the crypts             56 graves
+13, the living halls             50% of daily life
+10 to 12, the living halls       5% of daily life
+3, the living halls              7% of daily life
+        107 levels of rock
+−108 to −105, the killing ground  62 dwarves died
+−112 to −109, the lair            31 creatures met
+```
+
+A torch is a tenth of the life seen; a stone, a skull and a pair of eyes are a
+fixed number of graves, deaths and creatures, and the page says how many.
+
+**Refuses to say:** what the rock or the rooms look like, or how far apart the
+halls are to scale. Where the log has no positions the rock stays closed.
+
+### What shipped
+
+`codex._halls` chooses the halls and words them; `massif()` in `codex.html`
+sculpts them with the renderer the stones and the artifacts already use.
+
+- Each level goes to whatever it holds the largest part of, neighbours given
+  to the same thing merge, and the six weightiest are drawn. On the real fort
+  that differs from the sample: 10 to 13 became one hall, and two deaths at
+  −31 earned one of their own.
+- A death weighs 1.5 and a creature 0.5. Unweighted, the squad standing in the
+  caverns would turn the killing ground into living halls.
+- Nothing is drawn to look measured: the legend says what a torch, a stone, a
+  skull and a pair of eyes stand for, and that the depth is folded.
+- A fine frame takes a few hundred milliseconds, so turning the mountain draws
+  it at half the detail and it sharpens when let go.
+- Two older faults went with it: a name with a digit lost it in the title
+  ("region2"), and a fort with no world name had a line starting with a comma.
+- Rejected: the surface at its true height. The log does not say where it is.
+
+
+## Phase 27 — the Bestiary (done)
+
+**Question it answers:** what came out of the dark, whom did it kill, and how
+did it end?
+
+The sample of finished output is in `docs/bard.md`; it was read against the
+real fort before the statues were begun.
+
+- `analysis/beasts.py` decides who is of renown and joins arrivals,
+  announcements, deaths, slabs and player notes. `bard/bestiary.py` holds the
+  words, so the terminal and the Codex cannot tell different stories.
+- **One beast, three names.** Thomo was announced as "Thomo Atacxubkib", died
+  as "Thomo Atacxubkib Sedme" and is "Thomo Hateevils the Murky" on twelve
+  slabs. It first came out as three creatures.
+- **The bar for a named foe is three kills** (`FOE_KILLS`). At one, 37 named
+  olm men would have buried the fourteen beasts.
+- **Statues are built from the description**, not drawn per beast: a body
+  shape from the noun, then horns, tails, shells, wings, trunks, eyes, colour
+  and substance from the rest. A new beast gets a statue with no new code. The
+  page says they are made up. A forgotten beast with no description stands
+  under a shroud, since nothing says what it was.
+- **Found by reading the output:** "8 green brutes" made of flame, which were
+  scorching fiends. Plurals were looked up by race id in another world's dump.
+  See GOTCHAS.md.
+
+**Refuses to say** that a beast is alive. No logged death means nobody saw one.
+
+Rejected: a threshold on description length. Every horse has a description;
+what marks the strange ones is the generator's phrasing ("composed of",
+"twisted into humanoid form"), so that is what is matched.

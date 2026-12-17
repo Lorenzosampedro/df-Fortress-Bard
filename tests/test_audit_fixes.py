@@ -13,6 +13,8 @@ import pandas as pd
 import pytest
 
 from analysis.ingest import build_survival_table, describe_source
+from textual.widgets import ListView
+
 from bard import app as app_module
 from bard import charts, live, phrasing
 from bard.app import BardApp, _sitting_row, bar_rows
@@ -147,6 +149,22 @@ def test_the_app_says_idle_when_the_log_has_gone_quiet(tmp_path):
     old = time.time() - 86400
     os.utime(log, (old, old))
     assert asyncio.run(mode()) == "idle"
+
+
+def test_quitting_as_the_load_lands_is_not_a_crash(tmp_path):
+    """A highlight still queued at quit found its pane already removed."""
+    write_fort(tmp_path, "Alpha", 1, deaths=3)
+
+    async def drive():
+        app = BardApp(tmp_path / "session_Alpha.jsonl")
+        async with app.run_test(size=(120, 36)) as pilot:
+            await _loaded(app, pilot)
+            listing = app.query_one("#sessions", ListView)
+            late = ListView.Highlighted(listing, listing.highlighted_child)
+            assert listing.index is not None
+        app.on_list_view_highlighted(late)
+
+    asyncio.run(drive())
 
 
 def test_the_years_come_from_the_log():

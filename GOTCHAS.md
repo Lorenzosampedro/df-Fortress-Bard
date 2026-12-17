@@ -1001,6 +1001,13 @@ pipeline; add an entry here immediately whenever a new one turns up.
   form="name_plural")`. `bard/curate._pluralize` is a fallback for logs
   with no dump, and gets `-man` → `-men` right because that's the most
   common shape in a casualty list.
+- **A plural from another world's dump names another creature.** A dump is
+  used for every log beside it, and hand-written raws keep their ids between
+  worlds closely enough that this looks harmless. Generated creatures do
+  not: id 1047 is a *scorching fiend* in Dangledmines and a *green brute* in
+  region2, and the Bard said "8 green brutes" of a fort that never met one.
+  The backfill now takes a plural only when the dump's singular matches the
+  `race_name` the log carries.
 - **A named unit is identified by punctuation, not by its race name.**
   DF writes named units as `Åleamena "Vigorsprings", Rodent Woman
   Spearman` — personal name, optional quoted nickname, species after a
@@ -1241,3 +1248,13 @@ immortal. `build_survival_table` marks who counts in `resident`.
 labels.** N bars in a pane that is not a multiple of N rows overlap, and a bar
 can land on its neighbour's label: "cat" (43) was drawn as long as "dwarf"
 (82). Nothing raises. `bar_rows` in `bard/app.py` draws them as text instead.
+
+## Textual: messages still arrive after the screen is gone
+
+On quit, `App._shutdown` sets `is_running` to False and removes the widgets,
+but messages already queued are still handled. A `ListView.Highlighted` from
+the last repaint then reached `_show_session`, whose pane no longer existed,
+and `NoMatches` came out of an event handler: about one quit in four when the
+app closed right as a load finished. Check `self.is_running` in a handler that
+paints. Do not catch `NoMatches` for it, or a pane that is really missing goes
+quiet too.

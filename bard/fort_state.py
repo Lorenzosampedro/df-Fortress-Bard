@@ -22,6 +22,7 @@ called rather than reimplemented, so the museum and the liner notes can
 never disagree about how one object reads.
 """
 
+from bard import bestiary as bestiary_module
 from bard import crests, phrasing
 from bard.curate import (
     format_artifact_scene, format_commemoration, format_unit_death,
@@ -51,7 +52,7 @@ NO_DEATH_NOTE = "not in this log"
 _DF_SLAB_SEPARATOR = " / "
 
 
-def _engraving_lines(description):
+def engraving_lines(description):
     """DF's engraved text, as the lines the stone is cut in.
 
     **Verbatim** apart from whitespace and DF's own separator.
@@ -90,7 +91,7 @@ def _quoted(lines, indent="    "):
         ❝ She was killed by a goblin lasher. ❞
         ❝ May she rest. ❞
 
-    Only visible by rendering it. No assertion about `_engraving_lines`
+    Only visible by rendering it. No assertion about `engraving_lines`
     would have caught it, because that function was right.
     """
     if not lines:
@@ -101,7 +102,7 @@ def _quoted(lines, indent="    "):
     return [f"{indent}❝ {lines[0]}"] + body + [f"{indent}  {lines[-1]} ❞"]
 
 
-def _ledger_line(death, season=None, stone_speaks=False):
+def ledger_line(death, season=None, stone_speaks=False):
     """What the log knows that the stone does not say.
 
     Kept in a different register from the engraving on purpose — lowercase,
@@ -199,11 +200,11 @@ def render_cemetery(cemetery):
         )
 
     for grave in graves:
-        engraving = _engraving_lines(grave.get("description"))
+        engraving = engraving_lines(grave.get("description"))
         lines.append("")
-        lines.append(f"  ⚰ {_grave_name(grave)}")
+        lines.append(f"  ⚰ {grave_name(grave)}")
         lines += _quoted(engraving)
-        lines.append("    " + _ledger_line(grave.get("death"),
+        lines.append("    " + ledger_line(grave.get("death"),
                                            grave.get("death_season"),
                                            stone_speaks=bool(engraving)))
 
@@ -324,19 +325,19 @@ def render_museum(museum):
 
     for work in pieces:
         lines.append("")
-        lines.append(f"  ✦ {_work_name(work)}")
-        body = _object_line(work)
+        lines.append(f"  ✦ {work_name(work)}")
+        body = object_line(work)
         if body:
             lines.append(f"    {body}")
-        lines += _scene_block(work, museum.get("remembered_hfs") or frozenset())
-        ledger = _ledger(work)
+        lines += scene_block(work, museum.get("remembered_hfs") or frozenset())
+        ledger = work_ledger(work)
         if ledger:
             lines.append(f"    {ledger}")
 
     return lines
 
 
-def _scene_block(work, remembered_hfs):
+def scene_block(work, remembered_hfs):
     """One work's engravings: the depiction, what it commemorates, and
     whether the fort also buried the figure it commemorates.
 
@@ -392,7 +393,7 @@ def _scene_block(work, remembered_hfs):
     return lines
 
 
-def _work_name(work):
+def work_name(work):
     """What to call the object.
 
     DF's own `getReadableDescription`, which for an artifact returns its name
@@ -408,7 +409,7 @@ def _work_name(work):
     return f"artifact #{item_id}" if item_id is not None else "an artifact"
 
 
-def _object_line(work):
+def object_line(work):
     """Material and decorations, as the sentence `curate` already builds.
 
     Reuses `curate.improvement_clauses` outright rather than re-deriving it, which
@@ -428,7 +429,7 @@ def _object_line(work):
     return None
 
 
-def _ledger(work):
+def work_ledger(work):
     """What the log knows that the object does not say.
 
     Lowercase and dot-separated, the same register the cemetery's ledger
@@ -576,7 +577,7 @@ def _biome_phrase(regions):
     return phrase + "."
 
 
-def _ground_lines(terrain):
+def ground_lines(terrain):
     """The Ground: what the fort is dug into."""
     lines = _section_heading("The Ground", terrain.get("as_of"), "Surveyed")
     regions = terrain.get("regions") or []
@@ -641,7 +642,7 @@ def _ground_lines(terrain):
     return lines
 
 
-def _living_lines(overview):
+def living_lines(overview):
     """The Living: how many, and how they are."""
     spirits = overview.get("spirits") or {}
     lines = _section_heading("The Living", spirits.get("as_of")
@@ -706,7 +707,7 @@ def _living_lines(overview):
     return lines
 
 
-def _estate_lines(cemetery, museum):
+def estate_lines(cemetery, museum):
     """The Estate: what the fort has made and whom it has lost.
 
     Every number here is the cemetery's or the museum's own, recomputed
@@ -791,11 +792,11 @@ def render_overview(overview, cemetery=None, museum=None):
                      + (f", {span} of them." if span > 1 else "."))
 
     lines.append("")
-    lines += _ground_lines(overview.get("terrain") or {})
+    lines += ground_lines(overview.get("terrain") or {})
     lines.append("")
-    lines += _living_lines(overview)
+    lines += living_lines(overview)
     lines.append("")
-    lines += _estate_lines(cemetery, museum)
+    lines += estate_lines(cemetery, museum)
     return lines
 
 
@@ -988,7 +989,7 @@ def _where(level, dated):
     return f"level {level['z']}" + (f", {where}" if where else "")
 
 
-def _grave_name(grave):
+def grave_name(grave):
     """Who the stone is for.
 
     Resolved in Lua at capture time, because an id is meaningless without
@@ -1048,6 +1049,17 @@ def render_museum_page(museum, label, width=None):
                        width=width)
 
 
+def render_bestiary(bestiary):
+    """The Bestiary section. Undated like the Depths: it accumulates."""
+    return _section_heading("The Bestiary", None) + [""] + (
+        bestiary_module.render(bestiary))
+
+
+def render_bestiary_page(bestiary, label, width=None):
+    return render_page(render_bestiary(bestiary), label, crest="bestiary",
+                       width=width)
+
+
 def render_overview_page(overview, label, cemetery=None, museum=None,
                          width=None):
     return render_page(render_overview(overview, cemetery, museum), label,
@@ -1059,7 +1071,8 @@ def render_depths_page(depths, label, width=None):
                        width=width)
 
 
-def render(cemetery, label, museum=None, overview=None, depths=None):
+def render(cemetery, label, museum=None, overview=None, depths=None,
+           bestiary=None):
     """The whole State of the fort view as text — every section, in order.
 
     What `--fort` prints, and what the TUI splits across sub-tabs. Every
@@ -1079,6 +1092,8 @@ def render(cemetery, label, museum=None, overview=None, depths=None):
     if sections:
         sections.append("")
     sections += list(render_cemetery(cemetery))
+    if bestiary is not None:
+        sections += [""] + list(render_bestiary(bestiary))
     if museum is not None:
         sections += [""] + list(render_museum(museum))
     return render_page(sections, label)

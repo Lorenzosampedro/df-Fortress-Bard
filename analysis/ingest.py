@@ -383,6 +383,11 @@ def _backfill_race_names(df, creature_names, creature_plurals=None):
         if not mapping:
             continue
         resolved = df["race"].map(mapping)
+        if column == "race_name_plural" and creature_names:
+            # An id resolved by another world's dump is another creature; see
+            # _backfill_payload_names.
+            resolved = resolved.where(
+                df["race"].map(creature_names) == df["race_name"])
         if column in df:
             df[column] = df[column].fillna(resolved)
         else:
@@ -732,7 +737,13 @@ def _backfill_payload_names(payload, creature_names, creature_plurals):
                 payload[prefix + "_name"] = name
         if not payload.get(prefix + "_name_plural") and creature_plurals:
             plural = creature_plurals.get(race_id)
-            if plural:
+            # A lone dump is used for any log beside it, and generated
+            # creatures (demons, night trolls) get different ids in every
+            # world: one fort's scorching fiends came out as "8 green
+            # brutes". The dump's singular has to agree before its plural
+            # is worth anything.
+            singular = (creature_names or {}).get(race_id)
+            if plural and singular in (None, payload.get(prefix + "_name")):
                 payload[prefix + "_name_plural"] = plural
     return payload
 

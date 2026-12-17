@@ -169,7 +169,7 @@ def test_df_separates_epitaph_lines_with_a_slash_not_a_newline():
     """Measured on 57 real stones: **not one newline**, and " / " between
     every line. The first renderer split on newlines alone, so an epitaph
     rendered as a single 379-character line."""
-    lines = fort_state._engraving_lines(REAL_EPITAPH)
+    lines = fort_state.engraving_lines(REAL_EPITAPH)
     assert lines == [
         "In memory of Tulon Kûbukinash",
         "Born 95",

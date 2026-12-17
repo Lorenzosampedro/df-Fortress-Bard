@@ -85,6 +85,8 @@ survival = build_survival_table(dfs["arrivals"], dfs["deaths"])
   still running.
   Each entry carries `label`, plus `number` (`None` for an unmarked stretch)
   and `span` ("winter 118 → spring 119") for callers laying out their own row.
+- `beasts.build_bestiary(timeline)` — the creatures of renown, with kills,
+  victims, arrival, death and killer, plus the unnamed generated kinds.
 - `load_creature_names` — reads a `creature_raws_<world>.json` dump (see
   [setup step 3b](setup.md#3b-dump-the-creature-raws-only-for-old-logs)) into `{race_id: name}`. Pass `form="name_plural"` for
   DF's own plurals ("rodent men", "ibexes"), which the Bard uses when
@@ -110,5 +112,11 @@ survival = build_survival_table(dfs["arrivals"], dfs["deaths"])
   **Filter on `resident` first.** "No death logged" only means "alive" for
   those who came to stay. Nothing logs a departure, so merchants, ghosts and
   wild animals would all read as survivors.
+- `analysis.places.build_places` — where things happened, as plain JSON-ready
+  values: deaths, graves, creatures, blows and levels, each with map
+  coordinates and a season index. Every death says whether its place is
+  `exact` or `inferred`, and the ones with no evidence are counted in
+  `unplaced`. Add `elevation_offset` to a z for the number DF shows; it is
+  `None` on logs that cannot say.
 
 Then explore in `analysis/notebooks/exploration.ipynb`.

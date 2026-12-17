@@ -1,0 +1,245 @@
+"""The Codex: everything the Bard knows about a fort, as one web page.
+
+One file, no server, no network, no library. The data is written into the
+page itself, so it opens offline from disk and can be sent to somebody as it
+is. It is a snapshot: it says what was known when it was written.
+
+Nothing here reads a log. The app has already built every table the page
+shows, so this only puts them in the page's shape -- which also means the two
+cannot describe different forts.
+"""
+
+import collections
+import json
+from pathlib import Path
+
+from analysis.ingest import TICKS_PER_YEAR, describe_source
+from analysis.places import TICKS_PER_QUARTER
+from bard import bestiary as bestiary_module
+from bard import charts, crests, curate, fort_map, fort_state, phrasing
+
+TEMPLATE = Path(__file__).resolve().parent / "codex.html"
+DATA_SLOT = "/*DATA*/null"
+
+_CHART_FIELDS = ("kind", "title", "x_label", "y_label", "series", "labels",
+                 "values", "note", "y_range", "x_ticks", "y_ticks")
+
+
+def inline_json(data):
+    """`data` as JSON that is safe inside a <script> block.
+
+    A name containing "</script>" would otherwise end the block early, and
+    names in these logs are DF's own or the player's.
+    """
+    return json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
+
+
+def _notes(sessions, indexes):
+    return [{
+        "number": session["number"], "span": session["span"],
+        "tally": curate.tally(curate.summarize(session["events"])),
+        "entries": [[entry.season, int(entry.year), curate.family(entry.kind),
+                     entry.text]
+                    for entry in curate.curate(
+                        session["events"], indexes["attribution"],
+                        indexes["unit_names"], indexes["first_read"],
+                        indexes["later_reads"])],
+    } for session in sessions]
+
+
+def _beasts(bestiary):
+    """The Bestiary's creatures, then the nameless kinds, one entry each."""
+    fort, words = bestiary["fort_race"], bestiary_module
+    rows = []
+    for beast in bestiary["beasts"]:
+        died = beast["died"]
+        if died is None:
+            # What only a stone remembers was never ours to lose sight of.
+            fate = "unknown" if beast["tier"] == "stone" else "loose"
+        elif died["killer_race"] is None:
+            fate = "unknown"
+        else:
+            fate = "fort" if died["killer_race"] == fort else "beast"
+        species = words.species(beast)
+        blank = not beast["description"]
+        rows.append({
+            "name": beast["name"], "title": words.short_name(beast["name"]),
+            "species": species,
+            "role": str(beast["name"]).rsplit(", ", 1)[-1].lower(),
+            "description": " ".join(beast["description"].split()),
+            # A giant's race says what it was; a forgotten beast's does not.
+            "unseen": blank and species == "forgotten beast",
+            "facts": ([words.NO_DESCRIPTION]
+                      if blank and beast["tier"] == "great" else [])
+            + words.facts(beast, bestiary["plurals"]),
+            "fallen": words.dead(beast, fort), "slain": len(beast["victims"]),
+            "fate": fate, "at": beast["at"], "many": 0})
+    for kind in bestiary["kinds"]:
+        rows.append({
+            "name": words.kind_line(kind), "title": kind["race_name"],
+            "species": f"{kind['seen']} seen", "role": "",
+            "description": " ".join(kind["description"].split()),
+            "unseen": False, "facts": [], "fallen": "", "slain": 0,
+            "fate": "unknown", "at": None, "many": kind["seen"]})
+    return rows
+
+
+def _charts(dataframes, survival):
+    built = charts.build_all(dataframes, survival)
+    return [{"key": key, "tab": tab,
+             **{name: getattr(built[key], name) for name in _CHART_FIELDS}}
+            for key, tab, _builder in charts.CHARTS if built[key]]
+
+
+def _graves(cemetery):
+    rows = []
+    for grave in cemetery["graves"]:
+        stone = fort_state.engraving_lines(grave["description"])
+        rows.append({
+            "id": grave["building_id"], "name": fort_state.grave_name(grave),
+            "born": grave["born_year"], "died": grave["died_year"],
+            "stone": stone, "known": bool(grave["death"]),
+            "ledger": (fort_state.ledger_line(
+                grave["death"], grave["death_season"], bool(stone))
+                or "").strip()})
+    return rows
+
+
+def _works(museum):
+    return [{
+        "name": fort_state.work_name(piece),
+        "object": (fort_state.object_line(piece) or "").strip(),
+        "here": bool(piece["made_here"]), "year": piece["year"],
+        "material": piece["material"],
+        "decor": curate.improvement_clauses(piece["improvements"]),
+        "scenes": [line.strip() for line in
+                   fort_state.scene_block(piece, museum["remembered_hfs"])],
+        "ledger": (fort_state.work_ledger(piece) or "").strip(),
+    } for piece in museum["pieces"]]
+
+
+def _seasons(deaths, places):
+    """[dwarves, others] lost in each season, placed on the map or not."""
+    seasons = [[0, 0] for _ in range(places["quarters"])]
+    if deaths is None or deaths.empty:
+        return seasons
+    first = places["years"][0] * TICKS_PER_YEAR
+    for tick, race in zip(deaths["absolute_tick"], deaths["race_name"]):
+        seasons[int((tick - first) // TICKS_PER_QUARTER)][race != "dwarf"] += 1
+    return seasons
+
+
+# What a level has to amount to before it is worth a hall, and how many
+# halls the mountain has room for.
+HALL_FLOOR, MOST_HALLS = 0.01, 6
+# A dwarf's death counts for more than the squad standing around it, and a
+# creature for less than the hall it was met in.
+_WEIGHT = {"life": 1, "death": 1.5, "grave": 1, "beast": 0.5}
+_HALL = {"life": "living halls", "death": "killing ground",
+         "grave": "crypts", "beast": "lair"}
+
+
+def _halls(places):
+    """The few places where most of it happened, from the top down.
+
+    Every level is given to whatever it has the largest part of, neighbours
+    given to the same thing are one hall, and the weightiest are kept.
+    """
+    tally = {"life": {level[0]: level[1] for level in places["levels"]}}
+    working = {level[0]: level[1] * level[2] for level in places["levels"]}
+    for kind, rows in (
+            ("death", [d for d in places["deaths"] if d["dwarf"]]),
+            ("grave", places["graves"]), ("beast", places["creatures"])):
+        tally[kind] = collections.Counter(row["at"][2] for row in rows)
+    whole = {kind: sum(found.values()) or 1 for kind, found in tally.items()}
+    whole["life"] = 1  # already a share
+
+    halls = []
+    for z in sorted(set().union(*tally.values()), reverse=True):
+        part = {kind: tally[kind].get(z, 0) / whole[kind] * _WEIGHT[kind]
+                for kind in tally}
+        kind = max(part, key=part.get)
+        if part[kind] < HALL_FLOOR:
+            continue
+        if halls and halls[-1]["kind"] == kind and halls[-1]["low"] == z + 1:
+            halls[-1]["low"] = z
+            halls[-1]["weight"] += part[kind]
+        else:
+            halls.append({"kind": kind, "high": z, "low": z,
+                          "weight": part[kind]})
+    kept = sorted(halls, key=lambda hall: -hall["weight"])[:MOST_HALLS]
+    return [_hall(hall, places, tally, working)
+            for hall in halls if hall in kept]
+
+
+def _hall(hall, places, tally, working):
+    """One hall with what it holds, and the words beside it."""
+    high, low, kind = hall["high"], hall["low"], hall["kind"]
+    held = {name: sum(found.get(z, 0) for z in range(low, high + 1))
+            for name, found in tally.items()}
+    life = held["life"]
+    said = {
+        "life": f"{life:.0%} of daily life" if life >= 0.01 else "",
+        "death": ("1 dwarf" if held["death"] == 1
+                  else f"{held['death']} dwarves") + " died",
+        "grave": phrasing.count(held["grave"], "grave"),
+        "beast": phrasing.count(held["beast"], "creature") + " met"}
+    order = [kind] + [name for name in said if name != kind]
+    offset = places["elevation_offset"]
+    top, bottom = (str(z + (offset or 0)).replace("-", "\u2212")
+                   for z in (high, low))
+    return {
+        "kind": kind, "high": high, "low": low,
+        "count": life * 100 if kind == "life" else held[kind],
+        "work": sum(working.get(z, 0) for z in range(low, high + 1))
+                / life if life else 0,
+        "name": (f"{top}, the {_HALL[kind]}" if high == low
+                 else f"{top} to {bottom}, the {_HALL[kind]}"),
+        "says": [said[name] for name in order if held[name] and said[name]]}
+
+
+def build_codex(source, *, sessions, events, dataframes, survival, indexes,
+                cemetery, museum, bestiary, overview, places):
+    """The page's data, from the tables the app has already built."""
+    return {
+        "fort": source["label"], "described": describe_source(source),
+        "world": overview["identity"].get("world_name") or "",
+        "people": overview["identity"].get("group_name") or "",
+        "headline": fort_map.headline(places, source["label"]),
+        "events": events,
+        "ground": fort_state.ground_lines(overview["terrain"]),
+        "living": fort_state.living_lines(overview),
+        "estate": fort_state.estate_lines(cemetery, museum),
+        "halls": _halls(places),
+        "seasons": _seasons(dataframes.get("deaths"), places),
+        "notes": _notes(sessions, indexes),
+        "charts": _charts(dataframes, survival),
+        "graves": _graves(cemetery),
+        "deaths_here": [cemetery["race_deaths"], cemetery["remembered"]],
+        "works": _works(museum),
+        "beasts": _beasts(bestiary),
+        "beastsay": " ".join(bestiary_module.headline(bestiary)),
+        "lesser": bestiary_module.lesser(bestiary),
+        "kin": bestiary["fort_race"] or "dwarf",
+        "kins": bestiary["plurals"].get(bestiary["fort_race"])
+                or phrasing.pluralize(bestiary["fort_race"] or "dwarf"),
+        "places": places,
+        "crests": {name: crests.crest(name) for name in crests.CRESTS},
+        "colours": ["#%02x%02x%02x" % rgb for rgb in charts.SERIES_COLOURS],
+    }
+
+
+def page(data):
+    """The whole page, as text."""
+    return TEMPLATE.read_text(encoding="utf-8").replace(
+        DATA_SLOT, inline_json(data))
+
+
+def write_codex(data, path):
+    """Write the page to `path` and return it."""
+    path = Path(path)
+    if path.suffix != ".html":
+        raise ValueError(f"not a web page: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(page(data), encoding="utf-8")
+    return path.resolve()

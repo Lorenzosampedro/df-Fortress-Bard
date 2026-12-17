@@ -514,58 +514,15 @@ needs something beside it to mean anything.
 
 ---
 
-## Closing the project — audit and phases 21, 22 and 24 (PROPOSED 2026-12-16)
+## Closing the project — audit and phases 22 and 24 (PROPOSED 2026-12-16)
 
 Audited by running the real app on the 96,958-event Dangledmines fort at
 120x36 and 80x24 and reading every screen.
 
-Phase 23 fixed fifteen of the sixteen findings and is in `IMPLEMENTED.md`.
+Phases 21, 23, 25 and 26 have shipped and are in `IMPLEMENTED.md`. Phase 23 fixed
+fifteen of the sixteen findings.
 Still open, and part of phase 24: the README has no screenshot, and a fresh
 clone has no log to open, because `logs/raw` is gitignored.
-
-### Phase 21 — The Map
-
-**Question it answers:** where in the fort do things happen?
-
-**What made it possible:** every `report` already carries `pos_x/y/z` (92,625
-placed on this fort) and every slab `x/y/z`. Nothing has ever read them.
-
-**What the reader will see** — working prototypes on the real fort:
-
-```
-python prototypes/fort3d/web.py    # writes logs/bard/fort3d.html, offline
-python prototypes/fort3d/tui.py    # the same fort in braille, ~14 ms a frame
-```
-
-```
-Dangledmines lives at 13, dies at −106 and buries its dead at 14.
-The Portentous Domain, years 113 to 119 · 489 of 664 deaths placed
-
-  1 dwarf death · elevation −105
-  Domas Bomrekuzol "Whipoil", Planter, slain by olm man · autumn 113 · place inferred
-```
-
-| by elevation | life | dwarf deaths | graves |
-|---|---|---|---|
-| 13 to 17 | 50% | 0 | 57 |
-| −105 to −108 | ~22% | 62 of 69 placed | 0 |
-
-In the Bard it is a fifth State sub-tab, **The Map**; `o` there writes the web
-version and opens it. Placement logic moves to `analysis/` (presentation-
-agnostic), both renderers to `bard/`.
-
-**How a death is placed:** `exact` from the victim's own attributed report
-within a day (66), else `inferred` from the last blow within 100 ticks naming
-its kind (423), else not drawn (175). Where both methods apply they agree to a
-median of 0 tiles, 5 at worst, never a wrong level (n=58). That check comes
-from 116 onward; the 113 siege is denser and could be worse.
-
-**Refuses to say:**
-- Where a death happened with no fight nearby. 13 of 82 dwarf deaths are
-  counted, not drawn, so the picture leans toward violent deaths.
-- Where on a level the dwarves walk. `level_activity` logs z only, so daily
-  life is drawn as whole floors, never as points.
-- That early blows were battle. 16,440 predate attribution and are labelled.
 
 ### Phase 22 — Positions at the source (Lua, needs a playtest)
 
@@ -584,5 +541,5 @@ inside `onUnitDeath` is **UNVERIFIED** and needs a one-line console test.
 A bundled sample fort (`python -m bard --demo`), screenshots and a GIF of the
 Map at the top of the README, `pyproject.toml` so it installs with one command.
 
-**Suggested order:** 21 (wow), 24 (release), then 22 whenever the
+**Suggested order:** 24 (release), then 22 whenever the
 next playtest happens.

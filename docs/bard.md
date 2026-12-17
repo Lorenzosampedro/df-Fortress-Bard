@@ -13,7 +13,7 @@ python -m bard --text             # print the curated log, no UI
 python -m bard --text --prompt    # ...wrapped in the LLM prompt template
 python -m bard --text --unremembered   # include discarded playthroughs
 python -m bard --fort             # print the State of the fort view
-                                  #   (overview, depths, cemetery, museum)
+                                  #   (overview, depths, cemetery, bestiary, museum)
 ```
 
 A terminal app (built with `textual`) that reads the logs and tells you
@@ -105,7 +105,7 @@ still listed on their own.
 
 Each view opens with a small ASCII emblem set to the *left* of its
 heading — a scroll for the liner notes, and a fort, a mineshaft, a graveyard
-and a gem on a plinth for the four State of the fort sub-tabs:
+and a gem on a plinth for the first four State of the fort sub-tabs:
 
 ```
        /\                                          ═════╤════════
@@ -201,7 +201,7 @@ event-driven by design, so it captures change well and current state not at
 all; this tab is fed by census sweeps instead — the Lua walks the world once
 per in-game day and records what it finds standing.
 
-It holds four sections, each its own **sub-tab**, because they answer
+It holds five sections, each its own **sub-tab**, because they answer
 different questions and are dated by different sweeps — one shared "as of"
 line would have been right for at most one of them.
 
@@ -293,6 +293,30 @@ On the first fort swept it joined **39 of 57 graves**, all 39 cross-checking
 by name — mostly through the `historical_figure.unit_id` bridge, since those
 dwarves died long before `hist_figure_id` was ever logged.
 
+**The Bestiary.** The creatures of renown, deadliest to the fort first:
+
+```
+  ◆ Thomo Atacxubkib Sedme "Hateevils the Murky", Forgotten Beast
+    An enormous dimetrodon with external ribs. It has two short tails and it squirms and fidgets. Beware its webs!
+    Came in summer 114, 399 years old.
+    Killed 18 dwarves, 2 cats and 1 dog.
+    12 memorial slabs name its rampage.
+    Slain in summer 114 by Asmel Truepaddled the Primitive Cave of Distance, a champion.
+    The fallen: Monom Vesselcrypts, Tosid Oraclelancers, …
+```
+
+Four ways in: the game announced it, or it is of a race there is never a
+crowd of (forgotten beasts, titans, giants, dragons); it has a name and killed
+three or more of the fort; only the memorial slabs remember its rampage; or it
+has no name but a generated body ("a towering weevil composed of ash"), in
+which case the whole kind gets one entry. Boars and nameless goblins never get
+in, however many they kill. Named foes with one or two kills are counted in
+the last line rather than dropped in silence.
+
+A creature whose death was never logged is not called alive, only *never seen
+to die*. Your own `bard-note` lines are quoted on a creature's entry when they
+can mean only that one.
+
 **The Museum.** Every artifact the log has seen, oldest first, each with its
 material and decorations, its engraved scenes in DF's own words, and a line
 saying whether the fort was watched making it. Built from two streams that
@@ -340,7 +364,28 @@ The depicted element reads "Geshud Relicecru" and the slab reads `Geshud
 Zanegutal "Relicecru"`: close enough to tempt a string match and different
 enough to prove why not.
 
-One claim it deliberately refuses to make is *"currently held"*. A slab
+**The Map.** The fort in three dimensions, in braille, turned with the arrow
+keys: where its dwarves and their enemies died, where strange creatures were
+met, where the graves stand, and the levels that hold its daily life.
+
+```
+Dangledmines lives at elevation 13, dies at -106 and buries its dead at 14.
+                        (the map)
+1 ─ life   2 x· deaths   3 ◆ beasts   4 ∩ graves   5 ⠿ blows
+489 of 664 deaths placed, 423 by the nearest blow. Life seen in 118-119.
+arrows turn · + - zoom · [ ] levels · space spin · 0 reset · o codex
+```
+
+`x` is a dwarf's death and `·` anyone else's. `[` and `]` step through twelve
+levels at a time, starting where the deaths or the living are.
+
+A death carries no position in the log, so it is placed by evidence: the
+victim's own last blow, else the last blow within 100 ticks naming its kind.
+A death with neither is **counted and not drawn**, so the picture leans toward
+violent ends. Daily life is logged by level only, so it is drawn as whole
+floors and never as paths.
+
+One claim the Museum deliberately refuses to make is *"currently held"*. A slab
 census gets "still standing" for free, because every sweep re-emits every
 standing slab and a deconstructed one simply stops appearing. Artifacts do
 not work that way — `artifact_image_seen` suppresses re-emission within a
@@ -433,3 +478,45 @@ mutiny that no single quoted strike would tell you about.
 
 Two knobs in `bard/curate.py`, if a fight reads too thin or too noisy:
 `MAX_QUOTED_BLOWS_PER_BATTLE` and `MAX_COMBATANT_PAIRS`.
+
+## The Codex: the fort as a web page
+
+Press `o` on any tab. The Bard writes everything it knows about the fort on
+screen into one page, `logs/bard/<fort>_codex.html`, and opens it in your
+browser. It needs no server and no network, so it can be kept or sent to
+somebody. It is a snapshot: press `o` again for a newer one, which replaces it.
+
+Six chapters, each on the key lit in its name:
+
+| Chapter | Holds |
+|---|---|
+| Overview | The fort as a mountain cut open, the ground, the living, the estate, and the dwarves lost each season; choosing a season opens its notes |
+| Liner notes | Every sitting, filtered by kind, with a search across all of them |
+| Map | The fort in three dimensions, with its levels as a shaft beside it and a season slider |
+| Data | The six charts |
+| Cemetery | Every slab as a stone you can turn, its epitaph carved on the face |
+| Bestiary | Every creature of renown as a statue built from the words of its description, a skull at its foot for each dwarf it killed |
+| Museum | Every artifact on a plinth you can turn, with its scenes below |
+
+**What the mountain says.** Each hall is one of the (at most six) places where
+most of it happened, from the top down: living halls with a torch for every
+tenth of the daily life seen, crypts with stones, killing grounds with skulls,
+lairs with eyes in the dark. The line under it says how many graves, deaths or
+creatures each one stands for. Choose a hall to open the map there; drag to
+turn the mountain. The rock between halls is folded, so depth is not to scale.
+
+**What the stones say.** A broken stone is a death in a named beast's rampage,
+a pointed one any other killing, an uncut one somebody who went missing, a
+round one the rest. A stepped foot marks an officeholder, and moss thickens
+with the years since the death.
+
+**What the plinths say.** Candles burn for a work the fort was seen to make.
+There is one spike at the foot for each the work menaces with, and one gold
+stud for each other decoration. Rust, mould and moss creep in with the years.
+
+**What is invented.** The rock, the peak, the gate and the furniture of the
+halls are. DF has one slab, and the log names the kind of thing an
+artifact is but not how it looks, so the outlines are the Bard's. The log
+seldom knows an artifact's material; where it does not, the colour is a guess
+from the kind of thing. A shroud stands for a kind of thing whose name the Bard
+does not know.

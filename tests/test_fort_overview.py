@@ -291,7 +291,7 @@ def test_the_ground_reads_as_a_place():
             "of the fort.") in text
     assert "Untamed Wilds · savagery 71 · evil 44" in text
     # A 0-100 worldgen slider, NOT a temperature in Urists — see the comment
-    # above `_ground_lines`. The first real survey returned 49, which read as
+    # above `ground_lines`. The first real survey returned 49, which read as
     # "-5528 °C on average" under a biome DF calls Temperate.
     assert "temperature 16" in text
     assert "°C" not in text

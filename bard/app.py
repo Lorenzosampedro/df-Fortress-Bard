@@ -35,6 +35,8 @@ from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.theme import Theme
 
+from analysis.beasts import build_bestiary
+from analysis.places import build_places
 from analysis.ingest import (
     build_artifact_commemoration_reads,
     build_artifact_scene_reads,
@@ -51,10 +53,12 @@ from analysis.ingest import (
 )
 from bard import charts as charts_module
 from bard import crests
+from bard import codex as codex_module
 from bard import curate as curate_module
 from bard import fort_state as fort_state_module
 from bard import live as live_module
 from bard import phrasing
+from bard.fort_map import FortMap
 from bard.prompt import build_prompt
 
 DEFAULT_LOG_DIR = Path(__file__).resolve().parent.parent / "logs" / "raw"
@@ -94,27 +98,6 @@ BARD_THEME = Theme(
     },
 )
 
-# Eight categorical hues, in a fixed order, stepped for a dark surface and
-# validated as a set against this app's own background (#14100c): every hue
-# inside the L 0.48-0.67 band, chroma >= 0.1, worst adjacent colour-blind
-# separation dE 8.4, worst normal-vision separation dE 19.3, all >= 3:1
-# contrast. RGB tuples because that is what plotext takes.
-#
-# Order is fixed and slots are handed out by ENTITY, never by rank -- see
-# ChartPanel._colour_for. A palette cycled by position repaints the races
-# you kept every time you untick one, which quietly invalidates the
-# comparison the reader was in the middle of making.
-SERIES_COLOURS = [
-    (57, 135, 229),    # blue
-    (217, 89, 38),     # orange
-    (25, 158, 112),    # aqua
-    (201, 133, 0),     # yellow
-    (213, 81, 129),    # magenta
-    (0, 131, 0),       # green
-    (144, 133, 233),   # violet
-    (230, 103, 103),   # red
-]
-
 # The picker's width, as arithmetic rather than as a number that looked
 # about right. It is a legend, so it is worth only the part of each line
 # that survives -- and the widget CLIPS an option that does not fit, from
@@ -143,7 +126,7 @@ def _shorten(name, width):
 # bars, and the two single-line charts. Colour there would be decoration:
 # the categories are already named on the axis, so a second encoding of the
 # same fact only competes with it. Amber because the app is amber.
-ACCENT_COLOUR = SERIES_COLOURS[3]
+ACCENT_COLOUR = charts_module.SERIES_COLOURS[3]
 
 
 def _total_size(files):
@@ -166,37 +149,6 @@ def _total_size(files):
     if total >= 1024:
         return f"{total / 1024:.0f} KB"
     return f"{total} bytes"
-
-
-# The sitting's counts, in the order a reader wants them: how much happened,
-# then what kind. Singular forms, because the plural is derived and the
-# singular is not -- "1 artifacts" was what this looked like when the nouns
-# were hardcoded plural.
-_TALLY_FIELDS = (
-    ("events", "event"),
-    ("deaths", "death"),
-    ("arrivals", "arrival"),
-    ("artifacts", "artifact"),
-    ("combat_reports", "combat report"),
-)
-
-
-def _tally(summary):
-    """A sitting's counts as one line, each noun agreeing with its number.
-
-    Zeroes are kept: "0 deaths" is a fact about the sitting and reads as
-    one. Notes are the exception and appear only when there are some -- a
-    "0 notes" would read as a nag to write some rather than as a count.
-    """
-    parts = [
-        f"{summary.get(key, 0)} "
-        f"{noun if summary.get(key, 0) == 1 else phrasing.pluralize(noun)}"
-        for key, noun in _TALLY_FIELDS
-    ]
-    if summary.get("notes"):
-        count = summary["notes"]
-        parts.append(f"{count} {'note' if count == 1 else 'notes'}")
-    return "  ·  ".join(parts)
 
 
 def _slug(text):
@@ -342,7 +294,7 @@ class ChartPanel(PlotextPlot):
         That is the whole rule: colour follows the race, so unticking dwarf
         cannot hand dwarf's blue to magma crab.
         """
-        return SERIES_COLOURS[index % len(SERIES_COLOURS)]
+        return charts_module.SERIES_COLOURS[index % len(charts_module.SERIES_COLOURS)]
 
     def _draw(self):
         chart = self._chart
@@ -565,7 +517,7 @@ class BardApp(App):
     }
 
     #liner-notes, #fort-overview, #fort-depths, #fort-cemetery,
-    #fort-museum {
+    #fort-museum, #fort-bestiary {
         padding: 1 2;
         color: #d8c9a3;
     }
@@ -638,12 +590,13 @@ class BardApp(App):
 
     BINDINGS = [
         # One word each: the long forms pushed Quit off a 120-column footer.
-        ("f", "toggle_follow", "Follow"),
+        ("f", "toggle_follow", "Live"),
         ("l", "pick_log", "Forts"),
         ("u", "toggle_unremembered", "Unremembered"),
         ("c", "copy_log", "Copy"),
         ("p", "copy_prompt", "Prompt"),
         ("s", "save", "Save"),
+        ("o", "open_codex", "Codex"),
         ("q", "quit", "Quit"),
     ]
 
@@ -664,14 +617,17 @@ class BardApp(App):
         # remember" -- a fort that fell to a siege you reloaded away from is
         # still a real thing that happened to the player.
         self.unremembered = False
+        self._codex_writing = False
         self.attribution = {}
         self.unit_names = {}
         self.dataframes = {}
         self.survival = None
         self.cemetery = {}
         self.museum = {}
+        self.bestiary = None
         self.overview = {}
         self.depths = {}
+        self.places = None
         self.first_read = {}
         self.later_reads = {}
         self.current_text = ""
@@ -787,9 +743,16 @@ class BardApp(App):
                         with TabPane("The Cemetery", id="tab-cemetery"):
                             with VerticalScroll(id="cemetery-scroll"):
                                 yield Static(id="fort-cemetery")
+                        with TabPane("The Bestiary", id="tab-bestiary"):
+                            with VerticalScroll(id="bestiary-scroll"):
+                                yield Static(id="fort-bestiary")
                         with TabPane("The Museum", id="tab-museum"):
                             with VerticalScroll(id="museum-scroll"):
                                 yield Static(id="fort-museum")
+                        # Last because it is the one that is not a page: the
+                        # others scroll under the arrow keys, this one turns.
+                        with TabPane("The Map", id="tab-map"):
+                            yield FortMap(id="fort-map")
         # Footer-adjacent rather than inside a pane: what the app is doing
         # with the log is true of the whole app, not of the tab you happen to
         # be on, and it has to stay readable while you are three charts deep.
@@ -952,9 +915,11 @@ class BardApp(App):
             f"{describe_source(self.source)}\n\nReading {count} · {_total_size(files)}"
         ))
         for pane in ("#fort-overview", "#fort-depths", "#fort-cemetery",
-                     "#fort-museum"):
+                     "#fort-bestiary", "#fort-museum"):
             self.query_one(pane, Static).update(
                 Text("The fort's census is still being read…"))
+        self.places = None
+        self.query_one("#fort-map", FortMap).clear()
         for key, _title, _builder in charts_module.CHARTS:
             container = self.query_one(f"#chart-{key}", ScrollableContainer)
             container.remove_children()
@@ -1033,11 +998,14 @@ class BardApp(App):
             # ACCUMULATES across sittings where the other three take the
             # newest sweep, because "where does this fort happen" is a
             # question about elapsed time.
+            depths = build_depths(timeline)
             state = {
                 "cemetery": build_cemetery(timeline),
                 "museum": build_museum(timeline),
+                "bestiary": build_bestiary(timeline),
                 "overview": build_overview(timeline),
-                "depths": build_depths(timeline),
+                "depths": depths,
+                "places": build_places(timeline, indexes["attribution"], depths),
             }
             if not paint(self._apply_fort_state, state):
                 return
@@ -1157,8 +1125,12 @@ class BardApp(App):
     def _apply_fort_state(self, state):
         self.cemetery = state["cemetery"]
         self.museum = state["museum"]
+        self.bestiary = state["bestiary"]
         self.overview = state["overview"]
         self.depths = state["depths"]
+        self.places = state["places"]
+        self.query_one("#fort-map", FortMap).show_places(
+            self.places, self.source["label"])
         self._build_fort_state()
 
     def _apply_charts(self, survival, built):
@@ -1224,7 +1196,9 @@ class BardApp(App):
         return True
 
     def _load_in_flight(self):
-        return any(worker.is_running for worker in self.workers)
+        # Only reads: writing the Codex must not hold up the live view.
+        return any(worker.is_running for worker in self.workers
+                   if worker.group == "load")
 
     def _live_mode(self):
         """Which status the bar is in. Precedence is documented on
@@ -1511,7 +1485,7 @@ class BardApp(App):
         picker.border_title = f"{chart.picker} ({len(chart.series)})"
         options = []
         for index, series in enumerate(chart.series):
-            colour = SERIES_COLOURS[index % len(SERIES_COLOURS)]
+            colour = charts_module.SERIES_COLOURS[index % len(charts_module.SERIES_COLOURS)]
             swatch = Text("● ", style=f"rgb({colour[0]},{colour[1]},{colour[2]})")
             # The dot is the legend entry and the name beside it is what
             # keeps identity from being colour-alone -- which matters most
@@ -1550,12 +1524,12 @@ class BardApp(App):
         chart = panel._chart
         total = len(chart.series)
         parts = [f"{len(selected)} of {total} {chart.picker} shown."]
-        if len(selected) > len(SERIES_COLOURS):
+        if len(selected) > len(charts_module.SERIES_COLOURS):
             # Said plainly rather than hidden, because the alternative --
             # inventing a ninth hue -- produces two curves a reader cannot
             # tell apart and no warning that they can't.
             parts.append(
-                f"Colours repeat past {len(SERIES_COLOURS)} curves; "
+                f"Colours repeat past {len(charts_module.SERIES_COLOURS)} curves; "
                 "untick some to tell them apart.")
         if chart.note:
             parts.append(chart.note)
@@ -1617,6 +1591,8 @@ class BardApp(App):
                     self.depths, label, width=width)),
                 ("#fort-cemetery", state.render_cemetery_page(
                     self.cemetery, label, width=width)),
+                ("#fort-bestiary", state.render_bestiary_page(
+                    self.bestiary, label, width=width)),
                 ("#fort-museum", state.render_museum_page(
                     self.museum, label, width=width))):
             self.query_one(pane, Static).update(Text(phrasing.hang(page, width)))
@@ -1630,6 +1606,12 @@ class BardApp(App):
         # early one. Stage 2 calls this again for whatever is selected then.
         if not self._indexes_ready:
             return
+        # Quitting removes the panes before the queue is empty, so a row
+        # highlighted by the last repaint can be told to a screen that has
+        # already gone. Asked of the app and not caught as NoMatches, so a
+        # pane that is missing while the app runs still says so.
+        if not self.is_running:
+            return
         if not (0 <= index < len(self.sessions)):
             return
         # Remembered so a resize can re-wrap the heading it is under.
@@ -1640,7 +1622,7 @@ class BardApp(App):
             self.first_read, self.later_reads)
         summary = curate_module.summarize(session["events"])
 
-        header = _tally(summary)
+        header = curate_module.tally(summary)
         title = f"The Bard sings of {session['label']}"
         body = curate_module.render(entries, title)
         self.current_text = body
@@ -1712,7 +1694,9 @@ class BardApp(App):
         "tab-overview": "#overview-scroll",
         "tab-depths": "#depths-scroll",
         "tab-cemetery": "#cemetery-scroll",
+        "tab-bestiary": "#bestiary-scroll",
         "tab-museum": "#museum-scroll",
+        "tab-map": "#fort-map",
         **{f"chart-tab-{key}": f"#chart-{key}"
            for key, _title, _builder in charts_module.CHARTS},
         "chart-tab-survival": "#picker-survival",
@@ -1724,7 +1708,7 @@ class BardApp(App):
     _PARENT_TABS = {
         **{pane: ("tab-state", "#state-tabs")
            for pane in ("tab-overview", "tab-depths", "tab-cemetery",
-                        "tab-museum")},
+                        "tab-bestiary", "tab-museum", "tab-map")},
         **{f"chart-tab-{key}": ("tab-data", "#chart-tabs")
            for key, _title, _builder in charts_module.CHARTS},
     }
@@ -1828,6 +1812,52 @@ class BardApp(App):
             return
         self.copy_to_clipboard(build_prompt(self.current_text))
         self.notify("Notes + bard prompt copied — paste into any LLM.")
+
+    def action_open_codex(self):
+        """Write everything known about this fort as a web page, and open it."""
+        if self.places is None or self.survival is None:
+            self.notify("This fort is still being read — one moment.")
+            return
+        if self._codex_writing:
+            return
+        self._codex_writing = True
+        self.notify("Writing the Codex — it opens in your browser when done.")
+        remembered = "_unremembered" if self.unremembered else ""
+        # Gathered here and not in the thread, so a live refresh landing
+        # halfway cannot put two readings of the fort on one page.
+        self._codex_worker(
+            OUTPUT_DIR / f"{_slug(self.source['label'])}_codex{remembered}.html",
+            {"source": self.source, "sessions": self.sessions,
+             "events": self._live_events, "dataframes": self.dataframes,
+             "survival": self.survival, "cemetery": self.cemetery,
+             "museum": self.museum,
+             "bestiary": self.bestiary, "overview": self.overview,
+             "places": self.places,
+             "indexes": {"attribution": self.attribution,
+                         "unit_names": self.unit_names,
+                         "first_read": self.first_read,
+                         "later_reads": self.later_reads}})
+
+    @work(thread=True, group="codex")
+    def _codex_worker(self, path, known):
+        """A thread because it curates every sitting, seconds on a big fort."""
+        worker = get_current_worker()
+        try:
+            written, error = codex_module.write_codex(
+                codex_module.build_codex(**known), path), None
+        except Exception as problem:
+            # Said on screen: from a thread it would otherwise vanish.
+            written, error = None, problem
+        if not worker.is_cancelled:
+            self.call_from_thread(self._codex_written, written, error)
+
+    def _codex_written(self, path, error):
+        self._codex_writing = False
+        if error is not None:
+            self.notify(f"Could not write the Codex: {error}", severity="error")
+            return
+        self.open_url(path.as_uri())
+        self.notify(f"Opened {path.name}, saved in {OUTPUT_DIR}")
 
     def action_save(self):
         if self._no_notes_yet():

@@ -506,6 +506,28 @@ def deaths_per_season(dataframes, survival):
                      y_range=y_range, y_ticks=y_ticks)
 
 
+# Eight categorical hues, in a fixed order, stepped for a dark surface and
+# validated as a set against this app's own background (#14100c): every hue
+# inside the L 0.48-0.67 band, chroma >= 0.1, worst adjacent colour-blind
+# separation dE 8.4, worst normal-vision separation dE 19.3, all >= 3:1
+# contrast. RGB tuples because that is what plotext takes.
+#
+# Order is fixed and slots are handed out by ENTITY, never by rank -- see
+# app.ChartPanel._colour_for. A palette cycled by position repaints the races
+# you kept every time you untick one, which quietly invalidates the
+# comparison the reader was in the middle of making.
+SERIES_COLOURS = [
+    (57, 135, 229),    # blue
+    (217, 89, 38),     # orange
+    (25, 158, 112),    # aqua
+    (201, 133, 0),     # yellow
+    (213, 81, 129),    # magenta
+    (0, 131, 0),       # green
+    (144, 133, 233),   # violet
+    (230, 103, 103),   # red
+]
+
+
 # The open slot. Order here is the order of the tabs in the UI, and `key`
 # is what the UI names its widgets after -- so it has to stay a valid
 # Textual id: letters, digits, dashes, no spaces.

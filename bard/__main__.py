@@ -125,6 +125,7 @@ def _print_fort_state(log_path, unremembered=False):
         build_cemetery, build_depths, build_museum, build_overview,
         load_timeline,
     )
+    from analysis.beasts import build_bestiary
     from bard import fort_state
 
     label, files = _source_for(log_path)
@@ -132,7 +133,8 @@ def _print_fort_state(log_path, unremembered=False):
     cemetery = build_cemetery(timeline)
     museum = build_museum(timeline)
     print(fort_state.render(cemetery, label, museum,
-                            build_overview(timeline), build_depths(timeline)))
+                            build_overview(timeline), build_depths(timeline),
+                            build_bestiary(timeline)))
     return 0
 
 

@@ -21,7 +21,7 @@ import pytest
 from textual.widgets import Static, TabbedContent
 
 from bard import crests, curate
-from bard.app import BardApp, _tally
+from bard.app import BardApp
 from tests.test_app_switching import write_fort
 
 
@@ -35,14 +35,14 @@ def fort(tmp_path):
 
 
 def test_a_count_of_one_takes_a_singular_noun():
-    line = _tally({"events": 1, "deaths": 1, "arrivals": 1, "artifacts": 1,
+    line = curate.tally({"events": 1, "deaths": 1, "arrivals": 1, "artifacts": 1,
                    "combat_reports": 1})
     assert line == ("1 event  ·  1 death  ·  1 arrival  ·  1 artifact  ·  "
                     "1 combat report")
 
 
 def test_other_counts_take_a_plural_noun():
-    line = _tally({"events": 0, "deaths": 2, "arrivals": 0, "artifacts": 12,
+    line = curate.tally({"events": 0, "deaths": 2, "arrivals": 0, "artifacts": 12,
                    "combat_reports": 585})
     assert line == ("0 events  ·  2 deaths  ·  0 arrivals  ·  12 artifacts  "
                     "·  585 combat reports")
@@ -50,15 +50,15 @@ def test_other_counts_take_a_plural_noun():
 
 def test_zeroes_are_kept_but_zero_notes_are_not():
     """A zero count is a fact; a zero notes count reads as a nag to write some."""
-    assert "0 deaths" in _tally({})
-    assert "note" not in _tally({})
-    assert "1 note" in _tally({"notes": 1})
-    assert "3 notes" in _tally({"notes": 3})
+    assert "0 deaths" in curate.tally({})
+    assert "note" not in curate.tally({})
+    assert "1 note" in curate.tally({"notes": 1})
+    assert "3 notes" in curate.tally({"notes": 3})
 
 
 def test_a_missing_field_counts_as_none_rather_than_raising():
     """`summarize` is free to stop emitting a key; the header must survive it."""
-    assert _tally({"deaths": 4}) == (
+    assert curate.tally({"deaths": 4}) == (
         "0 events  ·  4 deaths  ·  0 arrivals  ·  0 artifacts  ·  "
         "0 combat reports")
 
@@ -83,7 +83,7 @@ def test_the_tally_reaches_the_screen(fort):
             app.query_one("#panes", TabbedContent).active = "tab-notes"
             await pilot.pause()
             shown = str(app.query_one("#liner-notes", Static).render())
-            expected = _tally(curate.summarize(app.sessions[-1]["events"]))
+            expected = curate.tally(curate.summarize(app.sessions[-1]["events"]))
             # Read out of the heading COLUMN, with the drawing's 19 columns
             # stripped off and whitespace collapsed. A plain substring match
             # fails for the right reason: the tally is long enough that the

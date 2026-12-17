@@ -222,3 +222,13 @@ Built in phases:
    wrong label, and 28 of 106 "dwarves" in the survival curve were ghosts and
    visitors counted as alive. See `IMPLEMENTED.md`. Python only, so nothing
    here needs a playtest.
+
+20. ✅ Phase 21, the Map — the fort in 3D as a fifth State sub-tab,
+   in braille. Built from positions every log already carried and nothing read. See `IMPLEMENTED.md`.
+21. ✅ Phase 25, the Codex — `o` writes the whole fort as one offline web
+   page, with the gravestones and the artifacts as solids drawn in characters.
+   See `IMPLEMENTED.md`.
+22. ✅ Phase 26, the mountain — the Codex opens on the fort cut open, its halls
+   chosen and filled from the log. See `IMPLEMENTED.md`.
+23. ✅ Phase 27, the Bestiary — the creatures of renown as a State sub-tab and
+   as statues in the Codex. Python only. See `IMPLEMENTED.md`.

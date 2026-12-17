@@ -52,12 +52,15 @@ MUTATING_MODULE_CALLS = frozenset({
     ("shutil", "copytree"), ("shutil", "copyfileobj"),
 })
 
-# The one place in either package that is allowed to write, by
+# The only places in either package that are allowed to write, by
 # (path relative to the repo, function name). `action_save` writes the
 # curated notes and the prompt into `logs/bard/` -- a different directory
 # from the one DFHack owns, and only when the player presses `s`.
+# `write_codex` writes one .html there when they press `o`, and refuses
+# any other kind of file, so it cannot be pointed at a log.
 ALLOWED = frozenset({
     ("bard/app.py", "action_save"),
+    ("bard/codex.py", "write_codex"),
 })
 
 

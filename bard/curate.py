@@ -1957,6 +1957,62 @@ def render(entries, title=None):
     return "\n".join(lines).strip() + "\n"
 
 
+# What a reader would filter an account by. Anything not named is "hall":
+# elections, mandates, trade, discoveries, whatever DF adds next.
+FAMILIES = {
+    "battle": ("combat", "invasion", "megabeast_arrival", "werebeast_arrival",
+               "beast_ambush", "undead_attack", "ghost_attack",
+               "building_destroyed_or_toppled", "building_toppled_by_ghost"),
+    "death": ("death", "citizen_missing"),
+    "work": ("artifact_image", "artifact_creation", "made_artifact",
+             "named_artifact", "artifact_begun", "masterpiece_crafted",
+             "masterpiece_construction", "masterpiece_engraving",
+             "dyed_masterpiece", "cooked_masterpiece"),
+    "mood": ("stress", "tantrum", "citizen_tantrum", "strange_mood",
+             "possessed_tantrum", "citizen_lost_to_stress",
+             "mood_building_claimed"),
+    "people": ("arrival", "migration", "population", "birth_citizen",
+               "somebody_grows_up", "d_migrants_arrival",
+               "d_no_migrant_arrival"),
+}
+_FAMILY_OF = {kind: name for name, kinds in FAMILIES.items() for kind in kinds}
+
+
+def family(kind):
+    return _FAMILY_OF.get(kind, "hall")
+
+
+# The sitting's counts, in the order a reader wants them: how much happened,
+# then what kind. Singular forms, because the plural is derived and the
+# singular is not -- "1 artifacts" was what this looked like when the nouns
+# were hardcoded plural.
+_TALLY_FIELDS = (
+    ("events", "event"),
+    ("deaths", "death"),
+    ("arrivals", "arrival"),
+    ("artifacts", "artifact"),
+    ("combat_reports", "combat report"),
+)
+
+
+def tally(summary):
+    """A sitting's counts as one line, each noun agreeing with its number.
+
+    Zeroes are kept: "0 deaths" is a fact about the sitting and reads as
+    one. Notes are the exception and appear only when there are some -- a
+    "0 notes" would read as a nag to write some rather than as a count.
+    """
+    parts = [
+        f"{summary.get(key, 0)} "
+        f"{noun if summary.get(key, 0) == 1 else phrasing.pluralize(noun)}"
+        for key, noun in _TALLY_FIELDS
+    ]
+    if summary.get("notes"):
+        count = summary["notes"]
+        parts.append(f"{count} {'note' if count == 1 else 'notes'}")
+    return "  ·  ".join(parts)
+
+
 # ------------------------------------------------------------------
 # The formatters other views are meant to reuse
 # ------------------------------------------------------------------

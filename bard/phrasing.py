@@ -72,6 +72,9 @@ def pluralize(word):
     "-man" case is first because it's the single most common shape in a
     fort's casualty list.
     """
+    if " of " in word:  # "phantom of ash", a generated demon
+        head, rest = word.split(" of ", 1)
+        return f"{pluralize(head)} of {rest}"
     if word.endswith("man"):
         return word[:-3] + "men"
     # dwarf -> dwarves, elf -> elves. Both show up constantly in a fort.

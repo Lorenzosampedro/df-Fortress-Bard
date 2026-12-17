@@ -60,6 +60,14 @@ CRESTS = {
         "   ║ ║    ║ ║",
         " ▓▓▓▓▓▓▓▓▓▓▓▓▓▓",
     ],
+    # The Bestiary: a horned skull.
+    "bestiary": [
+        "  |\\         /|",
+        "  \\ \\╔═════╗/ /",
+        "   \\_╣▓▓ ▓▓╠_/",
+        "     ╚╗ ─ ╔╝",
+        "      ╚╩╩╩╝",
+    ],
     # The Museum: a cut gem on a plinth. A gem rather than a crown or a
     # weapon because it is the one artifact shape that is unmistakable in
     # nine glyphs.
