@@ -203,7 +203,8 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   (`python -m bard`): `curate.py` (mode a, the curated event log),
   `charts.py` (mode b, chart data), `prompt.py` (the bundled LLM prompt
   template), `fort_map.py` (the 3D map), `bestiary.py` (the words
-  about a beast, shared by the tab and the Codex), `codex.py` + `codex.html`
+  about a beast, shared by the tab and the Codex), `bodies.py` (which of 16
+  standard bodies a creature has, and its parts), `codex.py` + `codex.html`
   (the whole fort as one offline web page), `app.py` (the UI). Depends on `analysis/`, never the reverse.
 
 ### Build phases

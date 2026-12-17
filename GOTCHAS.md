@@ -1258,3 +1258,14 @@ and `NoMatches` came out of an event handler: about one quit in four when the
 app closed right as a load finished. Check `self.is_running` in a handler that
 paints. Do not catch `NoMatches` for it, or a pane that is really missing goes
 quiet too.
+
+
+## DF ships its creature generator as readable Lua
+
+The nouns a forgotten beast, titan or demon can be made of are not in the raws
+or in df-structures. They are in the game install, under
+`data/vanilla/vanilla_procedural/scripts/generators/creatures/rcp.lua`, with
+the body template each is built on (`body_base`, `pcg_layering_base`). That is
+where to look when a new DF version describes a beast `bard/bodies.py` cannot
+place; `tests/fixtures/creature_names.json` is the copy of the names it is
+tested against.

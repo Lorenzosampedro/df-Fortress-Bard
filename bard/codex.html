@@ -438,7 +438,7 @@ function paint(ctx, t, cols, rows, unit, yaw, pitch, cw, ch, words) {
   const cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch), mid = t.tall / 2, lamps = t.lamps || [], lit = lamps.filter(l => !l[3]?.skull && !l[3]?.eyes), air = t.air || [1,1,1];
   // Into the thing's own frame, so the light stays put while the thing turns.
   const turn = (x, y, z) => { const b = y * cp + z * sp, c = -y * sp + z * cp; return [x * cy - c * sy, b, x * sy + c * cy]; };
-  const [dx, dy, dz] = turn(0, 0, -1), [lx, ly, lz] = turn(-.36, .56, .75), cell = new Set();
+  const [dx, dy, dz] = turn(0, 0, -1), [lx, ly, lz] = turn(-.36, .56, .75), cell = new Set(), held = t.bold && [], deep = t.bold && new Float32Array(cols * rows).fill(999);
   const march = (x, y, z, ux, uy, uz, far) => { let s = 0; for (let i = 0; i < 64 && s < far; i++) { const d = t.solid(x + ux * s, y + uy * s, z + uz * s); if (d < .12) return s; s += max(d * .85, .1); if (uy > 0 && y + uy * s > t.tall + 4 || uy < 0 && y + uy * s < -1) return -1; } return -1; };
   const put = (c, r, char, fill, back) => { if (back) { ctx.fillStyle = back; ctx.fillRect(c * cw, r * ch, cw + .5, ch + .5); } if (char !== ' ') { ctx.fillStyle = fill; ctx.fillText(char, c * cw, r * ch + ch * .78); } };
   const warmth = (x, y, z, nx, ny, nz, k = 1) => { const w = [0, 0, 0]; for (const l of lit) { const p = l[0] - x, q = l[1] - y, s = l[2] - z, far = p * p + q * q + s * s; if (t.sky && far > 700) continue; const d = Math.sqrt(far) || 1, hue = l.hue || FLAME, v = k * max(0, (p * nx + q * ny + s * nz) / d * .8 + .2) / (1 + far / (t.sky ? 34 : 90)) * (l[3]?.hide ? 1.5 : l[3] ? .55 : 1); w[0] += v * hue[0]; w[1] += v * hue[1]; w[2] += v * hue[2]; } return w; };
@@ -456,8 +456,11 @@ function paint(ctx, t, cols, rows, unit, yaw, pitch, cw, ch, words) {
     let v = (t.fill || .1) + .9 * max(0, nx * lx + ny * ly + nz * lz) * shade; v *= .82 + .36 * mottle(x * .35 + z * .35, y * .3); if (skin.void) v *= .25; if (skin.mute) v *= skin.mute;
     const warm = warmth(x, y, z, nx, ny, nz, skin.void ? .4 : 1), at = (k, w) => `rgb(${skin.tint.map((q, i) => min(255, round(255 * q * (k * air[i] + w * warm[i])))).join(',')})`;
     if (skin.face) cell.add(c + r * cols);
-    const char = skin.char || (skin.face && !skin.grown ? (grain < .07 ? '.' : grain < .11 ? ',' : grain < .14 ? ':' : ' ') : RAMP[max(1, min(9, round(min(1.1, v + max(...warm) * .5) * 8 + grain * 1.6)))]);
-    put(c, r, char, skin.glow ? `rgb(${skin.glow})` : at(min(1, .16 + v * .86), .9), at(.05 + v * (skin.face ? .2 : .26), .2)); }
+    const char = skin.char || (skin.face && !skin.grown ? (grain < .07 ? '.' : grain < .11 ? ',' : grain < .14 ? ':' : ' ') : RAMP[max(1, min(9, round(min(1.1, v + max(...warm) * .5) * 8 + grain * (held ? .7 : 1.6))))]);
+    const ink = skin.glow ? `rgb(${skin.glow})` : at(min(1, .16 + v * .86), .9), under = skin.face ? at(.05 + v * .2, .2) : held ? at(.05 + v * .4, .36) : at(.05 + v * .26, .2);
+    if (held) { deep[c + r * cols] = s; held.push([c, r, char, ink, under]); } else put(c, r, char, ink, under); }
+  // What stands behind something nearer is drawn dark along the join.
+  if (held) { for (const [c, r, ...rest] of held) { const own = deep[c + r * cols], near = min(c ? deep[c - 1 + r * cols] : 999, c < cols - 1 ? deep[c + 1 + r * cols] : 999, r ? deep[c + (r - 1) * cols] : 999, r < rows - 1 ? deep[c + (r + 1) * cols] : 999); ctx.globalAlpha = own - near > 3.4 ? .25 : 1; put(c, r, ...rest); } ctx.globalAlpha = 1; }
   // The carving. Rows stay whole while the stone is near face on, and close up
   // as it turns away: letters a cell wide cannot be foreshortened by halves.
   if (cy > .12) { const squeeze = min(1, cy / .8), v = round(255 * (.55 + .45 * squeeze)), front = t.front;
@@ -482,18 +485,18 @@ function slate(canvas, cols, rows, font) { const d = max(1, devicePixelRatio || 
 
 /* One solid, large, that can be turned by hand. */
 let turning = 0, guttering = 0;
-function turntable(t, label, rows, spin) { const canvas = make('canvas'), [across, font, fine] = t.weave || [58, 14, 1], sheet = slate(canvas, across, Math.ceil(rows / fine), font), view = { ...REST }, show = () => sheet.show(t, fine, view.yaw, view.pitch, true), move = () => { if (t.weave) sheet.show(t, fine, view.yaw, view.pitch, true, 2); else show(); }, back = () => { Object.assign(view, REST); show(); };
+function turntable(t, label, rows, spin) { const canvas = make('canvas'), [across, font, fine] = t.weave || [58, 14, 1], sheet = slate(canvas, across, Math.ceil(rows / fine), font), rest = t.rest || REST, view = { ...rest }, show = () => sheet.show(t, fine, view.yaw, view.pitch, true), move = () => { if (t.weave) sheet.show(t, fine, view.yaw, view.pitch, true, 2); else show(); }, back = () => { Object.assign(view, rest); show(); };
   cancelAnimationFrame(turning); clearInterval(guttering); canvas.tabIndex = 0; canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-label', `${label} Left and right arrows turn it.`);
   canvas.onpointerdown = e => { cancelAnimationFrame(turning); canvas.setPointerCapture(e.pointerId); canvas.onpointermove = m => { view.yaw += (m.movementX || 0) * .011; view.pitch = min(.9, max(.04, view.pitch + (m.movementY || 0) * .006)); cancelAnimationFrame(turning); turning = requestAnimationFrame(move); }; }; canvas.onpointerup = canvas.onpointercancel = () => { if (canvas.onpointermove && t.weave) { cancelAnimationFrame(turning); show(); } canvas.onpointermove = null; }; canvas.ondblclick = back;
   canvas.onkeydown = e => { const step = { ArrowLeft:-.15, ArrowRight:.15 }[e.key]; if (e.key === '0') back(); else if (step) { view.yaw += step; show(); e.preventDefault(); } };
   if (t.lamps?.length && !still) { let beat = 0; guttering = setInterval(() => canvas.offsetParent && sheet.flicker(++beat), 130); }
-  if (still || !spin) show(); else { const began = performance.now(); (function swing(now) { const k = min(1, max(0, (now - began) / 1100)); view.yaw = REST.yaw + PI * 2 * Math.pow(1 - k, 3); if (k < 1) move(); else show(); if (k < 1) turning = requestAnimationFrame(swing); })(began); }
+  if (still || !spin) show(); else { const began = performance.now(); (function swing(now) { const k = min(1, max(0, (now - began) / 1100)); view.yaw = rest.yaw + PI * 2 * Math.pow(1 - k, 3); if (k < 1) move(); else show(); if (k < 1) turning = requestAnimationFrame(swing); })(began); }
   return canvas; }
 /* Many solids, small: drawn when scrolled to, turning under the pointer. */
-function shelf(box, things, chosen, build, says, pick) { box.near?.disconnect(); box.near = new IntersectionObserver(seen => { for (const { target, isIntersecting } of seen) if (isIntersecting) { box.near.unobserve(target); target.show(REST.yaw); } }, { rootMargin:'200px' });
+function shelf(box, things, chosen, build, says, pick) { box.near?.disconnect(); box.near = new IntersectionObserver(seen => { for (const { target, isIntersecting } of seen) if (isIntersecting) { box.near.unobserve(target); target.show(); } }, { rootMargin:'200px' });
   box.replaceChildren(...things.map(thing => { const b = make('button'), canvas = make('canvas'), t = build(thing); let sheet, spin = 0; b.thing = thing; b.setAttribute('aria-pressed', thing === chosen()); b.title = thing.name; b.append(canvas, ...says(thing).map(l => make('span', '', l))); b.onclick = () => pick(thing);
-    b.show = yaw => { sheet ??= slate(canvas, ...(t.sheet || [30, 17]), t.print || 7.5); sheet.show(t, t.small, yaw, .26, false); };
-    b.onpointerenter = () => { if (still) return; const began = performance.now(); cancelAnimationFrame(spin); (function go(now) { b.show(REST.yaw - max(0, now - began) * .0022); spin = requestAnimationFrame(go); })(began); }; b.onpointerleave = () => { cancelAnimationFrame(spin); b.show(REST.yaw); };
+    const rest = t.rest || REST; b.show = (yaw = rest.yaw) => { sheet ??= slate(canvas, ...(t.sheet || [30, 17]), t.print || 7.5); sheet.show(t, t.small, yaw, .26, false); };
+    b.onpointerenter = () => { if (still) return; const began = performance.now(); cancelAnimationFrame(spin); (function go(now) { b.show(rest.yaw - max(0, now - began) * .0022); spin = requestAnimationFrame(go); })(began); }; b.onpointerleave = () => { cancelAnimationFrame(spin); b.show(); };
     return b; })); for (const b of box.children) box.near.observe(b); }
 const press = (box, thing) => { for (const b of box.children) b.setAttribute('aria-pressed', b.thing === thing); };
 const HINT = 'drag to turn · double-click to set it straight';
@@ -638,117 +641,150 @@ function exhibit(w, spin = true) { piece = w; const t = mount(w, true), box = $(
 shown.museum = () => { if (!piece && D.works.length) exhibit(D.works.findLast(w => w.here) || D.works.at(-1)); };
 
 /* ---------- bestiary ----------
-   No picture of any of these exists: the game has a sentence, and each statue
-   is built from the words in it. A body is a list of limbs in a frame of its
-   own, (f, y, s): how far forward, how high, and how far to either side. The
-   two sides are the same, so everything is given once. */
-const HUES = [[/midnight blue/,[.3,.36,.75]],[/turquoise|teal|aqua/,[.28,.8,.76]],[/azure|sky|blue/,[.35,.6,1]],[/purple|violet|lavender|mauve|lilac/,[.66,.42,.9]],[/lemon|yellow|gold|saffron|amber/,[.95,.82,.34]],[/chocolate|brown|sepia|umber|russet|chestnut/,[.55,.36,.24]],[/crimson|scarlet|red|maroon|vermilion|burgundy/,[.85,.24,.2]],[/orange|pumpkin|copper/,[.95,.55,.24]],[/green|emerald|jade|olive|moss/,[.42,.72,.4]],[/pink|rose|fuchsia/,[.95,.55,.7]],[/white|cream|ivory|pearl|pale/,[.93,.91,.86]],[/black|charcoal|ebony|raven/,[.36,.35,.42]],[/gr[ae]y|silver|slate|ash/,[.66,.67,.7]]];
-const STUFF = [[/flame|fire|magma|lava/,'flame',[1,.55,.2]],[/water|rain/,'water',[.36,.62,.95]],[/snow|ice|frost/,'snow',[.92,.96,1]],[/ash|soot|charcoal/,'ash',[.56,.54,.56]],[/mud|filth|slime|grime|vomit/,'mud',[.52,.38,.25]],[/steam|smoke|vapor|gas|mist/,'steam',[.74,.78,.82]],[/salt|chalk/,'snow',[.9,.88,.86]]];
-const VENOM = [.45,.95,.3], MANY = { one:1, two:2, three:3, four:4, pair:2 };
+   The game has a sentence for each of these and no picture. `bard/bodies.py`
+   turns the sentence into one of 16 standard bodies and a list of parts, and
+   everything below only draws that: no animal is known here by name.
+   A body is a list of limbs in a frame of its own, (f, y, s): how far
+   forward, how high, how far to the side. Both sides are alike, so each limb
+   is given once. The parts hang on the body's anchors, so any fits any. */
+const HUES = [[/midnight blue/,[.36,.44,.9]],[/turquoise|teal|aqua/,[.28,.8,.76]],[/azure|cerulean|blue/,[.35,.6,1]],[/purple|violet|lavender|mauve|lilac/,[.66,.42,.9]],[/lemon|yellow|gold|saffron|amber/,[.95,.82,.34]],[/chocolate|brown|sepia|umber|russet|chestnut|cinnamon/,[.62,.4,.26]],[/tan|beige/,[.82,.7,.5]],[/crimson|scarlet|red|maroon|vermilion|burgundy/,[.85,.24,.2]],[/orange|pumpkin|copper/,[.95,.55,.24]],[/green|emerald|jade|olive/,[.42,.72,.4]],[/pink|rose|fuchsia/,[.95,.55,.7]],[/white|cream|ivory|pearl|pale/,[.93,.91,.86]],[/black|charcoal|ebony|raven/,[.42,.4,.5]],[/gr[ae]y|silver|slate|ash/,[.66,.67,.72]]];
+const STUFF = [[/flame|fire|magma|lava/,'flame',[1,.55,.2]],[/water|rain/,'water',[.36,.62,.95]],[/snow|ice|frost|salt|chalk/,'snow',[.92,.96,1]],[/ash|soot|charcoal/,'ash',[.6,.58,.62]],[/mud|filth|slime|grime|vomit/,'mud',[.58,.42,.28]],[/steam|smoke|vapor|gas|mist/,'steam',[.74,.78,.82]]];
+// With no colour given, one of these, always the same for the same animal.
+const HIDES = { person:[[.85,.66,.5],[.72,.56,.44],[.66,.7,.55]], blob:[[.8,.5,.56],[.62,.7,.5]], snake:[[.5,.7,.36],[.8,.6,.3]], worm:[[.85,.6,.56],[.72,.62,.44]], insect:[[.5,.56,.82],[.62,.5,.3],[.46,.66,.42]], spider:[[.6,.46,.54],[.62,.5,.36]], scorpion:[[.78,.54,.3],[.7,.42,.36]], crab:[[.9,.46,.3]], slinky:[[.5,.72,.38],[.72,.66,.36],[.44,.66,.6]], dinosaur:[[.6,.68,.36],[.74,.52,.34]], bird:[[.78,.62,.42],[.6,.64,.74],[.82,.46,.34]], fish:[[.5,.68,.86],[.62,.76,.7]], merfolk:[[.46,.74,.72]], finned:[[.66,.6,.62]], ape:[[.6,.44,.32],[.5,.48,.5]], bulky:[[.7,.52,.36],[.62,.58,.56],[.8,.66,.46]] };
+const VENOM = [.45,.95,.3];
 const meet = (a, b, k) => { const h = max(k - abs(a - b), 0) / k; return min(a, b) - h * h * k * .25; };
 const egg = (f, y, s, a, b, c) => { const k = len(f / a, y / b, s / c); return k < .01 ? -min(a, b, c) : k * (k - 1) / len(f / a / a, y / b / b, s / c / c); };
 
-// Each body gives its limbs [ax,ay,as, bx,by,bs, r,q], and where a head, a
-// back, a rump and a pair of shoulders are for the rest to be hung on.
+/* The standard bodies. `o` is how stout it is. Heads are drawn a size too
+   large on purpose: at one letter to a cell the head is what gets read.
+   head [f,y,r]  mouth [f,y]  back, rump [f,y]  wing [f,y,s]
+   wound [x,y,z,lean]: where a sword stands clear of everything else. */
 const BODIES = {
-  person: (w, o) => ({ upright:true, head:[3.5,28.5,4], mouth:[7,27], back:[-4,20], rump:[-3.5,14], wing:[-3,23,3], girth:[0,18,6],
-    limbs:[[0,13.5,1.6,0,14,0,4.2*o,4.2*o],[0,14,0,.5,22,1.8,4.8*o,5.6*o],[.5,23,0,3.5,28.5,0,3.2,4],[0,13,3.4,2.2,7.5,5,2.9,2.3],[2.2,7.5,5,-.5,1.8,5,2.3,1.9],[-.5,1.4,5,4,1.1,5.6,1.8,1.5],[.5,23.5,6,.5,18,11,2.9,2.2],[.5,18,11,6.5,14.5,11,2.2,1.7],[6.5,14.5,11,9.5,12.6,10,1.6,.4],[6.5,14.5,11.6,9,13,13,1.4,.35], ...(w.beastly ? [[4,28,0,9,26.8,0,3,1.8]] : [])] }),
-  blob: (w, o) => ({ head:[7,14,6], mouth:[12,10], back:[-3,21], rump:[-11,8], wing:[-2,18,3], girth:[0,10,11], wobble:.9,
+  person: o => ({ upright:true, head:[4,29,4.8], mouth:[8,27], back:[-4,20], rump:[-3.5,14], wing:[-3,23,3], girth:[0,18,6], wound:[-6.5,23,-2,-.3],
+    limbs:[[0,13.5,1.6,0,14,0,4.2*o,4.2*o],[0,14,0,.5,22,1.8,4.8*o,5.6*o],[.5,23,0,4,29,0,3.4,4.8],[0,13,3.6,2.2,7.5,5.4,2.9,2.3],[2.2,7.5,5.4,-.5,1.8,5.4,2.3,1.9],[-.5,1.4,5.4,4.6,1.2,6.2,1.9,1.5],[.5,23.5,6.4,.5,18,12,2.9,2.2],[.5,18,12,6.5,14.5,12,2.2,1.9],[6.5,14.5,11,9.5,12,10.4,1.5,.4],[6.5,14.5,12.6,9.4,12.4,14,1.5,.4]] }),
+  ape: o => ({ upright:true, head:[7,24,5], mouth:[11.5,22], back:[-4,21], rump:[-5,9], wing:[-2,21,4], girth:[0,16,7], wound:[-6,23,-3,-.3],
+    limbs:[[-4,10,0,1,18,1.6,6*o,6.8*o],[1,20,2,7,24,0,5,4.8],[7,22.6,0,10.4,21.6,0,3.4,2.6],[2,21,7.5,5,12,13,3.4,2.7],[5,12,13,9,2.2,12,2.7,2.5],[9,1.8,12,12.4,1.4,12,2,1.5],[-4,9,4,1,6,8,3.4,2.7],[1,6,8,-1,1.6,8,2.6,2],[-1,1.6,8,4,1.2,9,2,1.4]] }),
+  blob: o => ({ head:[7,14,6], mouth:[12,10], back:[-3,21], rump:[-11,8], wing:[-2,18,3], girth:[0,10,11], wobble:.7, wound:[-5,20,0,-.24],
     limbs:[[-5,7,0,5,7,0,9.5*o,9*o],[-3,13,1,5,15,0,8*o,6.5*o],[-9,3.5,4,9,3.5,5,4.5,3.6],[0,20,2,1,21,0,3,2.4],[10,5,0,14,2.4,2,4,2.4]] }),
-  beast: (w, o) => ({ head:[12,22,4], mouth:[16,20], back:[-1,21], rump:[-9,16], wing:[2,19,3], girth:[0,15,6.4],
-    limbs:[[-6,15,0,6,16.5,0,5.6*o,6.2*o],[7,18,0,12,22,0,4.2,3.8],[12,22,0,16.4,20.2,0,3.2,2],[6.5,14,4,7.5,7,5,3.2,2.1],[7.5,7,5,7,1.5,5,2.1,1.9],[-6.5,14,4,-8.5,7.5,5,3.4,2.1],[-8.5,7.5,5,-6.5,1.5,5,2.1,1.9],[7,1.2,5,9.4,1,5.2,1.6,1.1],[-6.5,1.2,5,-4,1,5.2,1.6,1.1],[10.6,25,2.4,9.4,28,3.2,1.2,.4]] }),
-  lizard: (w, o) => ({ head:[11,9.6,3.6], mouth:[16,8.4], back:[0,13], rump:[-8,8], wing:[3,12,3], girth:[0,8,5], tail:[[-8,8,0,-13,5,0,3.4,2],[-13,5,0,-17,2.2,0,2,.6]],
-    limbs:[[-6,8,0,5,8.4,0,4.6*o,4.8*o],[6,8.6,0,11,9.6,0,3.8,3.5],[11,9.4,0,16,8.2,0,3,1.8],[5,7.6,3,7,7,8.5,2.1,1.7],[7,7,8.5,8.5,1.4,9.5,1.7,1.4],[-5,7.4,3,-6,7,8.5,2.3,1.8],[-6,7,8.5,-7.5,1.4,9.5,1.8,1.4],[8.5,1,9.5,11,.9,10.4,1.1,.5],[-7.5,1,9.5,-5,.9,10.4,1.1,.5]] }),
-  longneck: (w, o) => ({ head:[14.5,30.5,2.6], mouth:[18,29.4], back:[-2,19], rump:[-8,13.5], wing:[1,17,3], girth:[-1,13,6.4], tail:[[-8,13.5,0,-14,10,0,3.6,2],[-14,10,0,-19,10.5,0,2,.6]],
-    limbs:[[-6,13.5,0,4,14,0,6*o,6*o],[5,15,0,9,22,0,4.2,2.9],[9,22,0,11.5,29.5,0,2.9,2.1],[11.5,29.5,0,14.5,30.5,0,2.1,2.5],[14.5,30.3,0,17.8,29.4,0,2.3,1.5],[4.5,11,4,5,1.6,4.4,2.9,2.5],[-6.5,11,4,-6.5,1.6,4.4,3.1,2.6]] }),
-  elephant: (w, o) => ({ head:[10.5,22.5,5.2], mouth:[15,20], back:[-3,25], rump:[-10,17], wing:[-1,22,3], girth:[-2,16,7.6], trunk:true, tail:[[-10,18,0,-13,10,0,1,.8]],
-    limbs:[[-5,16.5,0,4,17,0,7.4*o,7.4*o],[6,19.5,0,10.5,22.5,0,5.4,5],[4.6,11,4.4,5,1.8,4.6,3.2,2.9],[-7,11,4.4,-7,1.8,4.6,3.2,2.9]],
-    more:[['flesh', (f, y, s) => max(len(f - 7.6, (y - 21.5) * .85) - 5.6, abs(s - 5.4 - max(0, 8.6 - f) * .35) - .6) * .85]], horns:[[13,18.6,2.6,18.5,17.6,3.4,1.1,.35]] }),
-  theropod: (w, o) => ({ head:[9.5,27,4], mouth:[15.5,25], back:[-1,22], rump:[-6,16.5], wing:[1,21,3], girth:[0,17.5,5.2], tail:[[-6,16.5,0,-12.5,17.5,0,4,2.4],[-12.5,17.5,0,-18.5,21,0,2.4,.6]],
-    limbs:[[-4,16.5,0,3.4,19,0,5.2*o,5*o],[4,20,0,8.6,26.4,0,4,3.4],[8.6,27,0,15.4,25.8,0,3.7,2.1],[9.5,24.4,0,14.2,22.6,0,2,1.1],[-2,15,3.6,2,9.4,5,4,2.6],[2,9.4,5,-2.4,5,5,2.4,1.5],[-2.4,5,5,.6,1.4,5,1.5,1.5],[.6,1.1,5,5,.9,6.2,1.3,.6],[.6,1.1,5,5,.9,4,1.3,.6],[5,17.6,4,8.2,14.6,4.6,1.3,.9],[8.2,14.6,4.6,10,15.4,4.6,.8,.3]], jaws:true }),
-  beetle: (w, o) => ({ head:[11,9.5,3.2], mouth:[14,8], back:[-3,17], rump:[-11,8], wing:[1,14,2.6], girth:[-3,9.5,6], cased:true,
-    limbs:[[5,9.2,0,7,9.2,0,5,4.4],[10,9.4,0,11.6,9.2,0,3.2,2.8], ...[[7,10.5],[0,0],[-6,-10]].flatMap(([a, b]) => [[a,8,4,b * 1.05,12.6,10.6,1.5,1.1],[b * 1.05,12.6,10.6,b * 1.2,.8,14,1.1,.6]]), ...(w.snout ? [[12.6,9.2,0,16,7.6,0,1.7,1],[16,7.6,0,17.8,3.6,0,1,.8]] : [])],
-    more:[['case', (f, y, s) => max(egg(f + 3, y - 9, s, 10 * o, 8 * o, 7.4 * o), 6 - y) ]] }),
-  scorpion: (w, o) => ({ head:[8.5,8,3], mouth:[11.5,7], back:[-2,11.5], rump:[-9,7.6], wing:[0,11,2.6], girth:[-1,7.6,4.6], stung:true, tail:[[-8,7.6,0,-14,11,0,3,2.6],[-14,11,0,-15.5,18.5,0,2.6,2.3],[-15.5,18.5,0,-11.5,25,0,2.3,2],[-11.5,25,0,-5,27,0,2,2.2],[-5,27,0,-.6,23.4,0,1.7,.3]],
-    limbs:[[-7,7.4,0,6,7.8,0,4.4*o,4.6*o],[6,7.6,3,10,9.4,9,1.7,1.5],[10,9.4,9,14.5,9,8,1.8,2.9],[15,9.6,8.6,19,9.4,9.4,1.8,.4],[15,9,7,18.6,8.6,5.4,1.4,.4], ...[[4,6],[0,1],[-4,-5],[-7,-10]].flatMap(([a, b]) => [[a,7,3.4,b,10.4,9.4,1.2,.9],[b,10.4,9.4,b * 1.2,.7,12.6,.9,.5]])] }),
-  spider: (w, o) => ({ head:[7.5,11.5,3.2], mouth:[10.4,9.5], back:[-6,20], rump:[-13,11], wing:[0,14,2.6], girth:[-6,12.5,6],
-    limbs:[[2,11,0,6.5,11.4,0,3.8,3.4],[-7,13,0,-5,13,0,7*o,6.6*o], ...[[5,15],[2.6,5.5],[0,-4],[-2,-13]].flatMap(([a, b]) => [[a,11.5,3,b * .62,22,9.5,1.4,1.1],[b * .62,22,9.5,b,.8,14,1.1,.5]]),[9.4,10,1.2,10.8,6.8,1,.9,.3]] }),
-  snail: (w, o) => ({ head:[12.5,14,2.9], mouth:[15.2,12.4], back:[-3,12], rump:[-12,2.5], wing:[4,10,2.6], girth:[0,5,4], shell:'spiral', stalks:true,
-    limbs:[[-13,1.8,0,-4,3.4,0,1.2,3.6],[-4,3.2,0,7,3.6,0,3.8*o,4*o],[7,4.4,0,12.5,13.6,0,3.6,2.8]] }),
-  worm: (w, o) => ({ head:[8.5,27,3.6], mouth:[12.4,25.4], back:[-3,17], rump:[-14,4], wing:[1,20,2.6], girth:[0,5,4], jaws:true,
-    limbs:[[-15,1.4,0,-9,3.4,0,.8,3],[-9,3.4,0,-2,3.8,7,3*o,3.7*o],[-2,3.8,7,8,4,5,3.7*o,4*o],[8,4,5,9,6,0,4,4],[9,6,0,-1,11.5,0,4,3.8],[-1,11.5,0,0,21,0,3.8,3.4],[0,21,0,7.6,27,0,3.4,3.2],[7.6,27.2,0,12.4,25.6,0,3.3,2]] }) };
-const SHAPES = [[/humanoid|giant\b|giantess|cyclops|ettin|minotaur|titan|colossus|\b(wo)?man\b|\bmen\b|goblin|\belf|troll|ogre|troglodyte|human|demon of/,'person'],[/blob/,'blob'],[/dimetrodon/,'sail'],[/sauropod|giraffe|camel|llama|alpaca/,'longneck'],[/elephant|mammoth|rhinoceros|hippo/,'elephant'],[/theropod|kangaroo|bird|ostrich|emu|chicken|fowl|owl|eagle|raven|penguin|\broc\b|wallaby/,'theropod'],[/weevil/,'weevil'],[/scorpion/,'scorpion'],[/crab|lobster/,'crab'],[/spider|mite|tick\b|harvestman/,'spider'],[/snail|slug|nautilus/,'snail'],[/snake|serpent|worm|leech|eel\b|millipede|centipede|caterpillar|maggot|larva|hydra/,'worm'],[/beetle|insect|ant\b|louse|flea|fly\b|wasp|bee\b|moth|butterfly|mantis|cricket|grasshopper|cockroach|termite|mosquito|cicada|bug\b/,'beetle'],[/lizard|gecko|skink|iguana|chameleon|newt|salamander|olm|crocod|alligator|toad|frog|turtle|tortoise|dragon|monitor|ankylosaur|stegosaur/,'lizard'],[/./,'beast']];
+  bulky: (o, w) => w.neck ? { head:[14.5,30,3.5], mouth:[19,28.6], back:[-3,20], rump:[-8,13.5], wing:[0,17,3], girth:[-1,13,6.4], wound:[-6,18,0,-.24], tail:[[-8,13.5,0,-14,10,0,3.6,2],[-14,10,0,-19,10.5,0,2,.6]],
+    limbs:[[-6,13.5,0,4,14,0,6.2*o,6.2*o],[5,15,0,9,22,0,4.4,3],[9,22,0,11.5,29,0,3,2.4],[11.5,29.4,0,14.5,30,0,2.4,3.4],[14.5,29.6,0,18.6,28.6,0,2.9,2],[4.5,11,4.4,5,1.6,5,2.9,2.5],[-6.5,11,4.4,-6.5,1.6,5,3.1,2.6]] }
+    : { head:[12.6,22,5], mouth:[18,19.6], back:[-2,21.5], rump:[-9,16], wing:[1,20,3], girth:[-1,15,6.4], wound:[-6,20,0,-.24], tail:[[-10,17,0,-14,11,0,1.5,.9]],
+    limbs:[[-6,15,0,5,16,0,6.4*o,6.8*o],[7,18,0,12.4,22,0,5,4.6],[12.6,21.4,0,17.6,19.8,0,3.9,2.7],[6,13,4.4,6.6,7,5.4,3.4,2.3],[6.6,7,5.4,6,1.6,5.4,2.3,2.2],[-7,13,4.4,-9,7.5,5.4,3.8,2.4],[-9,7.5,5.4,-7.4,1.6,5.4,2.3,2.2]] },
+  slinky: o => ({ head:[12.5,11.6,4.6], mouth:[19,9.6], back:[-1,14], rump:[-8,9], wing:[2,13,3], girth:[-1,9.4,5.4], wound:[-9,11,0,-.3], tail:[[-8,9,0,-14,5.4,0,3.8,2.4],[-14,5.4,0,-20,3.6,0,2.4,.6]],
+    limbs:[[-7,9,0,5,9.6,0,5*o,5.2*o],[6,10,0,12.5,11.6,0,4.4,4.4],[12.6,11,0,18.6,9.6,0,3.7,2.3],[6,8.4,3,8,7.6,9,2.4,1.9],[8,7.6,9,9.6,1.5,10,1.9,1.6],[-6,8.4,3,-7,7.6,9,2.6,2],[-7,7.6,9,-8.6,1.5,10,2,1.6],[9.6,1.1,10,13,1,11,1.4,.6],[-8.6,1.1,10,-5.4,1,11,1.4,.6]] }),
+  dinosaur: o => ({ head:[10.5,27.4,5], mouth:[17.6,25.4], back:[-1,22], rump:[-6,16.5], wing:[1,21,3], girth:[-1,17.5,5.4], teeth:true, wound:[-5,20,0,-.3], tail:[[-6,16.5,0,-13,17.5,0,4.2,2.6],[-13,17.5,0,-19.5,21,0,2.6,.6]],
+    limbs:[[-4,16.5,0,3.4,19,0,5.4*o,5.2*o],[4,20,0,9.6,27,0,4.2,4.2],[10,27.6,0,17.4,26.2,0,4.4,2.6],[10,24.6,0,16,22.4,0,2.4,1.3],[-2,15,3.8,2.4,9.4,5.4,4.2,2.7],[2.4,9.4,5.4,-2.4,5,5.4,2.5,1.6],[-2.4,5,5.4,.6,1.5,5.4,1.6,1.6],[.6,1.2,5.4,5.6,1,6.8,1.4,.6],[.6,1.2,5.4,5.6,1,4.2,1.4,.6],[5,17.6,4.2,8.8,14,5,1.5,1],[8.8,14,5,11,15.2,5,1,.3]] }),
+  bird: (o, w) => ({ head:[w.neck ? 10 : 9, w.neck ? 31 : 27,4.4], mouth:[w.neck ? 14 : 13, w.neck ? 30 : 26], back:[-3,19], rump:[-8,14], wing:[-1,19,4], girth:[0,16,6], beaked:true, wound:[-6,18,0,-.3], tail:[[-7,14,0,-15,12,2.6,2.6,1.2],[-7,14,0,-15,14,0,2.6,1.2]],
+    limbs:[[-5,14.5,0,3,17.5,0,5.2*o,5.8*o],[4,19.6,0,w.neck ? 8 : 8.6,w.neck ? 30 : 26.4,0,w.neck ? 2.8 : 4,w.neck ? 2.4 : 4.2],[-.5,11,2.6,1,6,3.4,2.2,1],[1,6,3.4,0,1.4,3.4,1,1],[0,1,3.4,4.6,.8,5,.9,.5],[0,1,3.4,5,.8,2.4,.9,.5],[0,1,3.4,-3,.8,3.4,.9,.5]] }),
+  fish: o => ({ head:[11,15,5], mouth:[17.4,14], back:[0,22], rump:[-11,15], wing:[2,18,4], girth:[0,15,6], teeth:true, wound:[-6,19,0,-.24], perch:true,
+    limbs:[[-9,15,0,-1,15.4,0,3,6*o],[-1,15.4,0,8,15,0,6.6*o,5.4],[8,15,0,16,14.4,0,5.2,2.6]], fins:[[-13,15,9.5,-1],[0,22,7,1]], tail:[] }),
+  merfolk: o => ({ upright:true, head:[4,30,4.6], mouth:[7.8,28.4], back:[-4,21], rump:[-3,12], wing:[-3,24,3], girth:[0,20,5.4], finfolk:true, wound:[-6.5,24,-2,-.3], tail:[],
+    limbs:[[0,15,0,.5,22.6,1.6,4.8*o,5.2*o],[.5,24,0,4,30,0,3.2,4.6],[0,15,0,-1,8,0,4.8,4.6],[-1,8,0,6,3.4,3,4.6,3.8],[6,3.4,3,3,3,10,3.8,2.6],[3,3,10,-4,6.4,13,2.4,1.2],[-4,6.4,13,-6,12,16,1.4,.6],[-4,6.4,13,-3,8,19,1.4,.6],[.5,24,6,.5,18.6,11.4,2.6,2],[.5,18.6,11.4,6,16,11.4,2,1.5]] }),
+  finned: o => ({ head:[11.5,21,5], mouth:[16.4,18.6], back:[1,20], rump:[-12,4.6], wing:[1,17,4], girth:[3,11,7], wound:[-5,13,0,-.24], tail:[[-13,3,0,-19,2,5,2.6,1]],
+    limbs:[[-12,4.4,0,-2,7.4,0,3,6.6*o],[-2,7.4,0,6,12,0,6.8*o,7*o],[6,13,0,11.4,20.6,0,6.2,4.8],[11.5,19.6,0,15.6,18.4,0,4,3],[6,8,6,8,2,12,3,2.2],[8,1.8,12,12,1,15,2.2,1]] }),
+  snake: (o, w) => ({ head:[9.5,28,4.4], mouth:[15,25.6], back:[-3,17], rump:[-14,4], wing:[0,20,2.6], girth:[0,5,4], teeth:true, wound:[-7,8,0,-.3], tail:[],
+    limbs:[[-16,1.4,0,-9,3.4,0,.8,3.2],[-9,3.4,0,-2,4,7,3.2*o,4*o],[-2,4,7,8,4.2,5,4*o,4.4*o],[8,4.2,5,9,6.4,0,4.4,4.4],[9,6.4,0,-1,12,0,4.4,4],[-1,12,0,0,21,0,4,3.6],[0,21,0,8.4,28,0,3.6,4],[9,28,0,14.6,26,0,4.2,2.5]] }),
+  worm: (o, w) => ({ head:[13,16,4], mouth:[16.6,14.6], back:[-3,12], rump:[-13,3.6], wing:[2,10,2.6], girth:[-2,6,5], rings:true, wound:[-8,8,0,-.3], tail:[],
+    limbs:[[-16,2,0,-8,4.4,0,1.2,4.2],[-8,4.4,0,5,5,0,4.8*o,5*o],[5,5.4,0,13,15.4,0,4.6,3.9]] }),
+  insect: (o, w) => ({ head:[12.5,11.4,4.6], mouth:[16.4,9.4], back:[-3,17], rump:[-11,9], wing:[1,16,2.6], girth:[-3,10,6], feelers:true, wound:[-9,15,0,-.3], tail:[],
+    limbs:[[5,10.4,0,7.6,10.6,0,5.2,4.8],[11.6,11,0,13,11,0,4.4,4], ...[[7,11.5],[0,0],[-6,-11]].flatMap(([a, b]) => [[a,8.4,4,b,14,11,1.7,1.3],[b,14,11,b * 1.2,1,14.6,1.3,.7]])],
+    more:[['case', (f, y, s) => max(egg(f + 4, y - 9.6, s, 10 * o, 8 * o, 7.6 * o), 5.4 - y)]] }),
+  spider: o => ({ head:[8.5,12.4,4.4], mouth:[12,10], back:[-7,21], rump:[-14,12], wing:[0,16,2.6], girth:[-7,13.4,7], fangs:true, many:true, wound:[-9,20,0,-.24], tail:[],
+    limbs:[[2,12,0,8,12.4,0,4.4,4.2],[-8,13.6,0,-6,13.6,0,7.8*o,7.2*o], ...[[5,16],[2.6,6],[0,-5],[-2,-15]].flatMap(([a, b]) => [[a,12,3,b * .62,24,9.5,1.6,1.3],[b * .62,24,9.5,b,1,14.6,1.3,.6]])] }),
+  scorpion: o => ({ head:[8.5,9,3.8], mouth:[12,7.6], back:[-2,12.5], rump:[-9,8], wing:[0,12,2.6], girth:[-1,8,5], stung:true, wound:[-1,11,0,-.24], tail:[[-8,8,0,-14.5,11.5,0,3.4,3],[-14.5,11.5,0,-16,20,0,3,2.7],[-16,20,0,-11.5,27,0,2.7,2.5],[-11.5,27,0,-4.4,29,0,2.5,2.9],[-4.4,29,0,1.4,24,0,2,.3]],
+    limbs:[[-7,7.8,0,6,8.4,0,4.8*o,5*o],[6,8.6,0,9,9,0,4,3.6],[6,8,3,10,10,9.4,1.9,1.7],[10,10,9.4,14.6,9.6,8.4,2,3.6],[15,10.6,9.4,20.4,10,10.6,2.1,.5],[15,9.4,7.2,20,9,5.6,1.8,.5], ...[[4,6],[0,1],[-4,-5]].flatMap(([a, b]) => [[a,7.4,3.4,b,11,9.8,1.4,1.1],[b,11,9.8,b * 1.2,1,13,1.1,.6]])] }),
+  crab: o => ({ upright:true, head:[6.5,13.4,3.4], mouth:[9.5,11], back:[-1,17], rump:[-7,11], wing:[-3,16,4], girth:[0,12,9], stalked:true, wound:[-6,16,-2,-.3], tail:[],
+    limbs:[[3,11.6,8,8,15,13.4,2.2,2],[8,15,13.4,10,21,12,2.4,3.6],[10,23,13.2,9,28.6,13.8,2.2,.5],[10,23,10.6,9,28,8.6,1.9,.5], ...[[2,5],[-1,-1],[-4,-7]].flatMap(([a, b]) => [[a,10.6,7,b,13.4,15,1.6,1.3],[b,13.4,15,b * 1.2,1,18.4,1.3,.6]])],
+    more:[['case', (f, y, s) => max(egg(f, y - 12, s, 7.4 * o, 5.6 * o, 11.4 * o), 8 - y)]] }) };
 
-const HIDE = { sail:[.56,.68,.36], beetle:[.4,.46,.62], elephant:[.6,.56,.56], lizard:[.5,.68,.4], worm:[.8,.55,.5], spider:[.48,.38,.44], scorpion:[.62,.44,.28] };
-
-// What the words ask for.
-function bodyOf(b) { const said = b.description.toLowerCase(), what = said.split('.')[0], t = said || b.species, find = r => (r.exec(said) || [])[1];
-  if (b.unseen) return null;
-  const kind = SHAPES.find(([r]) => r.test(what || t))[1], stuff = STUFF.find(([r]) => r.test(find(/composed of ([a-z ]+)/) || '-')), solid = find(/composed of ([a-z ]+)/), skin = find(/its ([a-z ]*?)(?:feathers|hair|fur|scales|skin|exoskeleton)/) || '';
-  const number = r => { const m = r.exec(said); return m ? MANY[m[1]] || 1 : 0; };
-  return { kind, stuff:stuff?.[1], tint:stuff?.[2] || (solid && MATTER.find(([r]) => r.test(solid))?.[1]) || HUES.find(([r]) => r.test(skin))?.[1] || (/olm/.test(t) ? [.9,.76,.74] : /giant/.test(t) ? [.85,.64,.5] : HIDE[kind] || [.66,.56,.42]),
-    coat:/feather/.test(said) ? 'feather' : /hair|fur\b/.test(said) ? 'hair' : /scal[ey]/.test(said) ? 'scale' : '', beastly:/twisted into/.test(said) || /olm|rodent|lizard/.test(t) && !said, snout:kind === 'weevil',
-    girth:/emaciated|gaunt|skeletal|slender/.test(said) ? .76 : /bloated|obese|rotund|fat/.test(said) ? 1.2 : 1, ribs:/external ribs/.test(said), tails:number(/(one|two|three|four|a) (?:[a-z]+,? )*?tails?\b/), longtail:/long[a-z, ]*tail/.test(said), horns:number(/(one|two|three|four|a) (?:[a-z]+,? )*?horns?\b/) || (/minotaur/.test(t) ? 2 : 0), longhorn:/long[a-z, ]*horn/.test(said),
-    wings:/wings/.test(said), shell:find(/(spiral|broad|round|knobby|[a-z]+) shell/), trunk:/trunk/.test(said), curl:/curling trunk/.test(said), jaws:/mandible/.test(said), feelers:/antennae/.test(said), eyes:/eyeless/.test(said) ? 0 : /one-eyed|cyclops/.test(t) ? 1 : /three-eyed/.test(said) ? 3 : 2, glow:HUES.find(([r]) => r.test(find(/eyes glow ([a-z ]+)/) || '-'))?.[1],
-    webs:/webs/.test(said), sting:/sting/.test(said), fumes:/spittle|gas|vapor|dust|secretion|blood|breath/.test(said), spear:/spear|pike/.test(b.role), blade:/sword|axe|mace|hammer|lasher/.test(b.role) }; }
-
-const ELBOW = [[4,0],[7.5,3.2],[8.4,7.4],[5.6,9.6]];
-function sculpt(w) { const shape = { sail:'lizard', weevil:'beetle', crab:'scorpion' }[w.kind] || w.kind, B = BODIES[shape](w, w.girth), flesh = [...B.limbs], bone = [...(B.horns || [])], dark = [], more = [...(B.more || [])], [hf, hy, hr] = B.head, [mf, my] = B.mouth, [rf, ry] = B.rump;
-  const sides = n => n === 1 ? [0] : n === 2 ? [2.6] : n === 3 ? [0, 4.4] : [1.8, 5.4];
-  if (w.tails) for (const s of sides(w.tails)) { const end = w.longtail ? [[rf - 6, ry + 2, s * 1.4], [rf - 9, ry + 9, s * 1.8], [rf - 8, ry + 15, s * 2]] : [[rf - 4.4, ry + 1.6, s * 1.3], [rf - 6.6, ry + 5, s * 1.5]]; let at = [rf + 2, ry, s * .6], r = w.longtail ? 2.4 : 2.1; for (const p of end) { flesh.push([...at, ...p, r, r * .7]); at = p; r *= .7; } }
-  else if (w.kind !== 'crab') for (const p of B.tail || []) flesh.push(p); else flesh.push([4,9,6,10,11,12,2,2.4],[10,11,12,15,11,9,2.6,3.4]);
-  if (w.sting && !B.stung) bone.push([rf - (w.tails ? 0 : 1), ry + 1, 0, rf - 6, ry + 8, 0, 1.6, 1.1], [rf - 6, ry + 8, 0, rf - 3, ry + 14, 0, 1.2, .25]);
-  for (const s of w.horns ? sides(w.horns).map(s => min(s, hr * .7)) : []) { const L = w.longhorn ? 8.5 : 4.4; bone.push([hf, hy + hr * .6, s, hf + L * .35, hy + hr * .6 + L, s * 1.9, 1.15, .25]); }
-  if (w.trunk || B.trunk) { let at = [mf - 1.6, my + 1], r = 2.1; for (const [a, b] of w.trunk && !w.curl ? [[2.4, -2], [3, -5]] : w.curl ? [[4.5, -2], [6.5, -6.5], [4, -9.5], [.8, -7.4], [2.4, -5]] : [[1.6, -5], [2.2, -11], [5, -14.5], [7.4, -13]]) { const p = [mf + a * .8, my + b]; flesh.push([at[0], at[1], 0, p[0], p[1], 0, r, r * .84]); at = p; r *= .84; } }
-  if (w.jaws) bone.push([mf - 1, my, 2, mf + 3.6, my - .6, 4.2, 1.2, 1], [mf + 3.6, my - .6, 4.2, mf + 6.4, my - 1.4, .9, 1, .3]);
-  if (w.feelers || shape === 'beetle') { bone.push([hf + 1, hy + hr * .6, 1.2, hf + 5, hy + hr + 6, 4.6, .6, .4]); if (w.feelers) more.push(['bone', (f, y, s) => max(len(f - hf - 5.4, y - hy - hr - 6.5) - 3.6, abs(s - 4.8) - .5, hy + hr + 5 - y + (f - hf - 5) * .3)]); }
-  if (B.stalks) bone.push([hf, hy + 1.6, 1.4, hf + 1.6, hy + 6.4, 2.8, .8, .8], [hf + 1.6, hy + 6.8, 2.8, hf + 1.7, hy + 7, 2.8, 1.3, 1.3]);
-  if (shape === 'theropod' || shape === 'worm' || shape === 'lizard' && !w.beastly) for (const a of [0, 1.7, 3.4]) bone.push([mf - 4.6 + a, my + .6, 1.8 - a * .2, mf - 4.4 + a, my - 1.6, 1.7 - a * .2, .5, .15]);
-  if (w.beastly) bone.push([mf + .6, my - .4, .8, mf + .9, my - 2.6, .8, .5, .15]);
-  if (w.ribs) more.push(['bone', (f, y, s) => { const u = f + 1 - 2.9 * max(-2, min(2, round((f + 1) / 2.9))); return (len(u, len(y - B.girth[1], s) - B.girth[2] * w.girth - .3) - .75) * .9; }]);
-  if (w.kind === 'sail') more.push(['sail', (f, y, s) => { const a = (f + 1) / 10.5, top = 13 + 15.5 * Math.sqrt(max(0, 1 - a * a)) + .9 * abs(sin(f * 1.15)); return max(abs(s) - .75 + .3 * abs(cos(f * 1.15)), (y - top) * .55, 9 - y, (abs(a) - 1) * 8); }]);
-  if (w.wings) { const [a, b, c] = B.wing; more.push(['wing', (f, y, s) => { const u = a - f, v = y - b, q = atan2(v, u), r = len(u, v); return max((r - 16 + 2.6 * abs(sin(q * 4.5))) * .8, abs(s - c - r * .42) * .9 - .45, (-.25 - q) * r, (q - 1.95) * r) * .85; }]); }
-  const shell = w.shell || B.shell; if (shell) { const [a, b] = B.upright ? [B.back[0] - 1, 19] : [B.back[0], B.back[1] - 1]; more.push(['shell', shell === 'spiral' ? (f, y, s) => { const u = f - a, v = y - b - 4, r = len(u, v), q = atan2(v, u); return (len(r, s * 1.25) - 9.4 + 1.1 * abs(sin(q * .5 + r * .72)) ) * .7; } : B.upright ? (f, y, s) => max(egg(f - a, y - b, s, 5.5, 9, 8.5), f - a - 1) : (f, y, s) => max(egg(f - a, y - b + 2, s, shell === 'broad' ? 13 : 10.5, 8.5, shell === 'broad' ? 11.5 : 9) + .3 * abs(sin(f * .8) * sin(s * .8)), b - 3 - y)]); }
-  if (w.spear) more.push(['wood', (f, y, s, raw) => limb(f, y, raw, 7, 0, 11, 7, 30, 11, .75)], ['iron', (f, y, s, raw) => limb(f, y, raw, 7, 30, 11, 7, 37, 11, 1.7, .2)]);
-  if (w.webs) for (const [a, b, c, d, e, g] of [[hf, hy + hr, 0, 18, 0, 10], [B.back[0], B.back[1] + (w.kind === 'sail' ? 12 : 0), 0, -18, 0, 10], [B.back[0] + 4, B.back[1] + 2, 1, 6, 0, 10.5], [rf, ry, 1, -8, 0, 10.5]]) more.push(['web', (f, y, s) => limb(f, y, s, a, b, c, d, e, g, .34)]);
-  const eyes = []; { const a = hr * .62, out = .55; if (w.eyes % 2) eyes.push([hf + hr * .78 + out, hy + hr * .68, 0]); if (w.eyes > 1) for (const s of [-1, 1]) eyes.push(B.stalks ? [hf + 3.2, hy + 7, s * 3] : [hf + hr * .62 + out, hy + hr * .42, s * (a + .5)]); }
-  const rough = w.stuff === 'flame' ? (f, y, s) => .8 * sin(f * .9 + s * .7) * sin(y * .55 - f * .3) : w.stuff || B.wobble ? (f, y, s) => .55 * sin(y * .8 + f * .35) * sin(f * .5 + s * .6) : w.coat === 'hair' ? (f, y, s) => .4 * sin(f * 2.1 + y * .7 + s) : w.coat === 'feather' ? (f, y, s) => .4 * abs(sin(y * 1.1 + f * .4)) : () => 0;
+function sculpt(w) {
+  // A centaur is a person from the shoulders of a beast up.
+  const stout = { thin:.78, fat:1.2 }[w.girth] || 1, B = BODIES[w.body](w.trunk === 'long' ? stout * 1.22 : stout, w); if (w.rider) Object.assign(B, { limbs:B.limbs.filter(p => p[3] < 12), head:[10.4,35,4.4], mouth:[14,33.4] }); const flesh = B.limbs.map(p => [...p]), bone = [], more = [...(B.more || [])], [hf, hy, hr] = B.head, [mf, my] = B.mouth, [rf, ry] = B.rump, top = hy + hr * .7;
+  const spare = [], kind = w.rider ? 'person' : w.head || w.body, sides = n => n === 1 ? [0] : n === 2 ? [2.8] : n === 3 ? [0, 4.6] : [1.8, 5.6], chain = (list, points, r, k) => points.reduce((at, p) => { list.push([...at, ...p, r, r * k]); r *= k; return p; });
+  // Tails: as many as were said, else the body's own.
+  if (w.tails) for (const s of sides(w.tails)) chain(flesh, w.tailsize === 'long' ? [[rf + 2, ry, s * .6],[rf - 6, ry + 2, s * 1.4],[rf - 9.4, ry + 9, s * 1.8],[rf - 8, ry + 16, s * 2]] : [[rf + 2, ry, s * .6],[rf - 4.6, ry + 1.6, s * 1.3],[rf - 7, ry + 5.4, s * 1.6]], 2.6, .72);
+  else if (B.tail) flesh.push(...B.tail); else if (w.head && /slinky|dinosaur|bulky|scorpion|snake/.test(w.head)) chain(flesh, [[rf, ry, 0],[-9, 8, 0],[-13, 3, 0]], 2.4, .66);
+  if (w.tail === 'fan') more.push(['wing', (f, y, s) => max(len((f - rf + 5) * .5, y - ry - 6, s) - 10, abs(f - rf + 5 + (y - ry) * .3) - .8, ry - 3 - y) * .8]);
+  // A person with another creature's head.
+  if (w.head) { if (/slinky|dinosaur|snake|bulky|fish|worm/.test(kind)) flesh.push([hf, hy - .6, 0, hf + (kind === 'bulky' ? 6 : 8), hy - 2.6, 0, 3.6, 2]); if (/insect|spider|crab|scorpion/.test(kind)) flesh.push([hf + 2, hy + 1.6, 3.4, hf + 2.4, hy + 1.6, 3.6, 2.4, 2.4]); }
+  const reach = w.head && /slinky|dinosaur|snake|bulky|fish|worm/.test(kind) ? hf + 8 : mf, jaw = w.head ? hy - 3.4 : my;
+  if (B.teeth || w.head && /slinky|dinosaur|snake|fish/.test(kind)) for (const a of [0, 1.9, 3.8]) bone.push([reach - 4.8 + a, jaw + 1, 2 - a * .3, reach - 4.6 + a, jaw - 1.8, 1.9 - a * .3, .75, .2]);
+  if (B.beaked && w.wings !== 'skin' || kind === 'bird' || w.beak) bone.push([hf + hr * .5, hy - .4, 0, hf + hr + 5, hy - 2.6, 0, 2.4, .3]);
+  if (B.fangs || kind === 'spider') bone.push([reach - 1.4, jaw + .6, 1.5, reach - .4, jaw - 4, 1.2, 1.1, .3]);
+  // Two heads sit side by side. More are a fan of necks around the first.
+  const apart = w.heads === 2 ? hr + .7 : 0; if (apart) for (const p of flesh) { if (p[3] === hf && p[4] === hy) { p[2] = 2; p[5] = apart; } else if (p[0] === hf && abs(p[1] - hy) < 1) p[2] = p[5] = apart; }
+  if (w.heads > 2) for (const [a, b, c] of w.heads === 3 ? [[1,-7,9]] : [[-9,6,5.5],[3,-12,8],[-17,-2,9]].slice(0, (w.heads - 1) >> 1)) { const root = w.heads === 3 ? [hf - 8, hy - 6, 3] : [hf - 9, hy - 16, 1]; flesh.push([...root, hf + a - 3, hy + b - 2, c * .9, 3, 2.2], [hf + a - 3, hy + b - 2, c * .9, hf + a, hy + b, c, 2.2, 3.4], [hf + a, hy + b - .4, c, hf + a + 5.8, hy + b - 2, c * 1.08, 3.2, 1.8]); for (const q of [-1, 1]) spare.push([hf + a + 1.4, hy + b + 1.8, q * (c + 2.6)]); }
+  for (const s of w.horns ? sides(w.horns).map(s => min(s, hr * .75)) : []) { const L = w.hornsize === 'long' ? 9.5 : 5.6; bone.push([hf, top - .6, s, hf + L * .4, top + L, s * 2, 1.5, .3]); }
+  if (w.antlers) for (const [a, b, c, d] of [[0,0,8,5],[4,2.6,9,10],[2.4,1.6,10,1]]) bone.push([hf - 1 + a * .1, top + a, 1.6 + b, hf + (d > 8 ? -3 : 1), top + c, 1.6 + d, .9, .4]);
+  if (w.ears || kind === 'bulky' && w.trunk !== 'long' || kind === 'ape') { const L = w.ears ? 6 : 2.6; flesh.push([hf - 1, top - 1, hr * .6, hf - 2.4, top + L, hr * .9, 1.6, .7]); }
+  if (w.trunk === 'long') more.push(['wing', (f, y, s) => max(len(f - hf + 4, (y - hy) * .85) - 6.4, abs(s - hr - max(0, hf - 3 - f) * .35) - .7) * .85]);
+  if (w.trunk) chain(flesh, (w.trunk === 'curled' ? [[-1.6,1],[4.4,-1.6],[6.8,-6.5],[4,-10],[.8,-7.6],[2.6,-5]] : w.trunk === 'long' ? [[-1.6,1],[1.4,-5],[2,-11],[5,-15],[7.6,-13]] : [[-1.6,1],[2.6,-2.4],[3,-6]]).map(([a, b]) => [reach + a, jaw + b, 0]), 2.6, .86);
+  if (w.tusks) bone.push([reach - 2.4, jaw, 2, reach + 1.4, jaw - 3, 2.8, 1.3, 1], [reach + 1.4, jaw - 3, 2.8, reach + 4.6, jaw + .6, 3, 1, .3]);
+  if (w.mandibles) bone.push([reach - 1.4, jaw, 2.2, reach + 3.6, jaw - .4, 4.8, 1.5, 1.3], [reach + 3.6, jaw - .4, 4.8, reach + 7.6, jaw - 1, 1, 1.3, .35]);
+  if (w.proboscis) bone.push([reach - 1, jaw + .4, 0, reach + 6.4, jaw - 4.6, 0, 1.3, .35]);
+  if (w.antennae || B.feelers || kind === 'insect') { bone.push([hf + 1, top - 1, 1.4, hf + 5, top + 6, 4.6, .8, .6]); if (w.antennae) more.push(['bone', (f, y, s) => max(len(f - hf - 5.4, y - top - 7) - 3.4, abs(s - 4.8) - .6, top + 5 - y + (f - hf - 5) * .3)]); }
+  const stalks = B.stalked || w.shell === 'spiral' && w.body === 'worm'; if (stalks) bone.push([hf, top - 1.6, 1.8, hf + 1.6, top + 4, 3, 1, .9], [hf + 1.6, top + 4.6, 3, hf + 1.7, top + 4.8, 3, 1.6, 1.6]);
+  if (w.hood) more.push(['sail', (f, y, s) => max(egg(f - hf + 2.4, y - hy + 4, s, 1.6, 8, 8.4), y - top)]);
+  if (w.tentacles) for (const [a, b] of [[13,4],[8,11],[-4,12],[-12,7]]) chain(flesh, [[a * .4, 5, b * .4],[a * .9, 6.4, b * .9],[a * 1.25, 1.6, b * 1.15],[a * 1.5, 3.4, b * 1.25]], 2.6, .74);
+  if (w.rider) flesh.push([7, 17, 0, 8.6, 28, 1.6, 5, 4.6], [8.6, 28, 0, 10.4, 35, 0, 3, 4.4], [8.6, 28.6, 5, 9, 22.5, 10, 2.6, 2], [9, 22.5, 10, 15, 21.5, 10, 2, 1.5]);
+  if (w.ribs) more.push(['bone', (f, y, s) => { const b = B.girth, u = B.upright ? y - b[1] : f - b[0], v = u - 3.6 * max(-1, min(1, round(u / 3.6))); return (len(v, (B.upright ? len(f - b[0], s) : len(y - b[1], s)) - b[2] * stout - .5) - .95) * .9; }]);
+  if (w.sail) { const [a, b] = B.back, half = 9.4; more.push(['sail', (f, y, s) => { const u = (f - a) / half, high = b - 2 + 14.5 * Math.sqrt(max(0, 1 - u * u)) + 1.1 * abs(sin(f * 1.05)); return max(abs(s) - .9, (y - high) * .55, b - 7 - y, (abs(u) - 1) * 8); }]); }
+  if (w.plates) { const [a, b] = B.back; more.push(['sail', (f, y, s) => { const u = f - a - 5 * max(-2, min(2, round((f - a) / 5))); return max(abs(u) + (y - b) * .7 - 4.4 + abs(f - a) * .12, abs(s) - .9, b - 4 - y) * .7; }]); }
+  if (w.spines) { const [a, b] = B.back; for (const i of [-2, -1, 0, 1]) for (const s of [0, 3.6]) bone.push([a + i * 3.6, b - 2 - s * .5, s, a + i * 4.4 - 2, b + 5.4 - s * .4, s * 1.8, 1, .2]); }
+  if (w.humps) { const [a, b] = B.back; flesh.push([a, b - 2, 0, a - .4, b + 3, 0, 4.4, 2.6]); }
+  if (w.wings) { const [a, b, c] = B.wing, R = w.wings === 'insect' ? 14 : 17, cut = w.wings === 'feather' ? 1.6 : 3.2; more.push(['wing', (f, y, s) => { const u = a - f, v = y - b, q = atan2(v, u), r = len(u, v); return max((r - R + cut * abs(sin(q * (w.wings === 'feather' ? 9 : 4.5)))) * .8, abs(s - c - r * .42) * .9 - .6, (-.15 - q) * r, (q - 1.75) * r) * .85; }]); }
+  if (B.beaked && !w.wings) flesh.push([2, 18.6, 5.4, -9, 14, 6.4, 3, 1]);
+  for (const [a, b, r, d] of B.fins || []) more.push(['sail', d < 0 ? (f, y, s) => max(abs(s) - .9, abs(y - b) - (a + 3 - f) * 1.05, a - 5.4 - f + abs(y - b) * -.25, f - a - 3) * .7 : (f, y, s) => max(abs(s) - .9, (y - b + 2) * .8 - (a + 5 - f) * .7, b - 3 - y, a - 5 - f) * .75]);
+  if (B.perch) more.push(['stone', (f, y, s) => limb(f, y, s, 0, 0, 0, 0, 10, 0, 4.4, 2.4)]);
+  if (w.shell) { const [a, b] = B.upright ? [B.back[0] - 1, B.back[1] - 1] : B.back; more.push(['shell', w.shell === 'spiral' ? (f, y, s) => { const u = f - a, v = y - b - 3, r = len(u, v), q = atan2(v, u); return (len(r, s * 1.25) - 9.6 + 1.2 * abs(sin(q * .5 + r * .72))) * .7; } : B.upright ? (f, y, s) => max(egg(f - a, y - b, s, 5.5, 9, 8.8), f - a - 1) : (f, y, s) => max(egg(f - a, y - b + 2, s, w.shell === 'broad' ? 13 : 10.8, 8.6, w.shell === 'broad' ? 11.6 : 9.4) + .3 * abs(sin(f * .8) * sin(s * .8)), b - 3 - y)]); }
+  if (w.sting && !B.stung) bone.push([rf - 1, ry + 1, 0, rf - 6.4, ry + 8, 0, 2, 1.4], [rf - 6.4, ry + 8, 0, rf - 2.4, ry + 15, 0, 1.6, .25]);
+  if (w.spear) more.push(['wood', (f, y, s, raw) => limb(f, y, raw, 7, 0, 12, 7, 30, 12, .95)], ['iron', (f, y, s, raw) => limb(f, y, raw, 7, 29, 12, 7, 37, 12, 2.2, .2)]);
+  // Webs, on the far side, where they hide nothing.
+  if (w.webs) for (const [a, b, c] of [[hf, top, 18],[B.back[0], B.back[1], -18],[rf, ry, -10],[hf - 6, hy - 6, 7]]) more.push(['web', (f, y, s, raw) => B.upright ? limb(f, y, raw, a * .2, b, 0, -9, 0, c, .42) : limb(f, y, raw, a, b, 0, c, 0, -10, .42)]);
+  const eyes = [], front = [hf + hr * .72, hy + hr * .5]; if (w.eyes % 2) eyes.push([hf + hr * .86, hy + hr * .62, 0]); if (w.eyes > 1) for (const s of [-1, 1]) { eyes.push(stalks ? [hf + 2.6, top + 4.8, s * 3.6] : w.head && /insect|spider|crab|scorpion/.test(kind) ? [hf + 4, hy + 2, s * 5] : [front[0] - (B.upright ? 0 : 1.6), front[1], s * hr * (B.upright ? .5 : .74)]); if (w.eyes > 3 || B.many) eyes.push([front[0] + 1, front[1] - 2, s * hr * .4]); }
+  if (apart) for (const p of eyes.splice(0)) for (const s of [-1, 1]) eyes.push([p[0], p[1], p[2] + s * apart]); eyes.push(...spare);
+  const rough = w.stuffed === 'flame' ? (f, y, s) => .8 * sin(f * .9 + s * .7) * sin(y * .55 - f * .3) : B.rings ? (f, y) => .5 * abs(sin(f * .8 + y * .3)) - .3 : w.stuffed || B.wobble ? (f, y, s) => .5 * sin(y * .8 + f * .35) * sin(f * .5 + s * .6) : w.coat === 'hair' ? (f, y, s) => .35 * sin(f * 2.1 + y * .7 + s) : () => 0;
   const hard = (f, y, s, raw) => { let d = 99, tag = ''; for (const p of bone) { const e = limb(f, y, s, ...p); if (e < d) { d = e; tag = 'bone'; } } for (const [name, at] of more) { const e = at(f, y, s, raw); if (e < d) { d = e; tag = name; } } return [d, tag]; };
-  const soft = (f, y, s) => { let d = 99; for (const p of flesh) d = meet(d, limb(f, y, s, ...p), 2.2); return d - rough(f, y, s); };
-  const high = max(...[...flesh, ...bone].map(p => max(p[1] + p[6], p[4] + (p[7] ?? p[6]))), w.kind === 'sail' ? 29.5 : 0, w.wings ? B.wing[1] + 14 : 0, shell ? B.back[1] + (shell === 'spiral' ? 12 : 6) : 0, w.spear ? 37 : 0);
-  return { high, eyes, mouth:[mf, my], top:B.back, upright:B.upright, hard, soft, frame:B.upright ? (x, z) => [z, x] : (x, z) => [x, z], world:B.upright ? (f, y, s) => [s, y, f] : (f, y, s) => [f, y, s] }; }
+  const soft = (f, y, s) => { let d = 99; for (const p of flesh) d = meet(d, limb(f, y, s, ...p), 1.8); return d - rough(f, y, s); };
+  const high = max(...[...flesh, ...bone].map(p => max(p[1] + p[6], p[4] + (p[7] ?? p[6]))), w.sail ? B.back[1] + 13.6 : 0, w.plates ? B.back[1] + 6 : 0, w.wings ? B.wing[1] + 16 : 0, w.shell ? B.back[1] + (w.shell === 'spiral' ? 12 : 6) : 0, w.spear ? 37 : 0);
+  return { high, eyes, socket:hr * .3, mouth:[reach, jaw], top:B.back, wound:w.sail ? [B.wound[0], B.wound[1], B.wound[2], -.72] : B.wound, hard, soft, frame:B.upright ? (x, z) => [z, x] : (x, z) => [x, z], world:B.upright ? (f, y, s) => [s, y, f] : (f, y, s) => [f, y, s] }; }
 
-const WEAVE = .76, PILE = [7, 6, 5, 4, 3, 2, 1], HEAP = 28;
-for (const b of D.beasts) { b.words = bodyOf(b); b.heap = min(b.slain, HEAP); }
-function pedestal(b, big) { const w = b.words, body = w ? sculpt(w) : { hard:() => [99, ''], soft:FORMS.shroud.solid, frame:(x, z) => [x, z], world:(x, y, z) => [x, y, z], eyes:[[-2,26,7.4],[2,26,7.4]], mouth:[0, 0], top:[0, 22] };
+const WEAVE = .7, PILE = [7, 6, 5, 4, 3, 2, 1], HEAP = 28;
+for (const b of D.beasts) { b.heap = min(b.slain, HEAP); const w = b.words = b.shape.body ? { ...b.shape } : null; if (!w) continue;
+  const stuff = w.stuff && STUFF.find(([r]) => r.test(w.stuff)), hue = c => c && HUES.find(([r]) => r.test(c))?.[1], own = HIDES[w.head || w.body]; w.stuffed = stuff ? stuff[1] : w.stuff; w.glows = hue(w.glow); w.spear = /spear|pike/.test(b.role);
+  w.tint = stuff?.[2] || w.stuff && (MATTER.find(([r]) => r.test(w.stuff))?.[1] || TINTS.stone) || hue(w.colour) || own[[...(w.noun || '')].reduce((n, c) => n + c.charCodeAt(0), 0) % own.length]; }
+function pedestal(b, big) { const w = b.words, body = w ? sculpt(w) : { hard:() => [99, ''], soft:FORMS.shroud.solid, frame:(x, z) => [x, z], world:(x, y, z) => [x, y, z], eyes:[[-2,26,7.4],[2,26,7.4]], mouth:[0, 0], top:[0, 22], high:33, wound:[-6,24,0,-.24] };
   const rows = big ? wrap(b.title, MEASURE) : [], heap = []; { let left = b.heap; PILE.forEach((n, r) => { const k = min(n, left); left -= k; for (let i = 0; i < k; i++) heap.push([(i - (k - 1) / 2) * 5.7 + (speck(r, i, 5) - .5), 2.6 + r * 4.3, 16.4 - r * .8 + speck(r, i, 6)]); }); }
-  const stack = heap.length ? heap.at(-1)[1] + 3 : 0, foot = (big ? 8 + rows.length * 2 * WEAVE : 4) + stack, tall = foot + (body.high || 33) + 2, WIDE = 19, DEPTH = 11, seed = b.name.length * 1.7, loose = b.fate === 'loose', burning = w?.stuff === 'flame';
+  const sworn = b.fate === 'fort', [wx, wy, wz, tilt] = body.wound, c1 = cos(tilt), s1 = sin(tilt);
+  const stack = heap.length ? heap.at(-1)[1] + 3 : 0, foot = (big ? 8 + rows.length * 2 * WEAVE : 4) + stack, tall = foot + max(body.high, sworn ? wy + 18 : 0) + 2, WIDE = 19, DEPTH = 11, seed = b.name.length * 1.7, loose = b.fate === 'loose', burning = w?.stuffed === 'flame';
   const lamps = [], own = (p, hue, more) => { const l = [p[0], p[1] + foot, p[2], more]; if (hue) l.hue = hue; lamps.push(l); };
-  if (loose || !w) for (const p of body.eyes) own(body.world(...p), w?.glow || [1,.3,.16], { dot:true }); else for (const p of w.glow ? body.eyes : []) own(body.world(...p), w.glow, { dot:true });
+  const alight = loose || !w || w.glows; if (alight) for (const p of body.eyes) own(body.world(p[0] + .9, p[1] + .2, p[2] * 1.12), w?.glows || [1,.3,.16], { dot:true });
   if (loose) for (const a of [-1, 1]) own([a * 16.8, 6.8, 8.6]); if (burning) own([2, 14, 14], [1,.5,.16], { hide:true });
-  if (w?.fumes) for (let i = 0; i < 9; i++) { const a = speck(i, 2) * 7, [x, y, z] = body.world(body.mouth[0] + 1.6 + a, body.mouth[1] - .4 + (speck(i, 3) - .55) * (2 + a), (speck(i, 4) - .5) * (2 + a)); if (y > .6) own([x, y, z], VENOM, { small:true }); }
+  if (w?.fumes) for (let i = 0; i < 9; i++) { const a = speck(i, 2) * 7, [x, y, z] = body.world(body.mouth[0] + 1.6 + a, body.mouth[1] - .4 + (speck(i, 3) - .55) * (2 + a), (speck(i, 4) - .5) * (2 + a)); if (y > .6) own([x, y, z], w.fumes === 'fire' ? FLAME : VENOM, { small:true }); }
   for (const [x, y, z] of heap) lamps.push([x, y + .5, z + 3, { skull:true }]);
-  const [tf, top] = body.top, ty = max(top, (body.high || 0) - 7), hilt = b.fate === 'fort' ? body.world(tf + 1, 0, 1.5) : null, sword = (x, h, z) => { const a = x - hilt[0] - (h - ty) * .16, c = z - hilt[2]; return min(max(abs(a) * .6 + abs(c) - 1, h - ty - 8, ty - 5 - h), box3(a, h - ty - 8.4, c, 3.6, .8, .9), post(a, h - ty - 11, c, .8, 2.6), ball(a, h - ty - 14, c, 1.3)) * .9; };
+  // The sword: broad, and leaning out into empty air.
+  const blade = (x, h, z) => { const u = x - wx, v = h - wy; return [u * c1 - v * s1 * 1, u * s1 + v * c1, z - wz]; }, sword = (x, h, z) => { const [a, v, c] = blade(x, h, z); return min(max(abs(a) * .7 + abs(c) * .9 - 1.5, v - 11, -4 - v), box3(a, v - 11.4, c, 4.6, 1, 1.2), post(a, v - 14.2, c, 1.1, 2.4), ball(a, v - 17, c, 1.8)) * .85; };
   const heads = (x, y, z) => { let d = 99; if (z > 8 && y < stack + 3) for (const [a, b, c] of heap) { const p = abs(x - a), q = y - b, s = z - c; d = min(d, ball(p, q * .92, s, 2.7), box3(p, q + 2, s - .8, 1.5, 1.3, 1.5, .3)); } else if (heap.length) d = max(8.4 - z, y - stack - 2.6); return d; };
-  return { tall, front:DEPTH, small:1.12, flags:true, fill:.42, sheet:[48, 26], print:6, weave:[76, 10.7, WEAVE], air:loose ? [.84,.8,.86] : [.96,1.02,1.16], lamps,
+  return { tall, front:DEPTH, small:1.1, bold:true, flags:true, fill:.4, rest:{ yaw:.36, pitch:.16 }, sheet:[50, 27], print:5.8, weave:[82, 9.9, WEAVE], air:loose ? [.9,.84,.88] : [1,1.02,1.1], lamps,
     solid(x, y, z) { const h = y - foot; let d = h > 8 ? h : min(box3(x, y - foot / 2, z, WIDE, foot / 2, DEPTH, .5), box3(x, y - 1.2, z, WIDE + 2.5, 1.6, DEPTH + 2.5, .5), box3(x, y - foot + 1.2, z, WIDE + 1.1, 1.1, DEPTH + 1.1, .4)); if (heap.length) d = min(d, heads(x, y, z));
       if (h < -2.5) return min(d, -h); if (loose && h < 9) for (const a of [-1, 1]) d = min(d, limb(x, h, z, a * 16.8, 0, 8.6, a * 16.8, 5, 8.6, 1, 1.5));
-      const reach = max(abs(x) - 21, h - 39, abs(z) - 18); if (reach > 2) return min(d, reach); if (hilt) d = min(d, sword(x, h, z));
+      const reach = max(abs(x) - 23, h - 42, abs(z) - 19); if (reach > 2) return min(d, reach); if (sworn) d = min(d, sword(x, h, z));
       const [f, s] = body.frame(x, z), side = abs(s); return min(d, max(min(body.soft(f, h, w ? side : s), body.hard(f, h, side, s)[0]), -1.5 - h) * .9); },
     look(x, y, z, nz, grain) { const h = y - foot;
       if (heap.length && z > 8 && heads(x, y, z) < .3) return { tint:[1,.95,.82] };
-      if (h < .25) { const grown = mottle(x * .23 + z * .4 + seed, y * .25) < (loose ? .12 : .42) - y / foot * .3, face = nz > .95 && z > DEPTH - .6; return { grown, face, tint:grown ? MOSS : [.5,.47,.5] }; }
+      if (h < .25) { const grown = mottle(x * .23 + z * .4 + seed, y * .25) < (loose ? .12 : .36) - y / foot * .3, face = nz > .95 && z > DEPTH - .6; return { grown, face, tint:grown ? MOSS.map(q => q * .7) : [.4,.38,.42] }; }
       if (loose && z > 6 && len(abs(x) - 16.8, z - 8.6) < 2.2 && h < 7) return { tint:TINTS.wax };
-      if (hilt && sword(x, h, z) < .3) return { tint:h > ty + 9.4 ? TINTS.grip : [.86,.9,1] };
-      if (!w) return { tint:[.42,.38,.46] };
+      if (sworn && sword(x, h, z) < .3) { const v = blade(x, h, z)[1]; return v > 12.4 ? { tint:[.74,.4,.26] } : v > 10.2 ? { tint:[1,.78,.3] } : { tint:[.95,1,1.15], char:v < 2 ? '|' : undefined }; }
+      if (!w) return { tint:[.46,.42,.54] };
       const [f, s] = body.frame(x, z), side = abs(s), [d, tag] = body.hard(f, h, side, s);
-      if (d < .3 && tag !== 'flesh') { if (tag === 'bone') return { tint:TINTS.bone }; if (tag === 'web') return { tint:[.95,.96,1], char:grain < .5 ? '·' : ':' }; if (tag === 'wood') return { tint:TINTS.wood }; if (tag === 'iron') return { tint:[.86,.9,1] };
-        const k = tag === 'shell' && w.shell !== 'broad' && w.shell !== 'round' ? (abs(sin(atan2(h - body.top[1] - 3, f - body.top[0]) * .5 + len(f - body.top[0], h - body.top[1] - 3) * .72)) > .8 ? .4 : 1.15) : tag === 'shell' ? (abs(sin(f * .5) * sin(s * .5 + .8)) < .16 ? .55 : 1.1) : tag === 'sail' ? (abs(sin(f * 1.15)) > .9 ? 1.5 : .8) : tag === 'wing' ? (abs(sin(atan2(h - 16, -f) * 4.5)) > .93 ? 1.35 : .78) : .8; if (!(burning && tag === 'wing')) return { tint:(tag === 'shell' ? [.86,.66,.36] : tag === 'sail' ? [.9,.42,.24] : tag === 'case' ? w.tint.map(q => q * (abs(s) < .5 ? .5 : 1.2)) : w.tint).map(q => min(1, q * k)) }; }
-      // The sockets of a dead thing's eyes.
-      if (!lamps.length || !loose && !w.glow) for (const p of body.eyes) if (len(f - p[0], h - p[1], s - p[2]) < 1.15) return { tint:TINTS.void, void:true };
-      if (b.fate === 'beast' && h > 6) { const u = x * .8 + h * .6 + seed; if (abs(((u % 4.4) + 4.4) % 4.4 - 2.2) < .45 && mottle(h * .16, seed) > .3 && abs(h - 17) < 6) return { tint:TINTS.blood, char:'/' }; }
+      // Empty sockets, unless something burns in them.
+      for (const p of body.eyes) if (len(f - p[0], h - p[1], s - p[2]) < body.socket) return alight ? { tint:w.glows || [1,.4,.2], glow:`${(w.glows || [1,.45,.2]).map(q => round(q * 255))}` } : { tint:TINTS.void, void:true, char:' ', mute:.1 };
+      if (sworn && len(x - wx, h - wy, (z - wz) * .5) < 2.6) return { tint:TINTS.blood };
+      if (d < .3 && tag !== 'flesh') { if (tag === 'bone') return { tint:TINTS.bone }; if (tag === 'web') return { tint:[.95,.96,1], char:grain < .5 ? '·' : ':' }; if (tag === 'wood') return { tint:TINTS.wood }; if (tag === 'iron') return { tint:[.86,.9,1] }; if (tag === 'stone') return { tint:[.4,.38,.42] };
+        const swirl = tag === 'shell' && w.shell === 'spiral' && abs(sin(atan2(h - body.top[1] - 3, f - body.top[0]) * .5 + len(f - body.top[0], h - body.top[1] - 3) * .72)) > .8, k = swirl ? .4 : tag === 'shell' ? (abs(sin(f * .5) * sin(s * .5 + .8)) < .16 ? .55 : 1.1) : tag === 'sail' ? (abs(sin(f * 1.05)) > .88 ? 1.25 : .85) : tag === 'wing' ? (abs(sin(atan2(h - 16, -f) * (w.wings === 'feather' ? 9 : 4.5))) > .9 ? 1.3 : .72) : 1; if (!(burning && tag === 'wing')) return { tint:(tag === 'shell' ? [.9,.68,.36] : tag === 'sail' && !w.stuff && !w.colour ? [.95,.42,.22] : tag === 'case' ? w.tint.map(q => q * (side < .6 ? .45 : 1.1)) : w.tint).map(q => min(1, q * k)) }; }
+      if (b.fate === 'beast' && h > 6) { const u = x * .8 + h * .6 + seed; if (abs(((u % 5.4) + 5.4) % 5.4 - 2.7) < .6 && abs(h - body.top[1] + 4) < 5.4 && abs(x) < 10) return { tint:[.95,.08,.08], char:'/' }; }
       if (burning) { const heat = min(1, .25 + grain * .5 + .5 * mottle(x * .5, h * .4) - h * .008); return { tint:w.tint, glow:`255,${round(70 + 150 * heat)},${round(20 + 80 * heat * heat)}`, char:'^*)(\'"&%'[floor(grain * 7.9)] }; }
-      const m = w.stuff === 'water' ? { char:grain < .3 ? '~' : undefined, k:.8 + .5 * abs(sin(h * .7 + x * .3)) } : w.stuff === 'ash' ? { k:grain < .12 ? 2.2 : .8 } : w.coat === 'scale' ? { k:abs(sin(f * 1.3 + h * 1.1)) * abs(sin(f * 1.3 - h * 1.1)) < .16 ? .55 : 1.12 } : w.coat === 'feather' ? { k:.7 + .6 * abs(sin(h * 1.1 + f * .4)) } : w.coat === 'hair' ? { k:.72 + .5 * grain } : { k:1 };
+      const m = w.stuffed === 'water' ? { char:grain < .3 ? '~' : undefined, k:.8 + .5 * abs(sin(h * .7 + x * .3)) } : w.stuffed === 'ash' ? { k:grain < .12 ? 2 : .9 } : w.coat === 'scale' ? { k:abs(sin(f * 1.3 + h * 1.1)) * abs(sin(f * 1.3 - h * 1.1)) < .14 ? .6 : 1.1 } : w.coat === 'feather' ? { k:.74 + .5 * abs(sin(h * 1.1 + f * .4)) } : w.coat === 'hair' ? { k:.8 + .36 * grain } : { k:1 };
       return { tint:w.tint.map(q => min(1, q * m.k)), char:m.char }; },
     carving: words => words ? rows.map((l, i) => [l, foot - 5.4 - i * 2 * WEAVE, 'bone']) : [] }; }
 
@@ -759,8 +795,8 @@ function face(b, spin = true) { foe = b; const t = pedestal(b, true), box = $('f
   box.append(make('small', '', HINT)); box.scrollTop = 0; press($('lair'), b); }
 { $('beastsay').textContent = D.beastsay; const of = k => D.beasts.filter(b => b.fate === k).length, n = D.beasts.length;
   const hang = keep => shelf($('lair'), D.beasts.filter(keep), () => foe, b => pedestal(b, false), b => [b.title, b.species], face);
-  if (n) { const killers = D.beasts.filter(b => b.slain).length, kinds = D.beasts.filter(b => b.many).length, hid = D.beasts.filter(b => b.unseen).length;
-    legend('marks', [], [killers && `A skull at the foot for every ${D.kin} it killed${D.beasts.some(b => b.slain > HEAP) ? `, ${HEAP} at the most` : ''}.`, of('loose') && 'Candles and lit eyes: never seen to die.', of('fort') && `A sword in the back: killed by a ${D.kin}.`, of('beast') && 'Red gashes: killed by another creature.', hid && (hid === 1 ? 'One stands under a shroud: the log never saw what it looks like.' : `${hid} stand under shrouds: the log never saw what they look like.`), 'The game draws none of them. Each statue is made up from the words of its description, or from its name where there is none.', D.lesser].filter(Boolean));
+  if (n) { const killers = D.beasts.filter(b => b.slain).length, kinds = D.beasts.filter(b => b.many).length, hid = D.beasts.filter(b => !b.words).length;
+    legend('marks', [], [killers && `A skull at the foot for every ${D.kin} it killed${D.beasts.some(b => b.slain > HEAP) ? `, ${HEAP} at the most` : ''}.`, of('loose') && 'Candles and lit eyes: never seen to die.', of('fort') && `A sword in the back: killed by a ${D.kin}.`, of('beast') && 'Red gashes: killed by another creature.', hid && (hid === 1 ? 'One stands under a shroud: nothing says what it looks like.' : `${hid} stand under shrouds: nothing says what they look like.`), 'The game draws none of them. Each statue is made up from the words of its description, or from its name where there is none.', D.lesser].filter(Boolean));
     choice('beasttools', [[`Every creature ${n}`, () => true], ...(killers ? [[`Killed ${D.kins} ${killers}`, b => b.slain]] : []), ...(of('loose') ? [[`Never seen to die ${of('loose')}`, b => b.fate === 'loose']] : []), ...(kinds ? [[`With no name ${kinds}`, b => b.many]] : [])], hang); hang(() => true); }
   else $('foe').append(make('p', 'aside', 'Nothing with a name has come out of the dark yet.')); }
 shown.bestiary = () => { if (!foe && D.beasts.length) face(D.beasts[0]); };

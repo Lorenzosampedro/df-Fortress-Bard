@@ -161,7 +161,8 @@ def test_the_codex_marks_how_each_one_ended():
     assert {title: row["fate"] for title, row in rows.items()} == {
         "Thomo Hateevils": "loose", "Arak": "fort", "Sor": "beast"}
     assert rows["Thomo Hateevils"]["slain"] == 2
-    assert rows["Arak"]["unseen"] and not rows["Thomo Hateevils"]["unseen"]
+    assert rows["Arak"]["shape"]["body"] is None
+    assert rows["Thomo Hateevils"]["shape"]["body"] == "slinky"
 
 
 def test_an_empty_log_has_an_empty_book():
@@ -169,3 +170,9 @@ def test_an_empty_log_has_an_empty_book():
         book = build_bestiary(events)
         assert words.render(book) == [
             "  No creature of renown has been seen in this fort."]
+
+
+def test_a_creature_with_no_description_is_shaped_by_its_race():
+    book = build_bestiary(timeline(DWARF, arrival(12, "Dolek, Giant", "giant")))
+    (row,) = codex._beasts(book)
+    assert row["shape"]["body"] == "person"

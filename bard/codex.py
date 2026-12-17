@@ -16,7 +16,7 @@ from pathlib import Path
 from analysis.ingest import TICKS_PER_YEAR, describe_source
 from analysis.places import TICKS_PER_QUARTER
 from bard import bestiary as bestiary_module
-from bard import charts, crests, curate, fort_map, fort_state, phrasing
+from bard import bodies, charts, crests, curate, fort_map, fort_state, phrasing
 
 TEMPLATE = Path(__file__).resolve().parent / "codex.html"
 DATA_SLOT = "/*DATA*/null"
@@ -68,7 +68,8 @@ def _beasts(bestiary):
             "role": str(beast["name"]).rsplit(", ", 1)[-1].lower(),
             "description": " ".join(beast["description"].split()),
             # A giant's race says what it was; a forgotten beast's does not.
-            "unseen": blank and species == "forgotten beast",
+            "shape": bodies.shape(beast["race_name"] or species,
+                                  beast["description"]),
             "facts": ([words.NO_DESCRIPTION]
                       if blank and beast["tier"] == "great" else [])
             + words.facts(beast, bestiary["plurals"]),
@@ -79,7 +80,8 @@ def _beasts(bestiary):
             "name": words.kind_line(kind), "title": kind["race_name"],
             "species": f"{kind['seen']} seen", "role": "",
             "description": " ".join(kind["description"].split()),
-            "unseen": False, "facts": [], "fallen": "", "slain": 0,
+            "shape": bodies.shape(kind["race_name"], kind["description"]),
+            "facts": [], "fallen": "", "slain": 0,
             "fate": "unknown", "at": None, "many": kind["seen"]})
     return rows
 

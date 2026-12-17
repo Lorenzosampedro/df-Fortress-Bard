@@ -3206,3 +3206,38 @@ real fort before the statues were begun.
 Rejected: a threshold on description length. Every horse has a description;
 what marks the strange ones is the generator's phrasing ("composed of",
 "twisted into humanoid form"), so that is what is matched.
+
+
+## Phase 28 — standard bodies (done)
+
+**Question it answers:** what does the Codex draw for a creature it has never
+met?
+
+Until now, usually a horse. Checked against the game's own files, 65 of the 74
+birds its generator can pick became quadrupeds, as did merpeople, fish and
+bats, and "giant toad" became a human. Anything unknown was silently given
+four legs.
+
+The sample of finished output is the table in `docs/bard.md`.
+
+- **The list is the game's.** DF's generator ships as Lua in the install
+  (`data/vanilla/vanilla_procedural/scripts/generators/creatures/rcp.lua`): a
+  closed list of nouns in 18 classes, built on 13 body templates. The 16 bodies
+  follow those, plus a bird, a fish and a merperson for the hand-written raws.
+- **The words are read in Python** (`bard/bodies.py`), once, into a small spec.
+  The page used to parse the sentences itself, where nothing could test it. Now
+  it only draws.
+- **Unknown means a shroud**, not a default body.
+- `tests/test_bodies.py` runs all 1,202 names against the body DF gives them.
+  Five differ on purpose (`ODD`): DF builds a mantis on a quadruped.
+- **Legibility.** Thomo could not be read, worse enlarged than small. Heads are
+  a size larger, animals stand in profile, whatever is behind a nearer thing is
+  drawn dark along the join, the colour behind the letters carries the shape,
+  and webs stay on the far side. The sword has a long clear blade, a gold
+  guard, and leans out into empty air.
+
+Rejected: a model per famous creature. It looks better for ten animals and
+leaves the other thousand wrong.
+
+**Not drawn:** vague phrases such as "joints that bend backward" or "limbs that
+jut at strange angles". They stay in the text beside the statue.

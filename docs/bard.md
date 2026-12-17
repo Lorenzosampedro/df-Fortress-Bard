@@ -317,6 +317,30 @@ A creature whose death was never logged is not called alive, only *never seen
 to die*. Your own `bard-note` lines are quoted on a creature's entry when they
 can mean only that one.
 
+**How a statue gets its shape.** There is no model per creature. `bard/bodies.py`
+reads the species and the description and picks one of 16 standard bodies, the
+same sort of template DF builds its own beasts on, then hangs parts on it:
+
+```
+merperson                    merfolk
+giant toad                   quadruped
+olm man                      humanoid, with a lizard's head
+elephant                     quadruped + trunk, tusks
+Thomo, forgotten beast       low quadruped + sail, ribs, two short tails, webs
+purple demon                 quadruped + long neck, mandibles, purple feathers
+forgotten beast, no words    shroud
+```
+
+| Bodies | Parts |
+|---|---|
+| blob, snake, worm, insect, spider, scorpion, crab, dinosaur, humanoid, ape, quadruped (bulky, low), finned, bird, fish, merfolk | horns, antlers, tusks, trunk, ears, beak, mandibles, antennae, proboscis, long neck, extra heads, hood, humps, sail, plates, spines, ribs, shell (round, broad, spiral), wings (skin, feather, insect), tails, tentacles, sting, webs, fumes |
+
+Every creature in the game was run through it: all 967 hand-written ones and
+the 235 animals its generator picks from. Several animals share a body, so a
+wolf and a bear differ only in colour. A creature that neither its name nor its
+description can place stands under a shroud, never in a body picked at random.
+To teach it one (from a mod, say), add the word to a line of `_NOUNS`.
+
 **The Museum.** Every artifact the log has seen, oldest first, each with its
 material and decorations, its engraved scenes in DF's own words, and a line
 saying whether the fort was watched making it. Built from two streams that

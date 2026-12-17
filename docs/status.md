@@ -232,3 +232,6 @@ Built in phases:
    chosen and filled from the log. See `IMPLEMENTED.md`.
 23. ✅ Phase 27, the Bestiary — the creatures of renown as a State sub-tab and
    as statues in the Codex. Python only. See `IMPLEMENTED.md`.
+24. ✅ Phase 28, standard bodies — every creature in the game maps to one of 16
+   bodies plus parts, and the statues were redrawn to be read at a glance.
+   Python and the Codex page only. See `IMPLEMENTED.md`.
