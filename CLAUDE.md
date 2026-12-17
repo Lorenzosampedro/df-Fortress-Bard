@@ -183,7 +183,9 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   the agent shouldn't make alone.
 - `analysis/` — Python ingestion (`ingest.py`), schema/validation
   (`schema.py`), where things happened (`places.py`), the creatures of
-  renown (`beasts.py`), and notebooks.
+  renown (`beasts.py`), the fort by season and its crises (`chronicle.py`),
+  who killed whom (`nemesis.py`), whose dead they are (`losses.py`, shared by
+  both), and notebooks.
   Presentation-agnostic.
 - `tests/` — pytest suite (`pytest` from the repo root). Covers the bugs
   that fail silently rather than loudly: `split_sessions`' every-event-
@@ -202,7 +204,9 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
 - `bard/` — The Bard, a standalone `textual` terminal app
   (`python -m bard`): `curate.py` (mode a, the curated event log),
   `charts.py` (mode b, chart data), `prompt.py` (the bundled LLM prompt
-  template), `fort_map.py` (the 3D map), `bestiary.py` (the words
+  template), `fort_map.py` (the 3D map), `chronicle.py` (the
+  Chronicle's words, shared with the Codex, and its widget), `nemesis.py` (the
+  same for the killers), `bestiary.py` (the words
   about a beast, shared by the tab and the Codex), `bodies.py` (which of 16
   standard bodies a creature has, and its parts), `codex.py` + `codex.html`
   (the whole fort as one offline web page), `app.py` (the UI). Depends on `analysis/`, never the reverse.

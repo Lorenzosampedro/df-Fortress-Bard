@@ -17,6 +17,8 @@ from analysis.ingest import TICKS_PER_YEAR, describe_source
 from analysis.places import TICKS_PER_QUARTER
 from bard import bestiary as bestiary_module
 from bard import bodies, charts, crests, curate, fort_map, fort_state, phrasing
+from bard import chronicle as chronicle_module
+from bard import nemesis as nemesis_module
 
 TEMPLATE = Path(__file__).resolve().parent / "codex.html"
 DATA_SLOT = "/*DATA*/null"
@@ -91,6 +93,47 @@ def _charts(dataframes, survival):
     return [{"key": key, "tab": tab,
              **{name: getattr(built[key], name) for name in _CHART_FIELDS}}
             for key, tab, _builder in charts.CHARTS if built[key]]
+
+
+def _chronicle(chronicle):
+    """The fort by season and by year, and its crises, in the terminal's words."""
+    if not chronicle:
+        return None
+    words = chronicle_module
+
+    def columns(by_year):
+        return [{"q": c["q"], "last_q": c["last_q"], "year": c["year"],
+                 "heads": c["population"], "read": c["read"], "lost": c["lost"],
+                 "says": words.season_words(
+                     chronicle, c, f"year {c['year']}" if by_year else None)}
+                for c in words.columns(chronicle, by_year)]
+
+    return {
+        "says": words.headline(chronicle),
+        "seasons": columns(False), "years": columns(True),
+        "crises": [{**words.crisis_page(chronicle, crisis),
+                    "lost": crisis["lost"],
+                    "q": crisis["q"], "last_q": crisis["last_q"],
+                    "worst_q": crisis["worst_q"]}
+                   for crisis in chronicle["crises"]]}
+
+
+def _nemesis(found, bestiary):
+    """The killers, in the terminal's words, each with its page in the book."""
+    if not found:
+        return None
+    words = nemesis_module
+
+    def row(killer):
+        return {"name": words.label(found, killer), "kills": killer["kills"],
+                "fate": words.fate(killer), "race": killer["key"][:4] != "unit",
+                "known": killer["race"] is not None,
+                "victims": words.victims(found, killer),
+                "seasons": killer["seasons"], "worst_q": killer["worst_q"],
+                "beast": words.beast_of(killer, bestiary)}
+
+    return {"says": words.headline(found), "others": words.others(found),
+            "rows": [row(killer) for killer in words.rows_of(found)]}
 
 
 def _graves(cemetery):
@@ -201,7 +244,8 @@ def _hall(hall, places, tally, working):
 
 
 def build_codex(source, *, sessions, events, dataframes, survival, indexes,
-                cemetery, museum, bestiary, overview, places):
+                cemetery, museum, bestiary, overview, places, chronicle=None,
+                nemesis=None):
     """The page's data, from the tables the app has already built."""
     return {
         "fort": source["label"], "described": describe_source(source),
@@ -216,6 +260,8 @@ def build_codex(source, *, sessions, events, dataframes, survival, indexes,
         "seasons": _seasons(dataframes.get("deaths"), places),
         "notes": _notes(sessions, indexes),
         "charts": _charts(dataframes, survival),
+        "chronicle": _chronicle(chronicle),
+        "nemesis": _nemesis(nemesis, bestiary),
         "graves": _graves(cemetery),
         "deaths_here": [cemetery["race_deaths"], cemetery["remembered"]],
         "works": _works(museum),

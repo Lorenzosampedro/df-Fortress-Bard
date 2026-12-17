@@ -87,6 +87,15 @@ survival = build_survival_table(dfs["arrivals"], dfs["deaths"])
   and `span` ("winter 118 → spring 119") for callers laying out their own row.
 - `beasts.build_bestiary(timeline)` — the creatures of renown, with kills,
   victims, arrival, death and killer, plus the unnamed generated kinds.
+- `chronicle.build_chronicle(timeline)` — the fort season by season (head count,
+  own dead) and its crises, each with killers, causes and an ordered chain of
+  what surrounded it. Works out the fort's own race from the log. Returns plain
+  JSON-ready values, or `None` for an empty log.
+- `nemesis.build_nemesis(timeline)` — who killed the fort's own, by race and by
+  individual, with their victims and what became of them. `None` when nobody
+  died.
+- `losses.build_losses(timeline)` — the fort's own dead and how any unit met its
+  end. The one place that decides whose dead they are; the two above use it.
 - `load_creature_names` — reads a `creature_raws_<world>.json` dump (see
   [setup step 3b](setup.md#3b-dump-the-creature-raws-only-for-old-logs)) into `{race_id: name}`. Pass `form="name_plural"` for
   DF's own plurals ("rodent men", "ibexes"), which the Bard uses when

@@ -5,6 +5,20 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **A killer can die before its victim.** DF logs a death when it happens, and
+  a wound can take days to kill, so the one who dealt it may already be dead: a
+  real olm woman died 57 ticks before the mechanic she had killed. Looking for
+  a killer's death only *after* its last kill reports it as never seen to die.
+  `analysis/losses.py` allows 28 days.
+
+- **A unit id is not one creature for the life of a log.** DF deals ids out
+  again after a reload, so on the Dangledmines fort 10758 is first a baby
+  troglodyte that dies and then a dwarven cook who arrives as a citizen. A set
+  of "ids that were ever citizens" therefore counted the troglodyte among the
+  fort's dead (83 instead of 82). Nothing raises. Key on the id *and*
+  `race_name`, as `analysis/chronicle.py` does; `citizen_census.unit_ids`
+  gives ids alone, so there the death has to rule itself out.
+
 - **FIXED 2026-09-24 — a nested `TabbedContent` can silently revert an
   explicit sub-tab selection, tab and focus together.** Open "State of the
   fort" and select The Cemetery quickly enough and (pre-fix) the app snapped

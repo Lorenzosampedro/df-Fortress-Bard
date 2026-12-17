@@ -235,3 +235,9 @@ Built in phases:
 24. ✅ Phase 28, standard bodies — every creature in the game maps to one of 16
    bodies plus parts, and the statues were redrawn to be read at a glance.
    Python and the Codex page only. See `IMPLEMENTED.md`.
+25. ✅ Phase 29, the Chronicle — the fort's population by season with its crises
+   numbered, opened, and followed into the notes and the Map, in the terminal
+   and the Codex. Python only, for any fort. See `IMPLEMENTED.md`.
+26. ✅ Phase 30, Nemesis — who killed the fort's own and what became of them,
+   each killer leading to its victims, the Chronicle, the notes, the Map and
+   the Bestiary. Python only, for any fort. See `IMPLEMENTED.md`.

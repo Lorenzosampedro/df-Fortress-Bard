@@ -543,3 +543,104 @@ Map at the top of the README, `pyproject.toml` so it installs with one command.
 
 **Suggested order:** 24 (release), then 22 whenever the
 next playtest happens.
+
+---
+
+## Phases 31 and 32 — Charts that say what happened (PROPOSED 2026-12-17)
+
+Direction agreed with Lorenzo: a Chronicle of the population, a way to record
+chained crises, Nemesis, mood per dwarf, and wealth in total and per dwarf,
+interactive in both the TUI and the Codex. Phases 29 and 30, the Chronicle and
+Nemesis, shipped 2026-12-17 and are in `IMPLEMENTED.md`. **The samples below await approval; no
+code is written for them.** Every chart has to work for any fort the logger
+runs on, not only the one the samples come from. Except in phase 32, every figure is measured
+on the whole Dangledmines fort (all its files, years 113 to 119, loaded with
+`ingest.load_fort`, so abandoned playthroughs are already out).
+
+### One interaction, shared by all of them
+
+A chart here is a way into the story, not a picture of it. **One moment is
+selected at a time, and every chart marks that same moment.**
+
+| | TUI | Codex |
+|---|---|---|
+| move through time | `←` `→`, one season | hover, or drag along the axis |
+| next or previous crisis | `[` `]` | click its number |
+| open what is selected | `Enter` | click |
+| go to the account of it | `g` | "Read this in the notes" |
+| see where it happened | `m` | "Show it on the map" |
+
+The last two reuse what exists: the Liner notes' sittings, and the Map, whose
+Codex version already has a season slider. Keys act only while a chart has
+focus, as the Map's do. The computation is shared, in `analysis/`; each
+surface only draws.
+
+### Phase 31 — Moods
+
+**Question it answers:** who is getting better, and who is breaking?
+
+```
+  Moods                             winter 118 to spring 119, 93 readings
+
+              then   now
+  Ecstatic       7     8
+  Happy         15    15
+  Pleased       11    10
+  Content        5     6
+  Displeased    10    11
+  Unhappy        5     2
+  Miserable      7     7
+
+  The totals barely move. Underneath them, 15 dwarves changed mood.
+
+  Asën Standardblunted, Planter        Displeased to Pleased    better
+  Såkzul Rightstandard, Dyer           Unhappy to Displeased    better
+  Udil Stabbedwind, Beekeeper          Unhappy to Miserable     worse
+```
+
+**Interactive:** every dwarf is a faint line; choosing one lights it and names
+the deaths, tantrums and moods the log holds for that dwarf.
+
+**Refuses to say:** why a mood changed, or anything before the first census
+(here only about 3 months are covered). Raw stress is never printed: DF counts
+it upward for worse, so a rising line reads backwards. The axis is the mood.
+
+### Phase 32 — Wealth, in total and per dwarf (Lua, needs a playtest)
+
+**Question it answers:** is the fort getting richer, or only bigger?
+
+**What the log will hold**, beside the daily census. INVENTED figures:
+
+```
+{"tick": 1200, "year": 120, "season": "spring", "event_type": "fort_wealth", "payload": {"total": 412000, "weapons": 31000, "armor": 58000, "furniture": 90000, "other": 120000, "architecture": 88000, "displayed": 15000, "held": 10000, "imported": 42000, "offered": 0, "exported": 9000, "population": 59}}
+```
+
+**What the reader will see.** INVENTED figures, for shape only:
+
+```
+  Wealth                  412,000 in all, 6,983 for each dwarf
+  [ total ]  per dwarf    furniture · armor · architecture · weapons · other
+```
+
+**Interactive:** switch between total and per dwarf, and tick the parts.
+
+**API source:** `df.global.plotinfo.tasks.wealth`. `tasks` is an
+`entity_activity_statistics` (df.plotinfo.xml:852) and `wealth` its compound
+of the eleven figures above (df.report.xml:30-41), both read at df-structures
+`4955a648`, the commit DFHack 53.15-r2 pins.
+
+**Unverifiable until playtest:** how often DF refreshes these, whether they
+match the number on the player's screen, and which parts add up to `total`.
+Old logs can never have wealth, so the chart starts at the first playtest.
+Ships with a check in `VERIFY.md` and `verify_playtest.py`. First, in the
+in-game console:
+
+```
+:lua print(df.global.plotinfo.tasks.wealth.total)
+```
+
+### Today's six charts stay
+
+Decided by Lorenzo, 2026-12-17: none of them goes.
+
+**Order:** 31, 32, stopping for review after each.

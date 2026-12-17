@@ -123,6 +123,17 @@ mark { background:var(--gold); color:#1a1206 }
 .bars { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:3px 16px; margin-top:18px }
 .bars span:nth-child(odd) { text-align:right }
 .bars .b { color:var(--ochre); white-space:nowrap; overflow:hidden } .bars .b b { color:var(--lit); font-weight:400 }
+#foes { margin-top:14px } #foes hr { border:0; height:14px }
+#foes > button { display:grid; grid-template-columns:minmax(0,46ch) 5ch minmax(0,1fr); gap:0 12px; width:100%; text-align:left; padding:2px 6px; color:var(--ink) } #foes > button:hover, #foes > button[aria-expanded=true] { color:var(--lit); background:#ffffff0a }
+#foes .n { color:var(--death); text-align:right } #foes .f { color:var(--dim); overflow-wrap:anywhere } #foes .race { grid-template-columns:24ch 5ch minmax(0,36ch) minmax(0,1fr) } #foes .b { color:var(--ochre); white-space:nowrap; overflow:hidden } #foes .b.none { color:var(--dim) }
+#foes > div { margin:4px 0 16px 6px; padding:4px 0 4px 18px; border-left:1px solid var(--seam); max-width:88ch } #foes dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 18px; margin:6px 0 12px } #foes dt { color:var(--dim) } #foes dd { margin:0 }
+@media (max-width:760px) { #foes > button, #foes .race { grid-template-columns:minmax(0,1fr) 5ch } #foes .f, #foes .b { grid-column:1/-1 } }
+#plot canvas.walk { cursor:pointer }
+#crises { display:flex; flex-wrap:wrap; gap:4px 22px; margin-top:10px }
+#crises button { color:var(--dim) } #crises button b { color:var(--gold); font-weight:400 } #crises button:hover { color:var(--lit) }
+#crises button[aria-pressed=true] { color:var(--lit); text-decoration:underline; text-underline-offset:4px }
+#moment { margin-top:16px; max-width:88ch } #moment h3 { color:var(--lit); margin-bottom:2px }
+#moment dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:2px 18px; margin:12px 0 } #moment dt { color:var(--dim); text-align:right } #moment dd { margin:0 }
 
 /* cemetery, museum and bestiary */
 #cemetery,#museum,#bestiary { display:grid; grid-template-columns:minmax(0,1fr) 520px; padding:0; max-width:none; height:100% }
@@ -193,7 +204,7 @@ mark { background:var(--gold); color:#1a1206 }
     <div class="tools" id="charts"></div>
     <p class="say" id="charttitle" style="margin-top:0"></p>
     <div class="tools" id="legend"></div>
-    <div id="plot"><canvas id="chart"></canvas></div><div class="bars" id="bars"></div>
+    <div id="plot"><canvas id="chart"></canvas></div><div id="foes"></div><div id="crises" role="group" aria-label="Crises"></div><div id="moment" aria-live="polite"></div><div class="bars" id="bars"></div>
     <p class="aside" id="chartnote" style="margin-top:14px"></p>
   </section>
 
@@ -291,11 +302,13 @@ for (const [name, lines] of [['The ground', D.ground], ['The living', D.living],
     b.append(make('span', '', Array(Math.ceil(dwarf / per)).fill('X').join('\n')), make('small', '', q % 4 ? '·' : year));
     const said = `${SEASONS[q % 4]} ${year}`; b.setAttribute('aria-label', `${said}: ${dwarf} dwarves, ${other} others died`);
     b.onpointermove = e => tip(e, [said, `${dwarf} dwarves and ${other} others died`]); b.onpointerleave = () => tip();
-    b.onclick = e => { // A season can span sittings: open the one that tells most of its deaths.
-      const told = D.notes.map(s => { const own = s.entries.filter(x => x[0] === SEASONS[q % 4] && x[1] === year); return own.length + 1e4 * own.filter(x => x[2] === 'death').length; }), n = told.indexOf(Math.max(...told)); if (!told[n]) return tip(e, [said, 'No sitting tells of it.']); sitting = n; go('notes'); account(`${SEASONS[q % 4]} ${year}`); };
+    b.onclick = e => { if (!tell(q)) tip(e, [said, 'No sitting tells of it.']); };
     $('yearplot').append(b); }); }
 
 /* ---------- liner notes ---------- */
+// A season can span sittings: open the one that tells most of its deaths.
+function tell(q) { const season = SEASONS[q % 4], year = P.years[0] + (q >> 2), told = D.notes.map(s => { const own = s.entries.filter(x => x[0] === season && x[1] === year); return own.length + 1e4 * own.filter(x => x[2] === 'death').length; }), n = told.indexOf(Math.max(...told));
+  if (!told[n]) return false; sitting = n; $('search').value = ''; go('notes'); account(`${season} ${year}`); return true; }
 const FAMILY = { battle:['Battles', C.ochre], death:['Deaths', C.death], work:['Works', C.gold], mood:['Moods', '#c681d6'], people:['Arrivals', C.beast], hall:['Everything else', C.ink] };
 const GLYPH = { battle:'⚔', death:'X', work:'✦', mood:'~', people:'☺', hall:'·' };
 let sitting = D.notes.length - 1; const families = new Set(Object.keys(FAMILY));
@@ -334,16 +347,17 @@ const LAYERS = [['life','.,','Daily life',C.gold,1],['dwarf','X','Dwarf deaths',
 const on = Object.fromEntries(LAYERS.map(l => [l[0], !!l[4]]));
 $('layers').append(...LAYERS.map(([k, g, label, colour]) => { const b = tick(label, on[k], colour, b => { on[k] = !on[k]; b.set(on[k]); b.lastChild; gather(); }, [`[${g}] `, '[ ] ']); return b; }));
 $('mapsay').textContent = D.headline;
-let until = P.quarters - 1, band = [0, Z - 1], hoverZ = null, marks = [], count = {}, dirty = true, spin = !still, playing = null, target = null, at = new Map();
+let until = P.quarters - 1, since = 0, band = [0, Z - 1], hoverZ = null, marks = [], count = {}, dirty = true, spin = !still, playing = null, target = null, at = new Map();
 const cam = { yaw:-.7, pitch:.5, zoom:1, px:0, py:0 }, life = Object.fromEntries(P.levels.map(l => [l[0], l[1]]));
+const stretch = (a, b) => [...new Set([a, b].map(q => `${SEASONS[q % 4]} ${P.years[0] + (q >> 2)}`))].join(' to ');
 const whole = () => band[0] === 0 && band[1] === Z - 1;
 function gather() { marks = []; count = {}; const lv = z => count[z] ??= { dwarf:0, other:0, beast:0, grave:0 };
   const add = (kind, p, text, glyph, n = 1) => { if (count && kind in lv(p[2])) lv(p[2])[kind] += n; if (on[kind] && p[2] >= band[0] && p[2] <= band[1]) marks.push({ kind, p, text, glyph, n }); };
-  for (const b of P.blows) if (b[3] <= until) add(b[4] === 'training' ? 'training' : 'blows', b, null, '+', b[5]);
-  for (const d of P.deaths) if (d.q <= until) add(d.dwarf ? 'dwarf' : 'other', d.at, `${d.name}${d.killer ? ', slain by ' + d.killer : ''}, ${d.season} ${d.year}${d.how === 'inferred' ? ' (place inferred)' : ''}`, d.dwarf ? 'X' : '•');
-  for (const c of P.creatures) if (c.q <= until) add('beast', c.at, c.kind === 'announced' ? c.text : `${c.text}, first met in a fight`, c.kind === 'announced' ? '&' : c.text[0]);
-  const year = P.years[0] + (until >> 2); for (const g of P.graves) if (!g.year || g.year <= year) add('grave', g.at, `${g.name}${g.year ? ', died ' + g.year : ''}`, '∩');
-  $('when').textContent = until === P.quarters - 1 ? `all of ${P.years[0]}–${P.years[1]}` : `up to ${SEASONS[until % 4]} ${year}`; $('until').value = until; shaft(); dirty = true; }
+  for (const b of P.blows) if (b[3] <= until && b[3] >= since) add(b[4] === 'training' ? 'training' : 'blows', b, null, '+', b[5]);
+  for (const d of P.deaths) if (d.q <= until && d.q >= since) add(d.dwarf ? 'dwarf' : 'other', d.at, `${d.name}${d.killer ? ', slain by ' + d.killer : ''}, ${d.season} ${d.year}${d.how === 'inferred' ? ' (place inferred)' : ''}`, d.dwarf ? 'X' : '•');
+  for (const c of P.creatures) if (c.q <= until && c.q >= since) add('beast', c.at, c.kind === 'announced' ? c.text : `${c.text}, first met in a fight`, c.kind === 'announced' ? '&' : c.text[0]);
+  const year = P.years[0] + (until >> 2); for (const g of P.graves) if (since ? g.year && g.year <= year && g.year >= P.years[0] + (since >> 2) : !g.year || g.year <= year) add('grave', g.at, `${g.name}${g.year ? ', died ' + g.year : ''}`, '∩');
+  $('when').textContent = since ? `only ${stretch(since, until)}` : until === P.quarters - 1 ? `all of ${P.years[0]}–${P.years[1]}` : `up to ${SEASONS[until % 4]} ${year}`; $('until').value = until; shaft(); dirty = true; }
 // A whole fort is drawn to scale. A narrow band is stretched so its levels separate.
 function project(x, y, z) { const span = band[1] - band[0] + 1, ax = x - X / 2, ay = y - Y / 2, az = (z - (band[0] + band[1]) / 2) * Math.max(1, Math.min(9, 110 / span));
   const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch), rx = ax * cy - ay * sy, ry = ax * sy + ay * cy, depth = ry * cp - az * sp;
@@ -391,18 +405,20 @@ function frame(lo, hi, zoom, on) { spin = false; target = on || null; band = [Ma
   if (to && sheet.w) { const p = project(...to); cam.px = sheet.w / 2 - p[0]; cam.py = sheet.h / 2 - p[1]; } }
 const busiest = (rows, z) => { const n = {}; let best = null; for (const r of rows) { const k = z(r); n[k] = (n[k] || 0) + 1; if (best === null || n[k] > n[best]) best = k; } return best; };
 { const preset = (label, fn) => { const b = make('button', 'link', label); b.onclick = fn; $('presets').append(b); }, deep = busiest(P.deaths.filter(d => d.dwarf), d => d.at[2]), halls = P.levels[0]?.[0];
-  preset('Whole fort', () => { cam.pitch = .5; frame(0, Z - 1, 1); }); if (halls !== undefined) preset('The halls', () => { cam.pitch = .8; frame(halls - 4, halls + 7, 1.8); }); if (deep !== null) preset('Where dwarves die', () => { cam.pitch = .8; frame(deep - 8, deep + 3, 1.8); });
+  preset('Whole fort', () => { if (since) { since = 0; until = P.quarters - 1; } cam.pitch = .5; frame(0, Z - 1, 1); }); if (halls !== undefined) preset('The halls', () => { cam.pitch = .8; frame(halls - 4, halls + 7, 1.8); }); if (deep !== null) preset('Where dwarves die', () => { cam.pitch = .8; frame(deep - 8, deep + 3, 1.8); });
   const placed = P.deaths.length, lost = P.unplaced.dwarf + P.unplaced.other, exact = P.deaths.filter(d => d.how === 'exact').length;
   $('caveat').textContent = !(placed + lost) ? 'No death to place.' : `${placed} of ${placed + lost} deaths placed: ${exact} by the victim's own last fight, ${placed - exact} by the nearest blow that names their kind.` + (P.level_years[0] === null ? '' : ` Daily life is known by level only, from ${P.level_years[0]} to ${P.level_years[1]}.`) + ' Early blows may include drill.'; }
-$('until').max = P.quarters - 1; $('until').oninput = e => { until = +e.target.value; gather(); };
-$('play').onclick = () => { const stop = () => { clearInterval(playing); playing = null; $('play').textContent = 'Play'; }; if (playing) return stop(); if (until >= P.quarters - 1) until = -1; $('play').textContent = 'Pause'; const next = () => { until++; gather(); if (until >= P.quarters - 1) stop(); }; playing = setInterval(next, 700); next(); };
+$('until').max = P.quarters - 1; $('until').oninput = e => { since = 0; until = +e.target.value; gather(); };
+$('play').onclick = () => { const stop = () => { clearInterval(playing); playing = null; $('play').textContent = 'Play'; }; if (playing) return stop(); if (since || until >= P.quarters - 1) { since = 0; until = -1; } $('play').textContent = 'Pause'; const next = () => { until++; gather(); if (until >= P.quarters - 1) stop(); }; playing = setInterval(next, 700); next(); };
 shown.map = () => { if (sheet.fit()) gather(); };
 
 /* ---------- data ---------- */
-const paper = new Sheet($('chart'), 8, 16, 14); let chart = D.charts[0], hidden = new Set(), cross = null, frame2 = null;
-choice('charts', D.charts.map(c => [c.tab, c]), c => { chart = c; hidden = new Set(); page(); });
+const paper = new Sheet($('chart'), 8, 16, 14); const CHARTS = D.chronicle ? [{ tab:'Chronicle', kind:'chronicle', title:D.chronicle.says, series:[] }, ...(D.nemesis ? [{ tab:'Nemesis', kind:'nemesis', title:D.nemesis.says, series:[] }] : []), ...D.charts] : D.charts;
+let chart = CHARTS[0], hidden = new Set(), cross = null, frame2 = null;
+choice('charts', CHARTS.map(c => [c.tab, c]), c => { chart = c; hidden = new Set(); page(); });
 const colourOf = i => chart.series.length > 1 ? D.colours[i % D.colours.length] : C.gold;
-function page() { if (!chart) { $('charttitle').textContent = 'This log holds nothing to chart yet.'; $('plot').style.display = $('legend').style.display = 'none'; return; } $('charttitle').textContent = chart.title; $('chartnote').textContent = chart.note || ''; $('legend').replaceChildren(); $('bars').replaceChildren(); const lines = chart.kind === 'lines'; $('plot').hidden = !lines; $('plot').style.display = lines ? '' : 'none'; $('legend').style.display = chart.series.length > 1 ? '' : 'none';
+function page() { if (!chart) { $('charttitle').textContent = 'This log holds nothing to chart yet.'; $('plot').style.display = $('legend').style.display = 'none'; return; } $('charttitle').textContent = chart.title; $('chartnote').textContent = chart.note || ''; for (const id of ['legend','bars','crises','moment','foes']) $(id).replaceChildren(); $('chart').classList.toggle('walk', chart.kind === 'chronicle'); $('chart').tabIndex = chart.kind === 'chronicle' ? 0 : -1;
+  if (chart.kind === 'chronicle') { $('plot').hidden = false; $('plot').style.display = ''; $('legend').style.display = 'none'; return walk(); } if (chart.kind === 'nemesis') { $('plot').hidden = true; $('plot').style.display = $('legend').style.display = 'none'; return hunt(); } const lines = chart.kind === 'lines'; $('plot').hidden = !lines; $('plot').style.display = lines ? '' : 'none'; $('legend').style.display = chart.series.length > 1 ? '' : 'none';
   if (!lines) { const most = Math.max(...chart.values, 1), wide = Math.max(10, Math.floor(($('data').clientWidth - 90 - Math.max(...chart.labels.map(l => l.length)) * 8.3 - 70) / 8.3)); chart.labels.forEach((l, i) => { const v = chart.values[i], b = make('span', 'b'); b.append('█'.repeat(v ? Math.max(1, Math.round(v / most * Math.min(wide, 96))) : 0) + ' ', make('b', '', fmt(v))); $('bars').append(make('span', '', l), b); }); return; }
   if (chart.series.length > 1) $('legend').append(...chart.series.map((s, i) => tick(s.label, true, colourOf(i), b => { hidden.has(s.key) ? hidden.delete(s.key) : hidden.add(s.key); b.set(!hidden.has(s.key)); plot(); }, ['[█] ','[ ] '])));
   if (paper.fit()) plot(); }
@@ -416,10 +432,65 @@ function plot() { paper.wipe(); const L = 8, B = paper.rows - 4, W = paper.cols 
   chart.series.forEach((s, i) => { if (hidden.has(s.key)) return; const colour = colourOf(i), rank = 3 + (chart.series.length - i) / 100; let last = null; for (let c = L + 1; c <= L + W; c++) { const v = valueAt(s, xOf(c)); if (v === null) continue; const r = row(v);
       if (last === null || last === r) paper.put(c, r, '─', colour, rank); else { const down = r > last, [t, b] = down ? [last, r] : [r, last]; for (let y = t + 1; y < b; y++) paper.put(c, y, '│', colour, rank); paper.put(c, last, down ? '┐' : '┘', colour, rank); paper.put(c, r, down ? '└' : '┌', colour, rank); } last = r; } });
   if (cross !== null) for (let r = 0; r < B; r++) paper.put(cross, r, '┊', C.dim, 1); paper.paint(); }
-$('chart').onpointermove = e => { if (chart.kind !== 'lines') return; const r = $('chart').getBoundingClientRect(), c = Math.floor((e.clientX - r.left) / paper.cw); if (c <= frame2.L || c > frame2.L + frame2.W) { cross = null; plot(); return tip(); } cross = c; plot(); const x = frame2.xOf(c), share = chart.y_range?.[1] < 2, start = P.years[0] * 336;
+// Nemesis: the killers by kind, then by name. Choosing one opens it in place.
+let hunted = null, quarry = null;
+function hunt() { const N = D.nemesis, most = Math.max(...N.rows.filter(r => r.race).map(r => r.kills)), box = $('foes'); box.replaceChildren(); let races = true;
+  $('chartnote').textContent = 'Choose a line for everybody it killed. "Not seen to die" is all the log can say: it may be dead, or still out there.';
+  for (const r of N.rows) { if (races && !r.race) { races = false; box.append(make('hr')); }
+    const b = make('button', r.race ? 'race' : ''); b.append(make('span', '', r.name), make('span', 'n', fmt(r.kills))); if (r.race) b.append(make('span', 'b' + (r.known ? '' : ' none'), '█'.repeat(Math.max(1, Math.round(r.kills / most * 34))))); b.append(make('span', 'f', r.fate));
+    b.setAttribute('aria-expanded', r === hunted); b.onclick = () => { hunted = hunted === r ? null : r; hunt(); $('foes').querySelectorAll(':scope > button')[N.rows.indexOf(r)].focus({ preventScroll:true }); }; box.append(b); if (r === hunted) box.append(prey(r)); }
+  if (N.others) box.append(make('hr'), make('p', 'aside', N.others)); }
+function prey(r) { const box = make('div'), list = make('dl'), links = make('div', 'tools'), link = (label, fn) => { const b = make('button', 'link', label); b.onclick = fn; links.append(b); }, qs = Object.keys(r.seasons).map(Number);
+  for (const [season, who] of r.victims) { const dd = make('dd'); dd.append(...who.map(w => make('div', '', w))); list.append(make('dt', '', season), dd); }
+  if (K) link('Mark it on the Chronicle', () => { quarry = r; moment = { q:r.worst_q, crisis:null }; $('charts').children[0].click(); });
+  link('Read this in the notes', e => { if (!tell(r.worst_q)) tip(e, ['No sitting tells of it.']); });
+  link('Show it on the map', () => only(Math.min(...qs), Math.max(...qs)));
+  if (r.beast !== null) link('Open it in the Bestiary', () => { go('bestiary'); face(D.beasts[r.beast]); $('foe').scrollIntoView({ block:'nearest' }); });
+  box.append(list, links); return box; }
+// The map held to some seasons, looking at where most of their deaths were.
+function only(a, b) { since = a; until = b; const z = busiest(P.deaths.filter(d => d.q >= a && d.q <= b), d => d.at[2]); go('map'); cam.pitch = .8; z === null ? frame(0, Z - 1, 1) : frame(z - 5, z + 5, 1.5); }
+// The Chronicle: one column to a season, or to a year once seasons do not fit.
+const K = D.chronicle; let moment = null, pointed = null;
+if (K) { const worst = [...K.crises].sort((a, b) => b.lost - a.lost)[0]; moment = { q:worst ? worst.worst_q : K.seasons.at(-1).q, crisis:worst || null }; }
+const inside = (c, q) => c.q <= q && q <= c.last_q;
+// Years, or as many years to a column as it takes for a very old fort to fit.
+function bundle(room) { const n = [1,2,5,10,20,50,100,200,500].find(n => K.years.length / n + 1 <= room) || 1000; if (n === 1) return K.years;
+  const out = []; for (const y of K.years) { const last = out.at(-1), key = Math.floor(y.year / n); if (last && last.key === key) Object.assign(last, { last_q:y.last_q, until:y.year, heads:y.heads, read:last.read || y.read, lost:last.lost + y.lost }); else out.push({ ...y, key, until:y.year }); }
+  for (const c of out) c.says = `${c.year} to ${c.until}: ${fmt(c.lost)} lost` + (c.heads === null ? '.' : `, ${fmt(c.heads)} living here at the end of it.`); return out; }
+function pillars() { const L = 9, W = paper.cols - L - 2, fits = cols => Math.floor(W / cols.length), cols = fits(K.seasons) >= 3 ? K.seasons : bundle(W); return { L, cols, cell:Math.min(14, Math.max(1, fits(cols))) }; }
+function rise() { paper.wipe(); const { L, cols, cell } = pillars(), B = paper.rows - (quarry ? 5 : 4), most = Math.max(1, ...cols.map(c => c.heads || 0)), wide = Math.max(1, cell - 1), x = i => L + 1 + i * cell;
+  let step = 1; for (const s of [1,2,5,10,20,50,100,200,500,1000,2000,5000]) if (most / (step = s) <= Math.max(1, B / 3)) break; const top = Math.ceil(most / step) * step, high = v => v / top * (B - 1);
+  for (let v = 0; v <= top; v += step) { if (v && !cols.some(c => c.heads)) break; const r = B - Math.round(high(v)); paper.word(L - 1 - fmt(v).length, r, fmt(v), C.dim); if (v) for (let c = L + 1; c < x(cols.length); c += 3) paper.put(c, r, '·', C.seam); }
+  for (let c = L; c < x(cols.length); c++) paper.put(c, B, '═', C.seam);
+  let year = -9, said = -9; cols.forEach((c, i) => { const here = inside(c, moment.q), colour = here ? C.lit : c === pointed ? C.gold : c.read ? C.gold : C.ochre, h = high(c.heads || 0), full = Math.floor(h), part = Math.round((h - full) * 8);
+    for (let w = 0; w < wide; w++) { for (let r = 0; r < full; r++) paper.put(x(i) + w, B - 1 - r, '█', colour, 2, c === pointed || here ? 1 : c.read ? .82 : .5); if (part) paper.put(x(i) + w, B - 1 - full, ' ▁▂▃▄▅▆▇█'[part], colour, 2, c === pointed || here ? 1 : c.read ? .82 : .5); }
+    if (c.year !== year && x(i) > said + 1) { paper.word(x(i), B + 1, String(c.year), C.dim); said = x(i) + String(c.year).length; year = c.year; }
+    const lost = String(c.lost || '·'); if (cell > 1 && lost.length <= wide) [...lost].forEach((g, w) => paper.put(x(i) + w, B + 2, g, c.lost ? C.death : C.seam, 3)); else paper.put(x(i), B + 2, '▪', C.death, 3);
+    if (quarry) { const n = Object.entries(quarry.seasons).reduce((a, [q, n]) => inside(c, +q) ? a + n : a, 0), t = String(n || '·'); if (cell > 1 && t.length <= wide) paper.word(x(i), B + 4, t, n ? C.lit : C.seam); else if (n) paper.put(x(i), B + 4, '▪', C.lit, 3); }
+    const own = K.crises.filter(k => inside(c, k.worst_q)); if (own.length) { const name = String(K.crises.indexOf(own[0]) + 1), tag = cell > 1 && name.length <= wide ? name : '▲'; [...tag].forEach((g, w) => paper.put(x(i) + w, B + 3, g, own.includes(moment.crisis) ? C.lit : C.gold, 4)); } });
+  if (!cols.some(c => c.heads)) paper.word(L + 2, B >> 1, 'Nobody counted heads in this log.', C.dim);
+  paper.word(1, B + 2, 'lost', C.dim); paper.word(1, B + 3, 'crises', C.dim); if (quarry) paper.word(1, B + 4, 'of those', C.dim); paper.paint(); }
+function walk() { $('chartnote').textContent = 'Bars are how many lived here. Choose one, or a crisis, to read it; the arrow keys walk along them, and [ and ] step between crises. A dim bar carries the last head count over.';
+  $('crises').replaceChildren(...K.crises.map(k => { const b = make('button'); b.append(make('b', '', `${K.crises.indexOf(k) + 1} `), `${k.name}, ${k.lost} dead`); b.setAttribute('aria-pressed', k === moment.crisis); b.onclick = () => settle(k.worst_q, k); return b; }));
+  if (quarry) { const b = make('button', '', `Of those: ${quarry.name}, ${fmt(quarry.kills)} in all. Clear`); b.onclick = () => { quarry = null; walk(); }; $('crises').prepend(b); }
+  const k = moment.crisis, cols = paper.fit() ? pillars().cols : K.seasons, c = cols.find(c => inside(c, moment.q)), box = $('moment'), links = make('div', 'tools'); box.replaceChildren();
+  if (k) { const chain = make('dl'); for (const [day, said] of k.chain) chain.append(make('dt', '', `day ${day}`.replace('-', '−')), make('dd', '', said)); box.append(make('h3', '', `${K.crises.indexOf(k) + 1}. ${k.name}`), make('p', 'aside', k.span), make('p', 'say', k.tally), chain, ...k.facts.map(f => make('p', '', f)), ...k.around.map(f => make('p', 'aside', f))); }
+  else box.append(make('p', 'say', c.says));
+  const link = (label, fn) => { const b = make('button', 'link', label); b.onclick = fn; links.append(b); }, worst = k ? k.worst_q : K.seasons.filter(s => inside(c, s.q)).reduce((a, b) => b.lost > a.lost ? b : a).q;
+  link('Read this in the notes', e => { if (!tell(worst)) tip(e, ['No sitting tells of it.']); });
+  link('Show it on the map', () => k ? only(k.q, k.last_q) : only(c.q, c.last_q));
+  box.append(links); if (paper.w) rise(); }
+function settle(q, crisis) { moment = { q, crisis:crisis || null }; walk(); }
+const crisisAt = c => K.crises.find(k => inside(c, k.worst_q)) || K.crises.find(k => k.q <= c.last_q && k.last_q >= c.q);
+const columnAt = e => { const r = $('chart').getBoundingClientRect(), { L, cols, cell } = pillars(); return cols[Math.floor(((e.clientX - r.left) / paper.cw - L - 1) / cell)] || null; };
+$('chart').onclick = e => { const c = chart.kind === 'chronicle' && columnAt(e); if (c) settle(c.q, crisisAt(c)); };
+$('chart').onkeydown = e => { if (chart.kind !== 'chronicle') return; const { cols } = pillars(), i = cols.findIndex(c => inside(c, moment.q)), to = { ArrowLeft:i - 1, ArrowRight:i + 1, Home:0, End:cols.length - 1 }[e.key];
+  if (to !== undefined) { e.preventDefault(); const c = cols[max(0, min(cols.length - 1, to))]; return settle(c.q, crisisAt(c)); }
+  if ('[]'.includes(e.key) && K.crises.length) { const by = e.key === ']' ? 1 : -1, n = K.crises.indexOf(moment.crisis), ahead = K.crises.filter(k => by > 0 ? k.worst_q > moment.q : k.worst_q < moment.q), k = n >= 0 ? K.crises[max(0, min(K.crises.length - 1, n + by))] : (by > 0 ? ahead[0] : ahead.at(-1)) || K.crises.at(by > 0 ? -1 : 0); settle(k.worst_q, k); } };
+$('chart').onpointermove = e => { if (chart.kind === 'chronicle') { const c = columnAt(e); if (c !== pointed) { pointed = c; rise(); } const k = c && crisisAt(c); return tip(e, c && [c.says, ...(k ? [`Crisis ${K.crises.indexOf(k) + 1}: ${k.name}, ${k.lost} dead`] : [])]); } if (chart.kind !== 'lines') return; const r = $('chart').getBoundingClientRect(), c = Math.floor((e.clientX - r.left) / paper.cw); if (c <= frame2.L || c > frame2.L + frame2.W) { cross = null; plot(); return tip(); } cross = c; plot(); const x = frame2.xOf(c), share = chart.y_range?.[1] < 2, start = P.years[0] * 336;
   const before = (chart.x_ticks || []).filter(t => t[0] <= x).at(-1), said = chart.key === 'survival' ? `${(x / 336).toFixed(1)} years after arriving` : before ? `After the start of ${before[1]}` : 'In the first year';
   tip(e, [said, ...chart.series.filter(s => !hidden.has(s.key)).map(s => [s, valueAt(s, x)]).filter(v => v[1] !== null).sort((a, b) => b[1] - a[1]).map(([s, v]) => `${share ? Math.round(v * 100) + '%' : fmt(v)} ${s.label}`)]); };
-$('chart').onpointerleave = () => { cross = null; tip(); if (chart.kind === 'lines') plot(); };
+$('chart').onpointerleave = () => { cross = null; tip(); if (chart?.kind === 'chronicle') { pointed = null; return rise(); } if (chart.kind === 'lines') plot(); };
 shown.data = page;
 
 /* ---------- solids: the stones of the cemetery, the pieces of the museum ----------
@@ -862,7 +933,7 @@ function massif() {
   canvas.tabIndex = 0; canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-label', 'The fort as a mountain cut open. The list beside it says what is in each hall. Left and right arrows turn it.');
   const set = (yaw, pitch) => { view2.yaw = max(-.6, min(.6, yaw)); view2.pitch = max(0, min(.4, pitch)); cancelAnimationFrame(turn2); turn2 = requestAnimationFrame(() => sheet.show(t, 1, view2.yaw, view2.pitch, true, 2)); clearTimeout(fine); fine = setTimeout(show, 180); };
   const hall = e => { const b = canvas.getBoundingClientRect(), x = ((e.clientX - b.left) / b.width - .5) * cols, v = t.tall / 2 - ((e.clientY - b.top) / b.height - .5) * rows * 2; return t.rooms.find(r => v > r.y && v < r.y + r.h && abs(x - r.x) < r.w); };
-  const visit = r => { until = P.quarters - 1; go('map'); cam.pitch = .8; frame(r.low - 3, r.high + 3, 1.5); }; let from = null, moved = 0;
+  const visit = r => { since = 0; until = P.quarters - 1; go('map'); cam.pitch = .8; frame(r.low - 3, r.high + 3, 1.5); }; let from = null, moved = 0;
   canvas.onpointerdown = e => { from = [e.clientX, e.clientY, view2.yaw, view2.pitch]; moved = 0; canvas.setPointerCapture(e.pointerId); tip(); };
   canvas.onpointermove = e => { if (from) { moved = max(moved, len(e.clientX - from[0], e.clientY - from[1])); if (moved > 4) set(from[2] + (e.clientX - from[0]) * .005, from[3] + (e.clientY - from[1]) * .003); return; } const r = hall(e); canvas.style.cursor = r ? 'pointer' : ''; tip(e, r && [r.name, ...r.says, 'Choose it to open the map here.']); };
   canvas.onpointerup = e => { const r = moved <= 4 && from && hall(e); from = null; if (r) visit(r); }; canvas.onpointercancel = () => from = null; canvas.onpointerleave = () => tip(); canvas.ondblclick = () => set(REST2.yaw, REST2.pitch);

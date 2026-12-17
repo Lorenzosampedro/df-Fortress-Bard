@@ -400,6 +400,9 @@ Dangledmines lives at elevation 13, dies at -106 and buries its dead at 14.
 arrows turn · + - zoom · [ ] levels · space spin · 0 reset · o codex
 ```
 
+`m` on the Chronicle opens the Map on a few seasons only, and the caption says
+which.
+
 `x` is a dwarf's death and `·` anyone else's. `[` and `]` step through twelve
 levels at a time, starting where the deaths or the living are.
 
@@ -440,11 +443,12 @@ exists.
   for the fort and the sitting (`Dangledmines_session-44_liner_notes.txt`).
   A fight of one blow that killed nobody is a line, not a battle. Long lines
   wrap under their own indentation on screen; copies keep one line per fact.
-- **Data** — survival curves per race and cause/victim breakdowns, drawn
+- **Data** — opens on **the Chronicle** (below), then survival curves per race and cause/victim breakdowns, drawn
   inside the terminal with `plotext`. Always fort-wide across every session
   in the log (survival statistics fitted to a single sitting are too thin
   to mean anything), which the UI labels explicitly. One sub-tab per chart
-  — **Survival · Causes · Victims · Population · Seasons · Artifacts** —
+  — **Chronicle · Nemesis · Survival · Causes · Victims · Population · Seasons ·
+  Artifacts** —
   so each gets the whole pane, rather than six charts sharing one long
   scroll. The tabs are built from the `CHARTS` registry in `bard/charts.py`,
   so a new chart arrives as a new tab with no UI change. Each chart claims
@@ -503,6 +507,85 @@ mutiny that no single quoted strike would tell you about.
 Two knobs in `bard/curate.py`, if a fight reads too thin or too noisy:
 `MAX_QUOTED_BLOWS_PER_BATTLE` and `MAX_COMBATANT_PAIRS`.
 
+## The Chronicle: what happened to this fort, and when
+
+The first tab of Data. One column is a season: the bar is how many lived
+there, `lost` how many of the fort's own died, and a number marks a **crisis**.
+It works on any log the logger ever wrote, whatever the fort's race, age or
+size, and needs nothing new in the Lua.
+
+```
+       60                         ▃  ▆  █  █  █  █  █  █  █  ▅  ▇  ▇  █  █  █
+       40    ▁     ▇  ▂  ▂  ▂  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █
+       20    █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █
+             113   114         115         116         117         118 ►
+  lost      38  2  2 21  6  1  1  ·  ·  1  1  ·  ·  1  ·  6  1  ·  ·  ·  ·
+  crises     ①        ②  ③                                ④
+                      ▲
+  summer 114: 21 dwarves lost, 24 left at the end of it.
+  ② Thomo Hateevils the Murky, 20 dead. Enter opens it.
+```
+
+| Key | Does |
+|---|---|
+| `←` `→`, `Home` `End` | move through time |
+| `[` `]` | previous or next crisis |
+| `Enter`, `Esc` | open the crisis you are on, close it |
+| `g` | go to that season in the liner notes |
+| `m` | show only those seasons on the Map; `0` there brings the rest back |
+| `y` | a column to a year instead of a season |
+
+In the Codex the same chart is the first of the Data chapter: choose a bar or
+a crisis, or use the same arrow and bracket keys. A fort too long for the page
+is drawn a year to a column, or several.
+
+**What a crisis is.** Three or more of the fort's own dead, each within 20 days
+of the one before. It is worked out from the log, so old forts have theirs too.
+It takes the name of whoever did at least half of it. Opened, it is told in
+order: what arrived in the 30 days before, the first and last to die, who was
+killing and what became of them, the tantrums and breakdowns of the season
+after, anything you wrote with `bard-note`, and the crises either side.
+
+**Whose dead.** Anyone the log ever recorded as a citizen, and the rest of the
+fort's race less its traders, envoys and visitors.
+
+**What it will not say.** That one thing caused another: it gives the order and
+the days between. Nor a head count nobody took: a dim bar carries the last one
+over, and a log with none has no bars.
+
+## Nemesis: who killed them, and did the fort get them back
+
+The second tab of Data. First every kind of killer with its share of the dead,
+then the killers one by one: those with a name of their own, and any nameless
+one with three kills or more.
+
+```
+  82 dwarves lost. Of 42 known killers, 39 are since dead.
+
+▸ olm men              52  █████████████████████  41 killers, 38 since dead
+  a forgotten beast    18  ███████                1 killer, since dead
+  no killer recorded   12  █████
+
+  Thomo Hateevils the Murky, Forgotten Beast            18  slain by a dwarf 5 days after its last kill
+  Bumaludiz Worrypresent the Dreamy, Olm Man Spearman    5  slain by a dwarf within a day
+```
+
+| Key | Does |
+|---|---|
+| `↑` `↓`, `Home` `End` | choose a killer |
+| `Enter`, `Esc` | list everybody it killed, close the list |
+| `t` | mark its kills on the Chronicle; `Esc` there clears the mark |
+| `g` | go to its worst season in the liner notes |
+| `m` | show the seasons it killed in on the Map |
+| `b` | open its page in the Bestiary, when it has one |
+
+In the Codex, choose a line to open it in place, with the same four links.
+
+**What it will not say.** That a killer is alive: with no death in the log it
+was "not seen to die". The deaths nobody was blamed for keep a row, so the rest
+never look like the whole story. A killer can die before its victim does, since
+a wound can take days.
+
 ## The Codex: the fort as a web page
 
 Press `o` on any tab. The Bard writes everything it knows about the fort on
@@ -517,7 +600,7 @@ Six chapters, each on the key lit in its name:
 | Overview | The fort as a mountain cut open, the ground, the living, the estate, and the dwarves lost each season; choosing a season opens its notes |
 | Liner notes | Every sitting, filtered by kind, with a search across all of them |
 | Map | The fort in three dimensions, with its levels as a shaft beside it and a season slider |
-| Data | The six charts |
+| Data | The Chronicle, Nemesis, and the six charts |
 | Cemetery | Every slab as a stone you can turn, its epitaph carved on the face |
 | Bestiary | Every creature of renown as a statue built from the words of its description, a skull at its foot for each dwarf it killed |
 | Museum | Every artifact on a plinth you can turn, with its scenes below |

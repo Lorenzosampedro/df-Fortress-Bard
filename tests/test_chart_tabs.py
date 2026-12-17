@@ -92,7 +92,10 @@ def drive(fort, body):
 
 
 def test_every_registered_chart_gets_its_own_tab(fort):
-    """Property 1, structurally: a tab, a container and a caption per key."""
+    """Property 1, structurally: a tab, a container and a caption per key.
+
+    Plus the Chronicle and Nemesis, widgets of their own, not in the registry.
+    """
     def check(app):
         from textual.widgets import TabPane
         panes = {pane.id for pane in app.query("#chart-tabs TabPane")}
@@ -101,6 +104,7 @@ def test_every_registered_chart_gets_its_own_tab(fort):
 
     panes, containers = drive(fort, check)
     expected = {f"chart-tab-{key}" for key, _t, _b in charts.CHARTS}
+    expected |= {"chart-tab-chronicle", "chart-tab-nemesis"}
     assert panes == expected, f"tabs do not match the registry: {panes}"
     assert all(containers)
 
@@ -194,6 +198,8 @@ def test_the_caption_is_on_screen(fort):
     text, because the widget reported the right content the whole time.
     """
     async def look(app, pilot):
+        app.query_one("#chart-tabs").active = "chart-tab-survival"
+        await pilot.pause()
         await pilot.pause()
         note = app.query_one("#chart-note-survival")
         # Against the Data pane, not the screen: a caption pushed past the
@@ -218,6 +224,7 @@ def test_no_race_line_is_clipped_by_the_picker(fort):
     from bard.app import PICKER_NAME_WIDTH, PICKER_WIDTH
 
     async def measure(app, pilot):
+        app.query_one("#chart-tabs").active = "chart-tab-survival"
         # Two pauses: the picker's width is set when the charts land, and a
         # widget reports the size it was LAID OUT at, not the one it has just
         # been given. Measured a frame too early it reads 27 of an eventual

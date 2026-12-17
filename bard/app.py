@@ -36,8 +36,11 @@ from textual.screen import ModalScreen
 from textual.theme import Theme
 
 from analysis.beasts import build_bestiary
+from analysis.chronicle import SEASONS, build_chronicle
+from analysis.nemesis import build_nemesis
 from analysis.places import build_places
 from analysis.ingest import (
+    TICKS_PER_YEAR,
     build_artifact_commemoration_reads,
     build_artifact_scene_reads,
     build_cemetery,
@@ -57,7 +60,10 @@ from bard import codex as codex_module
 from bard import curate as curate_module
 from bard import fort_state as fort_state_module
 from bard import live as live_module
+from bard import nemesis as nemesis_module
 from bard import phrasing
+from bard.chronicle import ChroniclePanel
+from bard.nemesis import NemesisPanel
 from bard.fort_map import FortMap
 from bard.prompt import build_prompt
 
@@ -628,9 +634,12 @@ class BardApp(App):
         self.overview = {}
         self.depths = {}
         self.places = None
+        self.chronicle = None
+        self.nemesis = None
         self.first_read = {}
         self.later_reads = {}
         self.current_text = ""
+        self._notes_shown = ""  # the same, as wrapped on screen
         # What to call `current_text` in a file: the fort and the sitting it
         # belongs to, fixed when it is rendered rather than when it is saved.
         self._current_stem = ""
@@ -711,6 +720,13 @@ class BardApp(App):
                         id="scope-note",
                     )
                     with SettledTabbedContent(id="chart-tabs"):
+                        # First, and not in the registry: it is walked through
+                        # rather than looked at, so it is a widget with keys
+                        # of its own, the way the Map is.
+                        with TabPane("Chronicle", id="chart-tab-chronicle"):
+                            yield ChroniclePanel(id="chronicle")
+                        with TabPane("Nemesis", id="chart-tab-nemesis"):
+                            yield NemesisPanel(id="nemesis")
                         for key, title, _builder in charts_module.CHARTS:
                             with TabPane(title, id=f"chart-tab-{key}"):
                                 yield from self._compose_chart_pane(key)
@@ -920,6 +936,10 @@ class BardApp(App):
                 Text("The fort's census is still being read…"))
         self.places = None
         self.query_one("#fort-map", FortMap).clear()
+        self.chronicle = None
+        self.query_one("#chronicle", ChroniclePanel).clear()
+        self.nemesis = None
+        self.query_one("#nemesis", NemesisPanel).clear()
         for key, _title, _builder in charts_module.CHARTS:
             container = self.query_one(f"#chart-{key}", ScrollableContainer)
             container.remove_children()
@@ -1006,6 +1026,8 @@ class BardApp(App):
                 "overview": build_overview(timeline),
                 "depths": depths,
                 "places": build_places(timeline, indexes["attribution"], depths),
+                "chronicle": build_chronicle(timeline),
+                "nemesis": build_nemesis(timeline),
             }
             if not paint(self._apply_fort_state, state):
                 return
@@ -1131,6 +1153,13 @@ class BardApp(App):
         self.places = state["places"]
         self.query_one("#fort-map", FortMap).show_places(
             self.places, self.source["label"])
+        self.chronicle = state["chronicle"]
+        self.nemesis = state["nemesis"]
+        self.query_one("#chronicle", ChroniclePanel).show_chronicle(
+            self.chronicle, self.source["label"])
+        self.query_one("#nemesis", NemesisPanel).show_nemesis(
+            self.nemesis, self.bestiary, self.source["label"])
+        self._refresh_mark()
         self._build_fort_state()
 
     def _apply_charts(self, survival, built):
@@ -1649,7 +1678,97 @@ class BardApp(App):
             curate_module.render(entries), self._pane_width("tab-notes"))
         # rich Text rather than markup: DF's own report strings contain
         # brackets and other characters Textual would try to parse.
+        self._notes_shown = shown
         self.query_one("#liner-notes", Static).update(Text(shown))
+
+    def on_chronicle_panel_go(self, event: ChroniclePanel.Go):
+        """Show the moment picked on the Chronicle in the notes or the map."""
+        if event.where == "map":
+            self._open_map(event.first_q, event.last_q)
+        else:
+            self._open_notes(event.start, event.end)
+
+    def on_nemesis_panel_go(self, event: NemesisPanel.Go):
+        """Show one killer's work on the Chronicle, the map or the notes, or
+        its own page in the Bestiary."""
+        row = event.row
+        if event.where == "chronicle":
+            self.query_one("#chronicle", ChroniclePanel).mark(row, event.name)
+            self.query_one("#chart-tabs", TabbedContent).active = "chart-tab-chronicle"
+        elif event.where == "map":
+            self._open_map(min(row["seasons"]), max(row["seasons"]))
+        elif event.where == "notes":
+            self._open_notes(*row["worst"])
+        else:
+            self._open_state("tab-bestiary")
+            self.call_after_refresh(self.call_after_refresh, self._scroll_bestiary_to,
+                                    self.bestiary["beasts"][event.beast]["name"])
+
+    def _refresh_mark(self):
+        """Keep a killer marked on the Chronicle counted up to date."""
+        panel = self.query_one("#chronicle", ChroniclePanel)
+        marked = panel.view.marked
+        if marked:
+            rows = nemesis_module.rows_of(self.nemesis) if self.nemesis else []
+            row = next((row for row in rows if row["key"] == marked["key"]), None)
+            panel.mark(row, marked["name"], follow=False)
+
+    def _open_state(self, tab):
+        self.query_one("#state-tabs", TabbedContent).active = tab
+        self.query_one("#panes", TabbedContent).active = "tab-state"
+
+    def _scroll_bestiary_to(self, name):
+        if not self.is_running:
+            return
+        page = str(self.query_one("#fort-bestiary", Static).render())
+        for at, line in enumerate(page.split("\n")):
+            # A long name is wrapped, so its first line only begins it.
+            if line.startswith("  ◆ ") and f"{name},".startswith(line[4:].strip()):
+                self.query_one("#bestiary-scroll", VerticalScroll).scroll_to(
+                    y=at, animate=False)
+                return
+
+    def _open_map(self, first_q, last_q):
+        self.query_one("#fort-map", FortMap).show_seasons(first_q, last_q)
+        self._open_state("tab-map")
+
+    def _open_notes(self, start, end):
+        index = self._sitting_telling(start, end)
+        if index is None:
+            self.notify("No sitting in the liner notes covers that season.")
+            return
+        self.query_one("#panes", TabbedContent).active = "tab-notes"
+        listing = self.query_one("#sessions", ListView)
+        if listing.index != index:
+            listing.index = index
+        # Two refreshes: the list says it moved, then the page is laid out.
+        self.call_after_refresh(self.call_after_refresh,
+                                self._scroll_notes_to, start)
+
+    def _sitting_telling(self, start, end):
+        """The sitting that tells most of a stretch: its deaths, then anything."""
+        best, most = None, (0, 0)
+        for index, session in enumerate(self.sessions):
+            if session["end_tick"] < start or session["start_tick"] > end:
+                continue
+            events = session["events"]
+            inside = events[events["absolute_tick"].between(start, end)]
+            told = (int((inside["event_type"] == "unit_death").sum()), len(inside))
+            if told > most:
+                best, most = index, told
+        return best
+
+    def _scroll_notes_to(self, tick):
+        """Bring a season's heading to the top, when this sitting has it."""
+        if not self.is_running:
+            return
+        season = SEASONS[tick % TICKS_PER_YEAR * 4 // TICKS_PER_YEAR]
+        heading = f"{season}, year {tick // TICKS_PER_YEAR}"
+        for row, line in enumerate(self._notes_shown.split("\n")):
+            if line.startswith("──") and heading in line.lower():
+                self.query_one("#notes-scroll", VerticalScroll).scroll_to(
+                    y=row, animate=False)
+                return
 
     def on_list_view_highlighted(self, event: ListView.Highlighted):
         if event.list_view.id == "sessions" and event.list_view.index is not None:
@@ -1682,7 +1801,7 @@ class BardApp(App):
     # _focus_pane.
     _NESTED_TABS = {
         "tab-state": ("#state-tabs", "tab-overview"),
-        "tab-data": ("#chart-tabs", "chart-tab-survival"),
+        "tab-data": ("#chart-tabs", "chart-tab-chronicle"),
     }
 
     # Which widget owns the arrow keys once a given pane is showing.
@@ -1700,6 +1819,8 @@ class BardApp(App):
         **{f"chart-tab-{key}": f"#chart-{key}"
            for key, _title, _builder in charts_module.CHARTS},
         "chart-tab-survival": "#picker-survival",
+        "chart-tab-chronicle": "#chronicle",
+        "chart-tab-nemesis": "#nemesis",
     }
 
     # Every sub-tab, mapped back to the outer pane and the nested tab strip
@@ -1711,6 +1832,8 @@ class BardApp(App):
                         "tab-bestiary", "tab-museum", "tab-map")},
         **{f"chart-tab-{key}": ("tab-data", "#chart-tabs")
            for key, _title, _builder in charts_module.CHARTS},
+        "chart-tab-chronicle": ("tab-data", "#chart-tabs"),
+        "chart-tab-nemesis": ("tab-data", "#chart-tabs"),
     }
 
     def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated):
@@ -1832,7 +1955,8 @@ class BardApp(App):
              "survival": self.survival, "cemetery": self.cemetery,
              "museum": self.museum,
              "bestiary": self.bestiary, "overview": self.overview,
-             "places": self.places,
+             "places": self.places, "chronicle": self.chronicle,
+             "nemesis": self.nemesis,
              "indexes": {"attribution": self.attribution,
                          "unit_names": self.unit_names,
                          "first_read": self.first_read,

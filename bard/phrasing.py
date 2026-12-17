@@ -219,3 +219,18 @@ def named(value):
         return None
     text = str(value).strip()
     return text if text and text != "nan" else None
+
+
+def days(days):
+    """A stretch of days in the unit a reader would use: "6 months"."""
+    if days < 56:
+        return f"{days} day{'' if days == 1 else 's'}"
+    if days < 336:
+        return f"{round(days / 28)} months"
+    years = round(days / 336)
+    return f"{years} year{'' if years == 1 else 's'}"
+
+
+def sentence(text):
+    """`text` with its first letter raised and a full stop."""
+    return text[:1].upper() + text[1:] + "."

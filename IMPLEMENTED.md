@@ -3241,3 +3241,138 @@ leaves the other thousand wrong.
 
 **Not drawn:** vague phrases such as "joints that bend backward" or "limbs that
 jut at strange angles". They stay in the text beside the statue.
+
+## Phase 29 — The Chronicle, and its crises (SHIPPED 2026-12-17)
+
+**Question it answers:** what happened to this fort, and when?
+
+```
+  The Chronicle of Dangledmines         82 dwarves lost, 72 of them in 4 crises
+
+       50                         ▄  ▄  ▄  ▄  ▄  ▄  ▄  ▄  ▁  ▄  ▄  █  █  █  █  ▄
+       40                      ▄  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █
+       30          ▄           █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █
+       20    ▁  ▁  █  ▁  ▄  ▄  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █
+       10    █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █
+        0    █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █  █
+             113   114         115         116         117         118         119
+  lost      38  2  2 21  6  1  1  ·  ·  1  1  ·  ·  1  ·  6  1  ·  ·  ·  ·  ·  1
+  crises     ①        ②  ③                                ④
+                      ▲
+  summer 114: 21 dwarves lost, 24 left at the season's end.
+  ② Thomo Hateevils. Enter opens the crisis.
+```
+
+One column is a season. Opening a crisis, in either place:
+
+```
+  ② Thomo Hateevils                                  summer 114, 15 days
+  36 dwarves before, 17 after. 20 died.
+
+  day  -1   The Forgotten Beast Thomo Atacxubkib has come!
+  day   0   Monom Eralmomuz, Cook, is the first to die
+  day   6   Thomo has killed 18
+  day  11   Thomo is slain by a dwarf
+  day  15   Urist Lòrònul, Dwarven Child, is the last to die
+
+  Before it   ① the olm men took 40, from 58 dwarves down to 21
+  After it    ③ the olm men returned 2 months later and 6 more died
+```
+
+The four it finds:
+
+| | from | lost | population | who |
+|---|---|---|---|---|
+| ① | autumn 113 | 40 | 58 to 21 | 33 different olm men, 3 days after an ambush |
+| ② | summer 114 | 20 | 36 to 17 | Thomo Hateevils, 18 of the 20 |
+| ③ | autumn 114 | 6 | 23 to 17 | 4 olm men, and 2 deaths with no killer recorded |
+| ④ | summer 117 | 6 | 58 to 53 | Bumaludiz Worrypresent 5, another olm man 1 |
+
+**How a crisis is recorded:** worked out from the log, so old forts get theirs
+too and nothing changes in the Lua. Three or more dwarf deaths, each within 20
+days of the one before. The threshold was measured: gaps of 10, 20 and 30 days
+all find 4 crises here, and 45 runs ② and ③ together. The chain is then built
+from what surrounds it: arrivals and ambushes up to 30 days before, tantrums
+and depressions up to a season after, and the crisis on either side. A
+`player_note` written in that window joins the chain in the player's own words.
+
+**Refuses to say:**
+- that one thing *caused* another. It gives the order and the days between.
+  Two of the six who died in ④ had been reported depressed for months; that
+  is a fact worth printing, and not an explanation.
+- a population for a season with no reading. The bar carries the last one,
+  drawn dim.
+- "a battle" from a count of blows. Most attributed blows are sparring, and
+  the 113 and 114 logs carry no attribution at all, so a battle row would show
+  training as war and say nothing of the worst year. Deaths carry it instead.
+
+### What shipped
+
+`analysis/chronicle.py` works it out, `bard/chronicle.py` holds the words and
+the terminal widget, and the Codex takes the same words. The Chronicle is the
+first Data sub-tab but not in the `CHARTS` registry: it has keys of its own, as
+the Map does. The Map gained a season filter in both places.
+
+Lorenzo approved the sample with one condition: it must work for any fort. So
+the race, its plural and whose dead count come from the log, and it was read on
+three invented forts as well as the real ones: 70 years of elves with 31
+crises, 12 years of gnomes, and one quiet year.
+
+### What building it changed
+
+- **The counts before a crisis are one higher than in the sample** (37, not
+  36). The sample used a reading taken after the first death.
+- **Days count whole days from the first death**, so the last to die in ② is
+  day 14 of a 15-day crisis, where the sample said 15.
+- **83 dead became 82.** DF deals unit ids again after a reload, and a cook and
+  a baby troglodyte shared one. A citizen is now an id *and* a race.
+- **"36 before, 36 after, 4 died."** The invented forts are counted less often
+  than the real one, so the last reading still had the dead in it. A count from
+  before the end of a crisis is no longer used for what was left after it.
+- Past ⑳ the mark is a bare number, because `#21` pushed its row out of line.
+
+### Not done
+
+The six older charts are untouched; Lorenzo decided on
+2026-12-17 that all of them stay.
+
+## Phase 30 — Nemesis (SHIPPED 2026-12-17)
+
+**Question it answers:** who has killed our dwarves, and did we get them back?
+
+```
+  Nemesis                                                  82 dwarves lost
+
+  olm men              52  ██████████████████████████  41 killers, 38 since dead
+  a forgotten beast    18  █████████                   1 killer, since dead
+  no killer recorded   12  ██████
+
+  Thomo Hateevils, Forgotten Beast    18   slain by a dwarf 5 days after its last kill
+  Bumaludiz Worrypresent, Olm Man      5   slain by a dwarf within a day
+  Tögumolin Versetongs, Olm Man        4   slain by a dwarf within a day
+  Avuztath Minedusk, Olm Woman         3   slain by a dwarf within a day
+```
+
+**Interactive:** choosing a killer lists its victims, marks its kills on the
+Chronicle, and links to its Bestiary entry when it has one.
+
+**Refuses to say:** that a killer is still alive. Without a death in the log
+it is "not seen to die". The 12 with no killer stay on the chart.
+
+### What shipped
+
+`analysis/nemesis.py` works it out and `bard/nemesis.py` holds the words and the
+widget, as for the Chronicle. Whose dead they are and who killed them moved out
+of `analysis/chronicle.py` into `analysis/losses.py`, because a second chart
+needed them. Every chronicle, real and invented, came out identical after it.
+
+### What building it changed
+
+- **A killer can die before its victim.** Looking only after the last kill found
+  37 dead olm men instead of 38.
+- **Nameless killers need three kills for a line**, and carry the season of
+  their worst. An invented fort had sixty lines reading "a goblin, 2".
+- The names are in full, "Thomo Hateevils the Murky, Forgotten Beast", as the
+  Bestiary and the memorial slabs have them.
+- "Marks its kills on the Chronicle" is a row of its own under `lost`, named
+  `of those`.

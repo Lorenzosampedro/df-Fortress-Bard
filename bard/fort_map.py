@@ -15,6 +15,7 @@ from rich.style import Style
 from rich.text import Text
 from textual.widget import Widget
 
+from analysis.chronicle import SEASONS
 from analysis.places import busiest_levels
 
 INK, DIM, LINE = "#d8c9a3", "#8a7a5a", "#5a4a33"
@@ -102,6 +103,7 @@ class View:
     def __init__(self):
         self.yaw, self.pitch, self.zoom = -0.7, 0.42, 1.0
         self.band = None  # (lowest z, highest z), or None for the whole fort
+        self.seasons = None  # (first q, last q), or None for all of them
         self.layers = {name for _key, name, _glyph, _colour in LAYERS}
 
 
@@ -120,6 +122,34 @@ def level_name(places, z, bare=False):
     if bare:
         return str(number)
     return f"{'level' if offset is None else 'elevation'} {number}"
+
+
+def within(places, seasons):
+    """`places` with only what happened in those seasons.
+
+    Daily life carries no season, so it stays as it is, and a grave only a
+    year, so it is kept when that year is one of them.
+    """
+    if seasons is None:
+        return places
+    first, last = seasons
+    years = [places["years"][0] + q // 4 for q in seasons]
+    kept = {key: [row for row in places[key] if first <= row["q"] <= last]
+            for key in ("deaths", "creatures")}
+    return {**places, **kept,
+            "blows": [row for row in places["blows"] if first <= row[3] <= last],
+            "graves": [row for row in places["graves"]
+                       if row["year"] is not None
+                       and years[0] <= row["year"] <= years[1]]}
+
+
+def season_caption(places, seasons):
+    """What a map narrowed to some seasons is showing."""
+    names = [f"{SEASONS[q % 4]} {places['years'][0] + q // 4}" for q in seasons]
+    said = names[0] if names[0] == names[1] else " to ".join(names)
+    placed = len(within(places, seasons)["deaths"])
+    return (f"Only {said}: {placed} death{'' if placed == 1 else 's'} placed. "
+            "0 shows every season.")
 
 
 def headline(places, label):
@@ -267,6 +297,11 @@ class FortMap(Widget, can_focus=True):
         self.places, self.fort_name = places, name
         self.refresh()
 
+    def show_seasons(self, first, last):
+        """Narrow the map to a stretch of time, until `0` is pressed."""
+        self.view.seasons = (first, last)
+        self.refresh()
+
     def clear(self):
         self.places = None
         self.refresh()
@@ -281,8 +316,9 @@ class FortMap(Widget, can_focus=True):
             return Text("The map needs a larger window.")
         out = Text(_clip(headline(self.places, self.fort_name), width) + "\n",
                    style=INK)
-        out.append_text(render_map(self.places, self.view, width,
-                                   height - TEXT_ROWS))
+        seasons = self.view.seasons
+        out.append_text(render_map(within(self.places, seasons), self.view,
+                                   width, height - TEXT_ROWS))
         out.append("\n")
         for key, name, glyph, colour in LAYERS:
             live = name in self.view.layers
@@ -291,7 +327,8 @@ class FortMap(Widget, can_focus=True):
             out.append(f"{name}   ", INK if live else LINE)
         # Clipped, never wrapped: a line that wraps pushes the one under it
         # off the bottom of the pane.
-        out.append("\n" + _clip(caption(self.places), width), DIM)
+        out.append("\n" + _clip(season_caption(self.places, seasons) if seasons
+                                else caption(self.places), width), DIM)
         out.append("\n" + _clip(KEYS, width), DIM)
         return out
 
