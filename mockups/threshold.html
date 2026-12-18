@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dangledmines — The Bard's Codex</title>
+<!-- MOCKUP, not wired to the Codex. Figures are Dangledmines' real ones,
+     typed in by hand from logs/bard/Dangledmines_codex.html. -->
+<style>
+:root { color-scheme:dark;
+  --black:#0c0b0d; --stone:#141216; --seam:#37323a; --ink:#c6c2b6; --lit:#f3eee0; --dim:#8d887e;
+  --gold:#dca638; --ochre:#8a5f22;
+  --type:"Cascadia Mono","Consolas","DejaVu Sans Mono","Menlo",monospace }
+html,body { margin:0; height:100%; background:var(--black); color:var(--ink); font:14px/1.5 var(--type); overflow:hidden }
+canvas#land { position:fixed; inset:0; width:100vw; height:100vh; display:block }
+.threshold { position:fixed; left:0; right:0; top:41%; display:flex; justify-content:center; transition:opacity .5s ease, transform .9s cubic-bezier(.6,0,.8,.2); pointer-events:none }
+.threshold.gone { opacity:0; transform:translateY(-30px) }
+h1 { margin:0; line-height:0 }
+h1 svg { width:min(74vw, 940px); height:auto; shape-rendering:crispEdges; filter:drop-shadow(0 0 22px rgba(220,166,56,.22)) }
+h1 rect { opacity:0; animation:kindle .5s ease-out forwards }
+body { cursor:pointer }
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+.black { position:fixed; inset:0; background:var(--black); opacity:0; pointer-events:none; transition:opacity .7s ease .8s }
+.black.on { opacity:1 }
+.after { position:fixed; inset:0; display:none; place-content:center; text-align:center; gap:10px; color:var(--dim); cursor:default }
+.after.on { display:grid } .after p { margin:0 } .after b { color:var(--lit); font-weight:400 }
+.after button { color:#63cf7f } .after button:hover { text-decoration:underline }
+@keyframes kindle { from { opacity:0; filter:brightness(2.2) } to { opacity:1 } }
+@media (prefers-reduced-motion:reduce) { *,h1 rect { animation-duration:1ms !important; animation-delay:0s !important } }
+</style>
+</head>
+<body>
+<canvas id="land" aria-hidden="true"></canvas>
+<div class="threshold" id="threshold">
+  <h1 id="name" aria-label="Dangledmines, in The Portentous Domain, 113 to 119, a temperate conifer forest"></h1>
+</div>
+<button class="sr" id="enter">Enter the fort</button>
+<div class="black" id="black"></div>
+<div class="after" id="after"><p><b>Here the Overview opens</b> — the mountain cut open, as it is today.</p><p><button id="again">fly again</button></p></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const { abs, min, max, sin, cos, floor, round, sqrt, exp, atan, hypot } = Math;
+
+/* ---------- the name, in the Codex's own uncial letters (copied from codex.html) ---------- */
+const U = {
+A:'..####...|....###..|...####..|...#.##..|..##.##..|..#####..|.##..##..|.#...##.#|###.####.', D:'#####...|.##.##..|.##..##.|.##...##|.##...##|.##...##|.##..##.|.##.##..|#####...',
+E:'..#####.|.##..##.|###.....|##......|######..|##......|###.....|.##..###|..#####.', G:'..#####.|.##..###|###...#.|##......|##..####|##...##.|###..##.|.##..##.|..#####.',
+I:'####|.##.|.##.|####|.##.|.##.|.##.|.##.|####', L:'####....|.##.....|.##.....|.##.....|.##.....|.##.....|.##....#|.##...##|#######.',
+M:'.####.####.|###.###.###|##...#...##|##..##...##|##..##...##|##..##...##|##..##...##|###.##..###|.##.##..##.', N:'###..###|.###..#.|.####.#.|.#.##.#.|.#.####.|.#..###.|.#..###.|.#...##.|###...#.',
+S:'..#####.|.##..##.|.##...#.|.####...|..#####.|....####|.#...###|.##..##.|.#####..' };
+const LEAF = ['#f7dc8a','#f1cb66','#e8ba4b','#dca638','#cf9630','#bb8429','#a67225','#906121','#7a511d'];
+{ let x = 0, rects = ''; for (const ch of 'DANGLEDMINES') { const rows = U[ch].split('|');
+    rows.forEach((row, y) => { for (const run of row.matchAll(/#+/g)) rects += `<rect x="${x + run.index}" y="${y}" width="${run[0].length}" height="1" fill="${LEAF[y]}" style="animation-delay:${(.5 + (x + run.index) * .011 + y * .035).toFixed(3)}s"/>`; });
+    x += rows[0].length + 1; }
+  $('name').innerHTML = `<svg viewBox="0 0 ${x - 1} 9" aria-hidden="true">${rects}</svg>`; }
+
+/* ---------- the land: a height field, flown over, one character cell at a time ---------- */
+const hash = (i, j) => { const v = sin(i * 127.1 + j * 311.7) * 43758.5453; return v - floor(v); };
+const noise = (x, y) => { const i = floor(x), j = floor(y), u = x - i, v = y - j, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v);
+  return (hash(i, j) * (1 - a) + hash(i + 1, j) * a) * (1 - b) + (hash(i, j + 1) * (1 - a) + hash(i + 1, j + 1) * a) * b; };
+// The valley the bard flies along.
+const path = y => 46 * sin(y / 190) + 22 * sin(y / 71 + 1);
+const slope = y => 46 / 190 * cos(y / 190) + 22 / 71 * cos(y / 71 + 1);
+function ground(x, y) { let h = 0, a = 1, f = 1 / 95;
+  for (let o = 0; o < 5; o++) { const n = noise(x * f + o * 17, y * f - o * 9); h += a * (o < 2 ? 1 - abs(n * 2 - 1) : n); a *= .5; f *= 2.07; }
+  const d = x - path(y), carve = exp(-d * d / 6000);
+  return (h * h * 44 + h * 12) * (1 - .8 * carve) - 4 * carve; }
+const TREELINE = 46, SNOW = 74;
+function canopy(x, y, h) { if (h > TREELINE + 6 * noise(x * .05, y * .05)) return 0; if (noise(x * .02 + 40, y * .02) < .38) return 0;
+  const i = floor(x / 4.2), j = floor(y / 4.2), cx = (i + .2 + hash(i, j) * .6) * 4.2, cy = (j + .2 + hash(j, i) * .6) * 4.2, r = sqrt((x - cx) ** 2 + (y - cy) ** 2);
+  return hash(i * 3, j * 7) < .8 ? max(0, 1 - r / 2.1) * (5.5 + 2.5 * hash(i, j * 5)) : 0; }
+
+const cv = $('land'), ctx = cv.getContext('2d'), FONT = 13, FOG = [26, 23, 34];
+let cols, rows, cw, ch, kind, depth, light, mist, rim, wx, wy;
+function size() { const d = max(1, devicePixelRatio || 1); ctx.font = `${FONT}px ${getComputedStyle(document.body).fontFamily}`; cw = ctx.measureText('M').width; ch = FONT * 1.3;
+  cols = Math.ceil(innerWidth / cw); rows = Math.ceil(innerHeight / ch); cv.width = innerWidth * d; cv.height = innerHeight * d; ctx.setTransform(d, 0, 0, d, 0, 0); ctx.font = `${FONT}px ${getComputedStyle(document.body).fontFamily}`; ctx.textBaseline = 'top';
+  const n = cols * rows; kind = new Uint8Array(n); depth = new Float32Array(n); light = new Float32Array(n); mist = new Float32Array(n); rim = new Uint8Array(n); wx = new Float32Array(n); wy = new Float32Array(n); }
+size(); addEventListener('resize', size);
+
+let camY = 0, speed = 7, dive = null, lookX = 0, aimX = 0, px = -1e3, py = -1e3; addEventListener('pointermove', e => { aimX = e.clientX / innerWidth - .5; px = e.clientX; py = e.clientY; });
+const BORN = performance.now(), SCRAMBLE = '.:-=+*#%';
+/* The words under the name are cells of the land, not type laid over it:
+   each one surfaces out of the terrain's own glyphs and settles. */
+function words(t, r0, r1, cm) { const out = new Map(), since = still ? 1e9 : t - BORN, gone = dive ? t - dive : -1;
+  const line = (text, row, ink, delay) => { const from = round(cm - text.length / 2);
+    [...text].forEach((ch, k) => { if (ch === ' ') return; const settle = delay + k * 34 + hash(k, row) * 280; if (since < settle - 420) return;
+      let char = ch, rgb = ink(ch);
+      if (since < settle) { char = SCRAMBLE[floor(hash(k + row, floor(t / 70)) * 8)]; rgb = [88, 82, 96]; }
+      if (gone >= 0) { const g = gone - k * 14; if (g > 320) return; if (g > 0) { char = SCRAMBLE[floor(hash(k, floor(t / 60)) * 8)]; rgb = [88, 82, 96]; } }
+      out.set(from + k + row * cols, [char, rgb]); }); };
+  line('The Portentous Domain', r0 - 2, () => [168, 158, 138], 1700);
+  line('113 ' + '\u2500'.repeat(17) + ' 119', r1 + 1, ch => ch === '\u2500' ? [138, 95, 34] : [232, 224, 204], 2400);
+  line('\u2191 temperate conifer forest \u2191', r1 + 3, ch => ch === '\u2191' ? [92, 150, 104] : [141, 136, 126], 3000);
+  return out; }
+const RAMP = [...' .:-=+*#%@'], TREE = [...'.:;i!^A'], MOON = [1, .62, .55];
+function render(t) {
+  const k = dive ? min(1, (t - dive) / 1500) : 0, ease = k * k * (3 - 2 * k);
+  lookX += (aimX - lookX) * .04; const yaw = atan(slope(camY + 40)) * .9 + lookX * .12, fx = sin(yaw), fy = cos(yaw), rx = fy, ry = -fx;
+  const cx = path(camY), camZ = 56 + 3 * sin(t / 4100) - ease * 30, horizon = rows * (.36 - ease * .7) + sin(t / 5300) * .6, tanH = .62, focal = cols * cw / 2 / tanH / ch;
+  kind.fill(0); depth.fill(0); mist.fill(0); rim.fill(0);
+  for (let c = 0; c < cols; c++) { const u = (c + .5) / cols * 2 - 1; let yb = rows, z = 1.5;
+    const dx = fx + rx * u * tanH, dy = fy + ry * u * tanH;
+    while (z < 620 && yb > 0) { const x = cx + dx * z, y = camY + dy * z, h = ground(x, y), tree = h < TREELINE + 8 ? canopy(x, y, h) : 0, sr = horizon + (camZ - h - tree) / z * focal;
+      if (sr < yb) { const e = .8, nx = ground(x - e, y) - ground(x + e, y), ny = ground(x, y - e) - ground(x, y + e), nz = 2 * e, l = sqrt(nx * nx + ny * ny + nz * nz),
+          lam = max(0, (nx * MOON[0] + ny * MOON[1] + nz * MOON[2]) / l / 1.33), sn = h > SNOW + 9 * noise(x * .08, y * .08) && nz / l > .55,
+          kd = tree ? 3 : sn ? 2 : h < 14 ? 4 : 1, mistd = h < 22 ? (22 - h) / 22 : 0;
+        for (let r = max(0, Math.ceil(sr)); r < yb; r++) { const i = c + r * cols; kind[i] = kd; depth[i] = z; light[i] = lam; mist[i] = mistd; wx[i] = x; wy[i] = y; }
+        yb = max(0, Math.ceil(sr)); }
+      z += .35 + z * .011; }
+    if (yb < rows) rim[c + yb * cols] = 1; }
+  ctx.fillStyle = '#0c0b0d'; ctx.fillRect(0, 0, innerWidth, innerHeight);
+  // A clearing in the land around the name, dithered at its edge; it closes as the camera dives.
+  const nb = $('name').getBoundingClientRect(), r0 = floor(nb.top / ch), r1 = Math.ceil(nb.bottom / ch), cm = (nb.left + nb.right) / 2 / cw, rm = (r0 + r1) / 2 + 1.5,
+    open = 1 - ease, ax = ((nb.right - nb.left) / cw / 2 + 4) * open, ay = ((r1 - r0) / 2 + 4.5) * open, said = words(t, r0, r1, cm), torch = [cm, r1 + 7];
+  const mx = cols * (.76 - lookX * .1), my = rows * .17, beat = floor(t / 700);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const i = c + r * cols; let char, col;
+    const w = said.get(i); if (w) { ctx.fillStyle = `rgb(${w[1].map(round)})`; ctx.fillText(w[0], c * cw, r * ch); continue; }
+    const e = ax > 0 ? ((c - cm) / ax) ** 2 + ((r - rm) / ay) ** 2 : 9, f = ((c - torch[0]) / 7) ** 2 + ((r - torch[1]) / 2.6) ** 2 / open;
+    if (e < 1 || (e < 1.7 && hash(c * 3, r * 5) > (e - 1) / .7) || f < 1) continue;
+    if (!kind[i]) { // the sky: a cold moon, a few stars, a glow low on the ridge
+      const du = (c - mx) / 1, dv = (r - my) * 2.05, m = sqrt(du * du + dv * dv), sky = max(0, min(1, (r - horizon + 26) / 30));
+      if (m < 7) { const q = noise(c * .5, r * .9) * .5 + .62 - (du - dv) * .03; char = RAMP[max(2, min(9, round(q * 9)))]; const v = min(1, .35 + q * .6); col = [232 * v, 224 * v, 205 * v]; }
+      else if (m < 16 && hash(c, r * 3) < (16 - m) * .02) { char = '·'; col = [74, 70, 86]; }
+      else { const n = hash(c * 7, r * 13); if (r < horizon - 3 && n > .993) { const tw = hash(n * 99, beat) > .15; char = tw ? (n > .998 ? '+' : '.') : ' '; col = [140, 136, 150]; } else continue; }
+      if (char === ' ') continue; ctx.fillStyle = `rgb(${col.map(round)})`; ctx.fillText(char, c * cw, r * ch); continue; }
+    const z = depth[i], fog = 1 - exp(-z / 260), lam = light[i], kd = kind[i], edge = rim[i] || (r > 0 && kind[i - cols] && depth[i - cols] > z * 1.8);
+    let base, v = .22 + .9 * lam;
+    if (kd === 3) { base = [58, 96, 70]; v *= .9; char = edge ? '^' : TREE[max(0, min(6, round(v * 6 + hash(wx[i], wy[i]) * 1.4 - fog * 3)))]; }
+    else if (kd === 2) { base = [206, 212, 232]; char = RAMP[max(2, min(9, round(v * 7 + 1 - fog * 2)))]; }
+    else { base = kd === 4 ? [92, 98, 76] : [124, 114, 126]; char = RAMP[max(1, min(9, round(v * 8 - fog * 3 + hash(round(wx[i]), round(wy[i])) * 1.2)))]; }
+    if (edge && kd !== 3) { const lu = c > 0 && kind[i - 1 - cols] && depth[i - 1 - cols] < z * 1.35, ru = c < cols - 1 && kind[i + 1 - cols] && depth[i + 1 - cols] < z * 1.35; char = lu && !ru ? '\\' : ru && !lu ? '/' : lu && ru ? RAMP[max(1, min(9, round(v * 8)))] : (c > 0 && !kind[i - 1]) || (c < cols - 1 && !kind[i + 1]) ? '^' : '_'; v = max(v, .55); }
+    let rgb = base.map((q, j) => q * v * (1 - fog) + FOG[j] * fog);
+    // Mist pools in the low ground and drifts.
+    const m = mist[i] * (1 - fog * .6); if (m > 0) { const drift = noise(wx[i] * .07 + t / 2600, wy[i] * .07); const a = min(.85, m * (.5 + drift)); rgb = rgb.map((q, j) => q * (1 - a) + [96, 90, 124][j] * a); if (a > .45 && !edge) char = drift > .62 ? '~' : drift > .45 ? '-' : char; }
+    if (char === ' ') continue; ctx.fillStyle = `rgb(${rgb.map(round)})`; ctx.fillText(char, c * cw, r * ch); }
+  // The way in: one torch, nothing written. It burns brighter under the pointer.
+  const lit = still ? 1 : min(1, max(0, (t - BORN - 3800) / 1200)) * open, q = hash(floor(t / 110), 7), x = torch[0] * cw, y = torch[1] * ch + ch * .5, near = hypot(px - x, py - y) < 60 ? 1.6 : 1;
+  if (lit > 0) { const g = ctx.createRadialGradient(x, y, 0, x, y, cw * (5 + q * 2) * near); g.addColorStop(0, `rgba(255,150,50,${(.26 + q * .12) * lit})`); g.addColorStop(1, 'rgba(255,120,30,0)'); ctx.fillStyle = g; ctx.fillRect(x - cw * 14, y - cw * 14, cw * 28, cw * 28);
+    ctx.globalAlpha = lit; ctx.fillStyle = '#ffd98a'; ctx.fillText(q < .4 ? '(' : q < .8 ? ')' : '|', x - cw / 2, y - ch * .5); if (q > .25) { ctx.fillStyle = '#e0762f'; ctx.fillText(q > .6 ? "'" : ',', x - cw / 2 + (q - .5) * cw, y - ch * 1.3); }
+    ctx.fillStyle = '#6b5a48'; ctx.fillText('\u2565', x - cw / 2, y + ch * .45); ctx.globalAlpha = 1; }
+}
+let last = 0, before = performance.now();
+function loop(now) { const dt = min(.1, (now - before) / 1000); before = now;
+  const k = dive ? min(1, (now - dive) / 1500) : 0; camY += dt * speed * (1 + k * k * 9);
+  if (now - last > 55 && !document.hidden) { last = now; render(now); }
+  if (!still) requestAnimationFrame(loop); }
+if (still) render(performance.now()); else requestAnimationFrame(loop);
+
+/* ---------- going in ---------- */
+function enter() { if (dive) return; dive = performance.now(); $('threshold').classList.add('gone'); $('black').classList.add('on'); setTimeout(() => $('after').classList.add('on'), 1600); }
+$('enter').onclick = enter; cv.onclick = enter; addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enter(); } });
+$('again').onclick = () => { dive = null; $('after').classList.remove('on'); $('black').classList.remove('on'); $('threshold').classList.remove('gone'); };
+</script>
+</body>
+</html>

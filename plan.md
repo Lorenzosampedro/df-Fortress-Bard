@@ -644,3 +644,91 @@ in-game console:
 Decided by Lorenzo, 2026-12-17: none of them goes.
 
 **Order:** 31, 32, stopping for review after each.
+
+---
+
+## Phases 33 to 35 — A Codex with its own face (PROPOSED 2026-12-17)
+
+Lorenzo's brief: the Codex should not look like a generic AI-made page. Three
+references: sumslab.com (data made human-readable, one thread drawn down the
+page as you scroll), unhued.4wide.jp (a title screen you pass through into the
+world), and mingshendu.com (a world you steer through, each island a section
+with a card and "Step inside").
+
+**What already gives the Codex an identity, and stays:** the uncial letters
+cut on a nine-row grid, lampblack and gold, one monospace face, and the ASCII
+renderer (`paint`/`slate`) that draws the mountain, the tombs, the beasts and
+the museum pieces. Each phase grows from those. None adds a library or a web
+font: the Codex stays one offline file.
+
+**The idea that ties them together:** what you see is *this* fort's, not a
+backdrop. The land you fly over comes from the fort's own region (`D.ground`:
+biome, vegetation, savagery, evil), the mountain you enter is the one
+`massif()` already builds from its halls, and the numbers are its own.
+
+
+### Phase 33 — The threshold: SHIPPED 2026-12-17, see `IMPLEMENTED.md`.
+
+### Phase 34 — Numbers that land (Data, Liner notes, the halls)
+
+**Question it answers:** what does this number mean for the fort, in words a
+person would use?
+
+Neither half changes what is computed, only how it is said and how it moves.
+
+*Said:* every headline figure gets a human scale beside it.
+
+```
+  489 deaths written down — about one every four days.
+  59 citizens, down from 60 in 116. As few as 17, in 114.
+  Pleased in the middle: 33 of 59 above Content, 20 below it.
+```
+
+*Moving* (the sumslab half): switching chart moves bars and lines from the
+old values to the new ones (about 600 ms, eased) instead of redrawing;
+numbers count to their value; the selected moment is one gold thread running
+down through every chart, the way sumslab's line runs down its page.
+
+**Before it starts:** the real Liner notes and Data lines written out per
+chart, here. That is the first task of the phase and its acceptance criterion.
+
+**Refuses to say:** an average that hides the crises. "One every four days"
+is said beside the crisis count, never instead of it.
+
+### Phase 35 — The fort as a world you steer (FEASIBILITY, not a proposal yet)
+
+The mingshendu idea, translated: the Overview's mountain becomes a place the
+camera moves through. Each hall, the cemetery, the museum and the bestiary is
+a station with a short card and **Step inside**, which opens the chapter that
+exists today.
+
+**Why it is feasible:**
+- The renderer exists. `paint()` raymarches distance functions into character
+  cells, and `massif()` already builds a different mountain for every fort
+  from `D.halls`: rooms, shafts, lamps, trees, graves, skulls, eyes. Procedural
+  per fort is already true; nothing is made by hand per fort.
+- The camera already turns, and the mountain already knows which hall is under
+  the pointer (`hall(e)`), which is most of "click a station".
+
+**Why it is hard:**
+- *Speed.* `paint()` runs on the CPU, one ray per cell, up to 64 steps each.
+  The massif at 106 columns is fine still and already drops to half
+  resolution while dragged. Full screen and moving every frame is roughly five
+  to ten times that work.
+- *Data.* The log holds levels, counts and halls, not the fort tile by tile.
+  Any world is an interpretation, as today's mountain is. Phase 22 (positions
+  in the log) is what would bring it closer to the real fort.
+
+**Three ways in, cheapest first:**
+
+| | what it is | cost | risk |
+|---|---|---|---|
+| A | **On rails.** The camera glides between fixed stations (gate, each hall, top to bottom), coarse while moving, fine when it stops. Arrows or a click move it. | small: one camera path over `massif()` | low |
+| B | **Free orbit.** Drag to circle the mountain, wheel to go up and down the shaft. | medium | frame rate on slow machines |
+| C | **WebGL.** The same distance functions in a shader, the ASCII made per cell on the GPU. Smooth free flight. | large: every SDF rewritten in GLSL, a second renderer to keep in step | a big surface nothing here can test |
+
+**Recommendation:** A, after 33. It gives the mingshendu feel (a world,
+stations, "step inside") without a second renderer, and it can grow into B.
+C only if A proves the idea and the frame rate is what holds it back.
+
+**Order:** 34, then the decision on 35, stopping for review after each.

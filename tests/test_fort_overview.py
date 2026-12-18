@@ -311,6 +311,24 @@ def test_a_survey_with_no_caption_prints_no_prose():
     assert "biome MARSH_TEMPERATE_FRESHWATER" in text
 
 
+def test_the_threshold_flies_over_the_lead_regions_country():
+    """The Codex's first screen draws the fort's own kind of land. Its evil
+    and savagery use the same thirds as the Surroundings label, so a region
+    the Overview calls Untamed Wilds is never drawn as a calm one."""
+    land = fort_state.land(build_terrain(pd.DataFrame([terrain()])))
+    assert land == {"biome": "temperate freshwater marsh", "evil": "mid",
+                    "savage": "high", "vegetation": 66}
+
+
+def test_the_threshold_names_no_biome_it_cannot_read():
+    """No survey, or a survey whose caption never resolved: no biome at all,
+    rather than an enum key on the first screen or a guessed forest."""
+    assert fort_state.land({}) is None
+    uncaptioned = build_terrain(pd.DataFrame([terrain(regions=[
+        {"biome": "MARSH_TEMPERATE_FRESHWATER", "samples": 4}])]))
+    assert fort_state.land(uncaptioned) is None
+
+
 def test_the_estate_prints_the_other_sections_numbers_and_their_dates():
     """Recomputed nowhere: two summaries of one collection that can disagree
     are worse than no summary. And the dates differ in reality — on the first

@@ -3376,3 +3376,111 @@ needed them. Every chronicle, real and invented, came out identical after it.
   Bestiary and the memorial slabs have them.
 - "Marks its kills on the Chronicle" is a row of its own under `lost`, named
   `of those`.
+
+## Phase 33 — The threshold (SHIPPED 2026-12-17)
+
+**Question it answers:** whose fort is this, and what is it known for, before
+any detail?
+
+**What the reader will see** (Dangledmines, real figures):
+
+Revised after the first mockup (Lorenzo, 2026-12-17): fewer words, no
+figures, no "Bard's Codex", no button. The first version's subtitles and
+`[Enter]` key read as an AI-made page, both in wording and in type.
+
+```
+        [ ASCII land in motion: a valley at night, pines below,
+          snow on the far ridges, mist in the low ground, a moon ]
+
+                      The Portentous Domain
+
+                  D A N G L E D M I N E S      (uncial, kindled left to right, gold glow)
+
+                     113 ───────────────── 119
+
+                   ↑ temperate conifer forest ↑
+
+                               (                (one torch, flickering; nothing written)
+                               ╥
+```
+
+**The rule that answers "it looks AI":** only the fort's name is type laid
+over the page. Every other word is cells of the same ASCII grid as the land:
+it surfaces out of the terrain's own glyphs (`.:-=+*#%`) and settles, and the
+land thins around it in a dithered clearing instead of a CSS fade. Nothing
+says "press" or "enter". The torch is the way in; it burns brighter under the
+pointer. A click anywhere, Enter or Space goes in.
+
+Going in: the camera pitches down, the clearing closes, the words crumble
+back into terrain, the torch goes out, the screen goes to black, and the
+Overview opens on the mountain cut open, as it is today. The nav stays hidden
+on the threshold. `#overview` and every other hash still go straight to their
+chapter, so links skip it.
+
+The biome line is `D.ground`'s first line without its share ("A temperate
+conifer forest (100%)" becomes "temperate conifer forest"). Its glyph is the
+one Dwarf Fortress draws for that kind of tree: `↑` conifer, `♣` broadleaf,
+`"` grass, `≈` water, `~` sand. **Unverified from memory**: check each
+against the classic ASCII tileset in-game before it ships.
+
+**The land follows the region**, from `D.ground`, so no two forts open alike:
+
+| region says | the land shows |
+|---|---|
+| conifer / taiga | pines, `^` on the near ridges |
+| broadleaf / jungle | rounder canopy, denser |
+| grassland / savanna | no trees, long low hills |
+| desert / badland | bare dunes, no mist, a warm moon |
+| glacier / tundra | snow down to the valley floor |
+| evil above 66 | the moon turns red, the mist darker |
+| savagery above 66 | the forest thicker and closer to the path |
+
+**Refuses to say:** that this *is* the fort's map. The land is the region's
+kind of country, not its terrain: the log holds no height map.
+
+**Open questions for Lorenzo:**
+- Shown on every open, or only the first time?
+- A fort with several biomes ("conifer forest (60%), grassland (40%)"): name
+  only the largest, or both?
+
+**Reduced motion:** one still frame, the name and words already in place.
+
+### What shipped
+
+`fort_state.land(terrain)` gives the Codex the lead region's biome, the
+thirds its evilness and savagery fall in (the Surroundings cuts), and its
+vegetation, or None with no captioned survey. Everything else is in
+`codex.html`: the flight over a height field drawn one character cell at a
+time, the words surfacing in the grid, and the gate, a solid for the same
+`paint()` the tombs and the museum use, whose lintel carries the fort's name as
+a carving. Tested in `test_fort_overview.py`; the page was checked by eye on
+Dangledmines and on a fort with no survey.
+
+### What building it changed
+
+- **The gate came from Lorenzo after the first build was approved:** going in
+  now turns toward two lights on a far ridge, then the gate of the fort between
+  two stone dwarves, and the camera zooms through the door. The first version
+  only pitched down into the land.
+- **The keepers needed niches.** Pale stone against rock textured with `%#@`
+  could not be seen at all. Dark arched niches, the sparse `GRIT` for the rock,
+  and keepers a third taller than the door (horned helms, a sword set point
+  down) made them read as dwarves. See GOTCHAS.md.
+- **The first frame was half floor seen from inside.** `paint()` is
+  orthographic, and rays starting under the floor hit it at once. The view now
+  opens just above the ground and settles on the doorway as it closes in.
+- **The lintel name loses its spaces while the zoom draws at half
+  resolution**, or it overran the stone.
+- **Shown on every load, a reload too.** The first build skipped it whenever
+  the address named a chapter, and the chapter buttons put one there, so a
+  reloaded tab never showed it: Lorenzo could not find it. Now going in lands
+  on the chapter the address names, the Overview if none.
+- **A fort with no survey** flies over bare hills and names no biome; a fort
+  of one year shows the year alone.
+
+### Not done
+
+- The biome glyphs (`↑` `♣` `"` `~`) are from memory: check them against the
+  classic tileset in game.
+- Only the lead region is named. A fort on several biomes still shows one.
+- `mockups/threshold.html` is the agreed sample. Delete it when nobody needs it.

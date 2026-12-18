@@ -499,6 +499,29 @@ def _band(value):
     return "mid" if value <= 65 else "high"
 
 
+def land(terrain):
+    """What kind of country the Codex's threshold flies over, or None.
+
+    The lead region only, and only what changes how the land is drawn: its
+    biome in DF's words, the thirds its evilness and savagery fall in (the
+    same cuts as the Surroundings label), and its vegetation. None when the
+    log holds no survey, or the survey never resolved a biome caption: the
+    threshold then shows bare hills and names no biome rather than guess one.
+    """
+    regions = (terrain or {}).get("regions") or []
+    lead = regions[0] if regions else {}
+    if not lead.get("biome_type"):
+        return None
+    vegetation = lead.get("vegetation")
+    return {
+        "biome": str(lead["biome_type"]).lower(),
+        "evil": _band(lead.get("evilness")),
+        "savage": _band(lead.get("savagery")),
+        "vegetation": (None if vegetation is None or str(vegetation) == "nan"
+                       else int(vegetation)),
+    }
+
+
 def _surroundings(region):
     """DF's name for how dangerous this place is, or None."""
     evil = {"low": "good", "mid": "neutral", "high": "evil"}.get(

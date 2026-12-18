@@ -593,6 +593,18 @@ screen into one page, `logs/bard/<fort>_codex.html`, and opens it in your
 browser. It needs no server and no network, so it can be kept or sent to
 somebody. It is a snapshot: press `o` again for a newer one, which replaces it.
 
+**The threshold.** Opened without a chapter in the address, the page first
+flies over the fort's own kind of country at night: pines for a conifer
+forest, bare hills for grassland, dunes for desert, a red moon over an evil
+region. Over it are the fort's name, its world, its years and its biome. The
+words are drawn in the same character grid as the land. Two lights burn on a
+far ridge. Click, or press any key, and the bard turns toward them, the land
+gives way to the fort's gate between two carved dwarves, its name cut in the
+lintel, and the camera goes through the door into the Overview, or into the
+chapter the address names. It shows on every load, a reload too. Any key or
+click on the way skips to the end. The land is the region's kind of
+country, not the fort's terrain: the log holds no height map.
+
 Six chapters, each on the key lit in its name:
 
 | Chapter | Holds |

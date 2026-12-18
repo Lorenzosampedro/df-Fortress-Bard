@@ -165,6 +165,19 @@ mark { background:var(--gold); color:#1a1206 }
   .peak { display:block } #depths { display:grid; gap:10px; margin-top:12px } #depths button,#depths p { position:static; transform:none }
   #shaft { border:0; border-top:1px solid var(--seam) } #stage .aside { display:none }
 }
+/* the threshold: the land flown over, the name, a torch; then the gate */
+#threshold { position:fixed; inset:0; z-index:30; background:var(--black); cursor:pointer; overflow:hidden; transition:opacity .7s ease }
+body:has(#threshold:not([hidden])) { overflow:hidden }
+#threshold[hidden] { display:none } #threshold.gone { opacity:0; pointer-events:none }
+#land { position:absolute; inset:0; width:100%; height:100%; transition:opacity .45s ease .75s } #threshold.going #land { opacity:0 }
+#gate { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); opacity:0; transition:opacity .6s ease } #gate.on { opacity:1 }
+#threshold .crown { position:absolute; left:0; right:0; top:41%; display:flex; justify-content:center; pointer-events:none; transition:opacity .5s ease, transform .9s cubic-bezier(.6,0,.8,.2) }
+#threshold.going .crown { opacity:0; transform:translateY(-30px) }
+#threshold .crown svg { width:min(74vw,940px); max-width:none; height:auto; filter:drop-shadow(0 0 22px rgba(220,166,56,.22)) }
+#threshold .crown rect { opacity:0; animation:kindle .5s ease-out forwards }
+@keyframes kindle { from { opacity:0; filter:brightness(2.2) } to { opacity:1 } }
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+@media (prefers-reduced-motion:reduce) { #threshold .crown rect { animation:none; opacity:1 } }
 @media (prefers-reduced-motion:no-preference) { .found { animation:found 1s steps(2) 4 } @keyframes found { 50% { background:#4a3410 } } }
 </style>
 </head>
@@ -227,6 +240,12 @@ mark { background:var(--gold); color:#1a1206 }
   </section>
 </main>
 <div id="tip" role="status"></div>
+<div id="threshold" hidden>
+  <canvas id="land" aria-hidden="true"></canvas>
+  <canvas id="gate" aria-hidden="true"></canvas>
+  <div class="crown"><h1 id="crown"></h1></div>
+  <button class="sr" id="enter">Go into the fort</button>
+</div>
 
 <script>
 const D = /*DATA*/null, P = D.places;
@@ -945,6 +964,147 @@ function massif() {
   $('peaksay').textContent = t.rooms.length ? [has('life') && 'A torch for every tenth of the daily life seen.', has('grave') && `A stone for ${each(EACH.grave, 'grave', 'graves')}.`, has('death') && `A skull for ${each(EACH.death, 'dwarf who died', 'dwarves who died')}.`, has('beast') && `A pair of eyes for ${each(EACH.beast, 'creature met', 'creatures met')}.`, 'No hall shows fewer than one.', P.unplaced.dwarf && `Where ${P.unplaced.dwarf} more ${P.unplaced.dwarf === 1 ? 'dwarf' : 'dwarves'} died is not known.`, 'The rock between halls is folded, not to scale.'].filter(Boolean).join(' ') : 'The rock is closed: this log does not say where anything happened.';
   if (!still) setInterval(() => canvas.offsetParent && !from && sheet.flicker(++beat), 130);
   shown.overview = () => { if (!beat) { beat = 1; show(); } }; }
+
+/* ---------- the threshold ----------
+   The first thing the page shows when it is opened without a chapter: the
+   fort's own kind of country flown over at night, its name, and a torch. Only
+   the name is type laid over the page; every other word is cells of the land
+   and surfaces out of its glyphs. Going in, the bard turns toward two lights
+   on a far ridge, and the land gives way to the gate of the fort, kept by two
+   carved dwarves, its name cut in the lintel. The camera goes through it into
+   the chapter the address names, the Overview if none. It is shown on every
+   load, a reload too. Any key or click on the way skips to the end. */
+{ const box = $('threshold'), land = D.land, B = land?.biome || '', FONT = 13;
+  const KIND = /conifer|taiga/.test(B) ? 'conifer' : /glacier|tundra|mountain/.test(B) ? 'snow' : /desert|badland|rocky|sand/.test(B) ? 'desert' : /forest|jungle|swamp|marsh|mangrove/.test(B) ? 'broad' : 'grass';
+  // The glyph DF draws for that country. UNVERIFIED from memory; see plan.md, phase 33.
+  const GLYPH = { conifer:'↑', broad:'♣', grass:'"', desert:'~' }[KIND] || '', EVIL = land?.evil === 'high', SAVAGE = land?.savage === 'high';
+  const WOODS = KIND === 'conifer' || KIND === 'broad' || KIND === 'snow', THICK = .62 - (land?.vegetation ?? 55) / 100 * .35 - (SAVAGE ? .12 : 0) + (KIND === 'snow' ? .2 : 0);
+  const SNOW = { snow:22, desert:999 }[KIND] ?? 74, MISTY = KIND !== 'desert', WET = /swamp|marsh|mangrove/.test(B) ? 30 : 22;
+  const MOON = EVIL ? [215, 96, 80] : KIND === 'desert' ? [240, 206, 150] : [232, 224, 205], FOG = EVIL ? [30, 19, 27] : [26, 23, 34], MIST = EVIL ? [104, 72, 92] : [96, 90, 124];
+  const ROCK = KIND === 'desert' ? [150, 122, 96] : [124, 114, 126], LOW = { desert:[140, 118, 90], snow:[190, 196, 214] }[KIND] || [92, 98, 76], LEAVES = KIND === 'broad' ? [70, 110, 62] : [58, 96, 70];
+  const hash = (i, j) => { const v = sin(i * 127.1 + j * 311.7) * 43758.5453; return v - floor(v); };
+  const noise = (x, y) => { const i = floor(x), j = floor(y), u = x - i, v = y - j, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v); return (hash(i, j) * (1 - a) + hash(i + 1, j) * a) * (1 - b) + (hash(i, j + 1) * (1 - a) + hash(i + 1, j + 1) * a) * b; };
+  // The valley the bard flies along, and the ground either side of it.
+  const path = y => 46 * sin(y / 190) + 22 * sin(y / 71 + 1), bend = y => 46 / 190 * cos(y / 190) + 22 / 71 * cos(y / 71 + 1);
+  const ground = (x, y) => { let h = 0, a = 1, f = 1 / 95; for (let o = 0; o < 5; o++) { const n = noise(x * f + o * 17, y * f - o * 9); h += a * (o < 2 ? 1 - abs(n * 2 - 1) : n); a *= .5; f *= 2.07; }
+    const d = x - path(y), carve = Math.exp(-d * d / 6000); return (h * h * (KIND === 'grass' ? 26 : 44) + h * 12) * (1 - .8 * carve) - 4 * carve; };
+  const canopy = (x, y, h) => { if (!WOODS || h > 46 + 6 * noise(x * .05, y * .05) || noise(x * .02 + 40, y * .02) < THICK) return 0;
+    const i = floor(x / 4.2), j = floor(y / 4.2), r = len(x - (i + .2 + hash(i, j) * .6) * 4.2, y - (j + .2 + hash(j, i) * .6) * 4.2), tall = 5.5 + 2.5 * hash(i, j * 5);
+    return hash(i * 3, j * 7) > .8 ? 0 : KIND === 'broad' ? Math.sqrt(max(0, 1 - (r / 2.6) ** 2)) * tall * .8 : max(0, 1 - r / 2.1) * tall; };
+
+  const sky = $('land'), ctx = sky.getContext('2d'), RAMP2 = [...' .:-=+*#%@'], TREE = KIND === 'broad' ? [...'.:;o%&@'] : [...'.:;i!^A'], SCRAMBLE = '.:-=+*#%', LIGHT = [1, .62, .55];
+  let cols, rows, cw, ch, kind, depth, light, mist, rim, wx, wy;
+  const size = () => { const d = max(1, devicePixelRatio || 1); ctx.font = `${FONT}px ${css('type')}`; cw = ctx.measureText('M').width; ch = FONT * 1.3; cols = Math.ceil(innerWidth / cw); rows = Math.ceil(innerHeight / ch);
+    sky.width = innerWidth * d; sky.height = innerHeight * d; ctx.setTransform(d, 0, 0, d, 0, 0); ctx.font = `${FONT}px ${css('type')}`; ctx.textBaseline = 'top';
+    const n = cols * rows; kind = new Uint8Array(n); depth = new Float32Array(n); light = new Float32Array(n); mist = new Float32Array(n); rim = new Uint8Array(n); wx = new Float32Array(n); wy = new Float32Array(n); };
+
+  // The name, kindled left to right; the words under it are drawn in the grid.
+  const crown = $('crown'), name = D.fort.split(' — ')[0], svg = letters(name, 9); crown.setAttribute('aria-label', name); crown.append(svg);
+  for (const r of svg.querySelectorAll('rect')) r.style.animationDelay = (.5 + +r.getAttribute('x') * .011 + +r.getAttribute('y') * .035).toFixed(3) + 's';
+  const [y0, y1] = P.years, LINES = [[D.world, () => [168, 158, 138]], [y0 === y1 ? `${y0}` : `${y0} ${'─'.repeat(17)} ${y1}`, c => c === '─' ? [138, 95, 34] : [232, 224, 204]], [land && (GLYPH ? `${GLYPH} ${B} ${GLYPH}` : B), c => c === GLYPH ? [92, 150, 104] : [141, 136, 126]]];
+  let born = 0, dive = 0, camY = 0, lookX = 0, aimX = 0, px = -1e3, py = -1e3, toward = 0, last = 0, before = 0, flying = true;
+  const said = (t, r0, r1, cm) => { const out = new Map(), since = still ? 1e9 : t - born, gone = dive ? t - dive : -1;
+    LINES.forEach(([text, ink], n) => { if (!text) return; const row = n === 0 ? r0 - 2 : r1 + 2 * n - 1, from = round(cm - text.length / 2);
+      [...text].forEach((c, k) => { if (c === ' ') return; const settle = 1700 + n * 650 + k * 34 + hash(k, row) * 280; if (since < settle - 420) return; let char = c, rgb = ink(c);
+        if (since < settle) { char = SCRAMBLE[floor(hash(k + row, floor(t / 70)) * 8)]; rgb = [88, 82, 96]; }
+        if (gone >= 0) { const g = gone - k * 14; if (g > 320) return; if (g > 0) { char = SCRAMBLE[floor(hash(k, floor(t / 60)) * 8)]; rgb = [88, 82, 96]; } }
+        out.set(from + k + row * cols, [char, rgb]); }); });
+    return out; };
+
+  function fly(t) { const k = dive ? min(1, (t - dive) / 1100) : 0, ease = k * k * (3 - 2 * k);
+    lookX += (aimX - lookX) * .04; const yaw = atan2(bend(camY + 40), 1) * .9 + lookX * .12 + toward * ease, fx = sin(yaw), fy = cos(yaw), rx = fy, ry = -fx;
+    const cx = path(camY), camZ = 56 + 3 * sin(t / 4100), horizon = rows * .36 + sin(t / 5300) * .6, tanH = .62, focal = cols * cw / 2 / tanH / ch;
+    kind.fill(0); rim.fill(0); mist.fill(0);
+    for (let c = 0; c < cols; c++) { const u = (c + .5) / cols * 2 - 1, dx = fx + rx * u * tanH, dy = fy + ry * u * tanH; let yb = rows, z = 1.5;
+      while (z < 620 && yb > 0) { const x = cx + dx * z, y = camY + dy * z, h = ground(x, y), tree = h < 54 ? canopy(x, y, h) : 0, sr = horizon + (camZ - h - tree) / z * focal;
+        if (sr < yb) { const e = .8, nx = ground(x - e, y) - ground(x + e, y), ny = ground(x, y - e) - ground(x, y + e), nz = 2 * e, l = len(nx, ny, nz), lam = max(0, (nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]) / l / 1.33),
+            kd = tree ? 3 : h > SNOW + 9 * noise(x * .08, y * .08) && nz / l > .55 ? 2 : h < 14 ? 4 : 1, wet = MISTY && h < WET ? (WET - h) / WET : 0;
+          for (let r = max(0, Math.ceil(sr)); r < yb; r++) { const i = c + r * cols; kind[i] = kd; depth[i] = z; light[i] = lam; mist[i] = wet; wx[i] = x; wy[i] = y; }
+          yb = max(0, Math.ceil(sr)); }
+        z += .35 + z * .011; }
+      if (yb < rows) rim[c + yb * cols] = 1; }
+    ctx.fillStyle = C.black; ctx.fillRect(0, 0, innerWidth, innerHeight);
+    // A clearing in the land around the name, dithered at its edge, that closes as the bard goes in.
+    const nb = svg.getBoundingClientRect(), r0 = floor(nb.top / ch), r1 = Math.ceil(nb.bottom / ch), cm = (nb.left + nb.right) / 2 / cw, rm = (r0 + r1) / 2 + 1.5, open = 1 - ease,
+      ax = ((nb.right - nb.left) / cw / 2 + 4) * open, ay = ((r1 - r0) / 2 + 4.5) * open, words = said(t, r0, r1, cm), torch = [cm, r1 + 7], mx = cols * (.76 - lookX * .1), my = rows * .17, beat = floor(t / 700);
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const i = c + r * cols, w = words.get(i); let char, rgb;
+      if (w) { ctx.fillStyle = `rgb(${w[1].map(round)})`; ctx.fillText(w[0], c * cw, r * ch); continue; }
+      const e = ax > 0 ? ((c - cm) / ax) ** 2 + ((r - rm) / ay) ** 2 : 9, f = ((c - torch[0]) / 7) ** 2 + ((r - torch[1]) / 2.6) ** 2 / max(.01, open);
+      if (e < 1 || (e < 1.7 && hash(c * 3, r * 5) > (e - 1) / .7) || f < 1) continue;
+      if (!kind[i]) { const du = c - mx, dv = (r - my) * 2.05, m = len(du, dv);
+        if (m < 7) { const q = noise(c * .5, r * .9) * .5 + .62 - (du - dv) * .03, v = min(1, .35 + q * .6); char = RAMP2[max(2, min(9, round(q * 9)))]; rgb = MOON.map(q => q * v); }
+        else if (m < 16 && hash(c, r * 3) < (16 - m) * .02) { char = '·'; rgb = [74, 70, 86]; }
+        else { const n = hash(c * 7, r * 13); if (r < horizon - 3 && n > .993 && hash(n * 99, beat) > .15) { char = n > .998 ? '+' : '.'; rgb = [140, 136, 150]; } else continue; }
+        ctx.fillStyle = `rgb(${rgb.map(round)})`; ctx.fillText(char, c * cw, r * ch); continue; }
+      const z = depth[i], fog = 1 - Math.exp(-z / 260), kd = kind[i], edge = rim[i] || (r > 0 && kind[i - cols] && depth[i - cols] > z * 1.8); let base, v = .22 + .9 * light[i];
+      if (kd === 3) { base = LEAVES; v *= .9; char = edge ? (KIND === 'broad' ? 'o' : '^') : TREE[max(0, min(6, round(v * 6 + hash(wx[i], wy[i]) * 1.4 - fog * 3)))]; }
+      else if (kd === 2) { base = [206, 212, 232]; char = RAMP2[max(2, min(9, round(v * 7 + 1 - fog * 2)))]; }
+      else { base = kd === 4 ? LOW : ROCK; char = RAMP2[max(1, min(9, round(v * 8 - fog * 3 + hash(round(wx[i]), round(wy[i])) * 1.2)))]; }
+      if (edge && kd !== 3) { const lu = c > 0 && kind[i - 1 - cols] && depth[i - 1 - cols] < z * 1.35, ru = c < cols - 1 && kind[i + 1 - cols] && depth[i + 1 - cols] < z * 1.35;
+        char = lu && !ru ? '\\' : ru && !lu ? '/' : lu && ru ? RAMP2[max(1, min(9, round(v * 8)))] : (c > 0 && !kind[i - 1]) || (c < cols - 1 && !kind[i + 1]) ? '^' : '_'; v = max(v, .55); }
+      rgb = base.map((q, j) => q * v * (1 - fog) + FOG[j] * fog);
+      const m = mist[i] * (1 - fog * .6); if (m > 0) { const drift = noise(wx[i] * .07 + t / 2600, wy[i] * .07), a = min(.85, m * (.5 + drift)); rgb = rgb.map((q, j) => q * (1 - a) + MIST[j] * a); if (a > .45 && !edge) char = drift > .62 ? '~' : drift > .45 ? '-' : char; }
+      if (char !== ' ') { ctx.fillStyle = `rgb(${rgb.map(round)})`; ctx.fillText(char, c * cw, r * ch); } }
+    // The fort: two lights on a far ridge, right of the valley. Going in, the bard turns to them.
+    const Fy = camY + 430, Fx = path(Fy) + 70, qx = Fx - cx, qy = Fy - camY, far = qx * fx + qy * fy, side = qx * rx + qy * ry;
+    if (!dive) toward = atan2(side, far) * .8;
+    if (far > 0) { const fc = (side / far / tanH + 1) / 2 * cols, fr = horizon + (camZ - ground(Fx, Fy) - 3) / far * focal, i = round(fc) + round(fr) * cols;
+      if (fc > 1 && fc < cols - 2 && fr > 0 && fr < rows && (!kind[i] || depth[i] > far * .85)) { const gx = fc * cw, gy = fr * ch, s = 1 + ease * 5, g = ctx.createRadialGradient(gx, gy, 0, gx, gy, cw * 3 * s);
+        g.addColorStop(0, `rgba(255,170,70,${.32 + hash(beat, 3) * .1})`); g.addColorStop(1, 'rgba(255,140,40,0)'); ctx.fillStyle = g; ctx.fillRect(gx - cw * 4 * s, gy - cw * 4 * s, cw * 8 * s, cw * 8 * s);
+        ctx.fillStyle = '#ffcf7a'; ctx.fillText('•', gx - cw * 1.2, gy - ch * .5); ctx.fillText('•', gx + cw * .2, gy - ch * .5); } }
+    // The way in: one torch, nothing written. It burns brighter under the pointer.
+    const lit = still ? 1 : min(1, max(0, (t - born - 3800) / 1200)) * open, q = hash(floor(t / 110), 7), x = torch[0] * cw, y = torch[1] * ch + ch * .5, near = len(px - x, py - y) < 60 ? 1.6 : 1;
+    if (lit > 0) { const g = ctx.createRadialGradient(x, y, 0, x, y, cw * (5 + q * 2) * near); g.addColorStop(0, `rgba(255,150,50,${(.26 + q * .12) * lit})`); g.addColorStop(1, 'rgba(255,120,30,0)'); ctx.fillStyle = g; ctx.fillRect(x - cw * 14, y - cw * 14, cw * 28, cw * 28);
+      ctx.globalAlpha = lit; ctx.fillStyle = '#ffd98a'; ctx.fillText(q < .4 ? '(' : q < .8 ? ')' : '|', x - cw / 2, y - ch * .5); if (q > .25) { ctx.fillStyle = '#e0762f'; ctx.fillText(q > .6 ? "'" : ',', x - cw / 2 + (q - .5) * cw, y - ch * 1.3); }
+      ctx.fillStyle = '#6b5a48'; ctx.fillText('╥', x - cw / 2, y + ch * .45); ctx.globalAlpha = 1; } }
+
+  /* The gate. One unit is one cell across at the widest view; everything is
+     raised 30 so the ground under the steps stays above the march's floor. */
+  const G = 30, GATE = { tall:2 * (G + 12), front:3.3, fill:.07, air:[.6, .66, .9],
+    lamps:[[-15, G + 19.5, 3.6], [15, G + 19.5, 3.6], Object.assign([0, G + 7, -26], { 3:{ hide:true } })],
+    solid(x, y, z) { const v = y - G, a = abs(x), wall = z + .6 * sin(x * .21 + v * .13) * sin(v * .17 - x * .07) + .25 * sin(x * .7 + v * .5),
+        frame = max(arch(x, v, 31, 12.5), -v, abs(z - 1.2) - 1.4), lintel = box3(x, v - 34.5, z - 1.6, 16, 3, 1.7, .3), steps = min(box3(x, v - .7, z - 9, 30, .7, 9, .2), box3(x, v - .2, z - 19.5, 24, .5, 1.6, .2)),
+        sconce = limb(a, v, z, 15, 17, 0, 15, 19, 3.4, .5, .4), floor = v + .3 * sin(x * .4) * sin(z * .3), ridge = 64 + 9 * sin(x * .05 + 1) + 4 * sin(x * .13) - a * .22;
+      let d = min(max(wall, (v - ridge) * .7), frame, lintel, steps, sconce, floor); d = max(d, -max(arch(x, v, 26, 9), -v + .01, -z - 60, z - 8), -max(arch(a - 26, v, 47, 10.5), 1.4 - v, -z - 7, z - 6));
+      // The two keepers, each a dwarf of stone taller than the door, horned, hands on a sword set point down.
+      const u = a - 26, w = z - 8, away = max(abs(u) - 10, v - 46, abs(w) - 11); if (away > 1) return min(d, away);
+      const plinth = box3(u, v - 4.4, w, 7, 3.3, 7, .3), K = 1.35, U = u / K, S = (v - 7.7) / K, W = w / K, b = abs(U), body = max((len(U, W * 1.1) - 6 + max(0, S - 12) * .4) * .8, abs(S - 10.5) - 6);
+      const keeper = min(limb(b, S, W, 2.5, 0, 0, 2.5, 5, 0, 2.3, 2), body, limb(b, S, W, 0, 15.5, 0, 6.2, 15, 0, 2.7), limb(b, S, W, 6.2, 15, 0, 1.6, 11.3, 4.8, 2, 1.4), ball(b - 1.3, S - 11.4, W - 5.1, 1.4),
+        ball(U, S - 19.5, W - .4, 3.5), max(ball(U, S - 19.8, W - .2, 4), 19.4 - S), limb(b, S, W, 3.4, 21, 0, 6.6, 24.6, .6, 1, .25), limb(U, S, W, 0, 18.4, 3, 0, 7.6, 4.8, 3.8, 1.3),
+        box3(U, S - 4.8, W - 6, 1.1, 4.3, .35, .1), box3(U, S - 9.4, W - 6, 3.2, .45, .6, .1), limb(U, S, W, 0, 9.6, 6, 0, 11.6, 6, .5), ball(U, S - 12, W - 6, .9)) * K;
+      return min(d, plinth, keeper); },
+    look(x, y, z, nz, grain) { const v = y - G, a = abs(x);
+      if (z < .5 && a < 9.4 && v < 26.5 && v > -.5) return { tint:[.55, .42, .32], mute:.7 };
+      if (abs(a - 26) < 10.4 && z < .6 && v > 1.3 && v < 47) return { tint:[.3, .26, .26], mute:.45 };
+      if (abs(a - 26) < 10 && z > 1 && v > 1.2) return { tint:v < 7.7 ? [.6, .58, .56] : mottle(x * .4, y * .4) < .2 && v > 26 ? MOSS : [.95, .9, .8] };
+      if (a > 14 && a < 16 && abs(v - 18.5) < 2 && z > -.2) return { tint:TINTS.metal };
+      if (nz > .9 && a < 15.6 && abs(v - 34.5) < 2.6 && z > 2.9) return { tint:[.72, .68, .62], face:true };
+      if (z > -.3 && (arch(x, v, 31, 12.5) < .5 || abs(v - 34.5) < 3.4 && a < 16.4)) return { tint:[.5, .48, .45] };
+      if (v < 1.6 && z > 0) return v < .4 && (a > 30 || z > 21.2) ? { tint:[.32, .4, .3], char:',`\'".'[floor(mottle(x * .7, z * .7) * 5)] } : { tint:[.5, .48, .47] };
+      return { tint:[.36, .34, .4].map(q => q * (.8 + .4 * mottle(x * .15, y * .12))), mute:.8, char:GRIT[floor(grain * GRIT.length)] }; },
+    sky(c, r) { const n = speck(round(c * 2.3), round(r * 2.3)); return n > .993 ? [n > .998 ? '+' : '.', '#8f8a80'] : null; },
+    carving(words) { const word = name.toUpperCase(), wide = word.split('').join(' '); return [[GATE.coarse || wide.length * .7 > 30 ? word : wide, G + 34.5, 'gold']]; } };
+
+  // The view opens just above the ground and settles on the doorway as it closes in.
+  const gate = $('gate'); let sheet = null, U0 = 1, M0 = G, guttering = 0;
+  const frame = (unit, coarse, mid) => { GATE.tall = 2 * mid; GATE.coarse = coarse > 1; sheet.show(GATE, unit, .1, .05, true, coarse); };
+  function down(t) { const k = t - dive - 1300;
+    if (!sheet) { const c0 = Math.ceil(innerWidth / cw) + 2, r0 = Math.ceil(innerHeight / (cw * 2)) + 2; sheet = slate(gate, c0, r0, FONT); U0 = max(76 / c0, 56 / r0); M0 = G - 1.5 + r0 * U0; frame(U0, 1, M0); gate.classList.add('on'); clearInterval(guttering); guttering = setInterval(() => sheet.flicker(floor(performance.now() / 130)), 130); }
+    if (k < 900) return; const z = min(1, (k - 900) / 1900), e = z < .5 ? 4 * z * z * z : 1 - (-2 * z + 2) ** 3 / 2;
+    const on = min(1, e * 1.5); clearInterval(guttering); frame(U0 * Math.pow(.035, e), 2, M0 + (G + 12 - M0) * on * on * (3 - 2 * on)); if (z >= 1) inside(); }
+  function inside() { if (!flying) return; flying = false; clearInterval(guttering); if (!location.hash) history.replaceState(null, '', '#overview'); box.classList.add('gone'); $('enter').blur(); setTimeout(() => { box.hidden = true; }, 700); }
+  function enter() { if (!flying) return; if (dive || still) return inside(); dive = performance.now(); box.classList.add('going'); }
+  function loop(now) { if (!flying) return; const dt = min(.1, (now - before) / 1000); before = now;
+    if (dive && now - dive > 1300) down(now);
+    else { const k = dive ? min(1, (now - dive) / 1100) : 0; camY += dt * 7 * (1 + k * k * 6); if (now - last > 55 && !document.hidden) { last = now; fly(now); } }
+    requestAnimationFrame(loop); }
+
+  { box.hidden = false; size(); addEventListener('resize', () => { if (flying) { size(); if (still) fly(performance.now()); } }); born = before = performance.now();
+    addEventListener('pointermove', e => { aimX = e.clientX / innerWidth - .5; px = e.clientX; py = e.clientY; });
+    box.onclick = enter; $('enter').onclick = e => { e.stopPropagation(); enter(); };
+    // While the threshold is up, keys belong to it: the chapter letters would otherwise open pages behind it.
+    addEventListener('keydown', e => { if (!flying) return; e.stopImmediatePropagation(); if (e.key === 'Tab') return; e.preventDefault(); if (dive) inside(); else enter(); }, true);
+    $('enter').focus(); if (still) fly(born); else requestAnimationFrame(loop); } }
 
 let sizing; addEventListener('resize', () => { clearTimeout(sizing); sizing = setTimeout(() => { if (current === 'map' || current === 'data') shown[current](); }, 80); });
 show(location.hash.slice(1)); requestAnimationFrame(loop);

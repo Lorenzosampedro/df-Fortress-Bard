@@ -1274,6 +1274,22 @@ paints. Do not catch `NoMatches` for it, or a pane that is really missing goes
 quiet too.
 
 
+## The Codex's `paint()` sees the inside of anything below its frame
+
+`paint()` is orthographic: every ray starts on a plane at z = 70 and runs
+toward -z. A ray whose start is already inside a solid hits it at distance
+zero, so a floor that runs under the whole scene fills the bottom of the view
+with the floor's own surface, seen from inside. The gate's first frame showed
+half a screen of it. Keep the bottom of the view just above any floor (the
+gate sets `tall`, the height `paint` centres on, so the view opens 1.5 units
+above the ground), or give the solid nothing below the frame. The march also
+gives up below y = -1, which is why the gate is built 30 units up.
+
+A second lesson from the same scene: in characters a pale figure reads only
+against a dark ground. The keepers were invisible against rock textured with
+`%#@` until each stood in a dark niche and the rock used the sparse `GRIT`.
+
+
 ## DF ships its creature generator as readable Lua
 
 The nouns a forgotten beast, titan or demon can be made of are not in the raws

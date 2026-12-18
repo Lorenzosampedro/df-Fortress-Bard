@@ -241,3 +241,6 @@ Built in phases:
 26. ✅ Phase 30, Nemesis — who killed the fort's own and what became of them,
    each killer leading to its victims, the Chronicle, the notes, the Map and
    the Bestiary. Python only, for any fort. See `IMPLEMENTED.md`.
+27. ✅ Phase 33, the threshold — the Codex opens on the fort's own country
+   flown over in ASCII, and goes in through a gate kept by two stone dwarves.
+   Python and the Codex page only. See `IMPLEMENTED.md`.
