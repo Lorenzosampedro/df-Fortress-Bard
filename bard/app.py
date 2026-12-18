@@ -577,6 +577,14 @@ class BardApp(App):
         padding: 0 2 1 2;
     }
 
+    .chart-says {
+        width: 100%;
+        height: auto;
+        color: #e0c080;
+        text-style: bold;
+        padding: 1 2 0 2;
+    }
+
     #scope-note {
         color: #8a7a5a;
         padding: 0 2;
@@ -602,7 +610,7 @@ class BardApp(App):
         ("c", "copy_log", "Copy"),
         ("p", "copy_prompt", "Prompt"),
         ("s", "save", "Save"),
-        ("o", "open_codex", "Codex"),
+        ("o", "open_codex", "Engraving"),
         ("q", "quit", "Quit"),
     ]
 
@@ -789,6 +797,9 @@ class BardApp(App):
         The caption sits OUTSIDE the horizontal row, so it spans the pane and
         stays put while the chart pans.
         """
+        # What the chart found, said over it (charts.ChartData.says). Outside
+        # the row for the same reason as the caption: it is read, not panned.
+        yield Static("", id=f"chart-says-{key}", classes="chart-says")
         with Horizontal(classes="chart-body"):
             yield SeriesPicker(id=f"picker-{key}", classes="series-picker")
             # ScrollableContainer, not VerticalScroll: the latter is
@@ -945,6 +956,7 @@ class BardApp(App):
             container.remove_children()
             container.mount(Static("The fort's charts are still being built…"))
             self.query_one(f"#chart-note-{key}", Static).update("")
+            self.query_one(f"#chart-says-{key}", Static).update("")
             picker = self.query_one(f"#picker-{key}", SeriesPicker)
             picker.display = False
 
@@ -1484,11 +1496,13 @@ class BardApp(App):
                     "Nothing to draw here yet — this fort's log holds no "
                     "events of the kind this chart is made of."))
                 self._set_chart_note(key, "")
+                self.query_one(f"#chart-says-{key}", Static).update("")
                 self._build_picker(key, None)
                 continue
             panel = ChartPanel(chart, classes="chart", id=f"panel-{key}")
             container.mount(panel)
             self._set_chart_note(key, chart.note or "")
+            self.query_one(f"#chart-says-{key}", Static).update(Text(chart.says or ""))
             self._build_picker(key, chart, panel)
 
     def _set_chart_note(self, key, text):
@@ -1944,12 +1958,12 @@ class BardApp(App):
         if self._codex_writing:
             return
         self._codex_writing = True
-        self.notify("Writing the Codex — it opens in your browser when done.")
+        self.notify("Writing the Engraving — it opens in your browser when done.")
         remembered = "_unremembered" if self.unremembered else ""
         # Gathered here and not in the thread, so a live refresh landing
         # halfway cannot put two readings of the fort on one page.
         self._codex_worker(
-            OUTPUT_DIR / f"{_slug(self.source['label'])}_codex{remembered}.html",
+            OUTPUT_DIR / f"{_slug(self.source['label'])}_engraving{remembered}.html",
             {"source": self.source, "sessions": self.sessions,
              "events": self._live_events, "dataframes": self.dataframes,
              "survival": self.survival, "cemetery": self.cemetery,
@@ -1978,7 +1992,7 @@ class BardApp(App):
     def _codex_written(self, path, error):
         self._codex_writing = False
         if error is not None:
-            self.notify(f"Could not write the Codex: {error}", severity="error")
+            self.notify(f"Could not write the Engraving: {error}", severity="error")
             return
         self.open_url(path.as_uri())
         self.notify(f"Opened {path.name}, saved in {OUTPUT_DIR}")

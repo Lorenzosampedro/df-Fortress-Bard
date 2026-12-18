@@ -319,3 +319,23 @@ def test_days_are_counted_from_the_log_not_from_worldgen():
     chart = charts.population_over_time(frames, None)
     assert chart.series[0]["x"][0] == 0.0, chart.series[0]["x"]
     assert chart.series[0]["x"][-1] == pytest.approx(1.0)
+
+
+def test_each_tab_says_what_its_chart_found_over_it(fort):
+    """The finding is the first thing read; the chart's name is only its tab.
+
+    Checked against the chart each tab actually holds, so a sentence left
+    over from another tab, or a tab that never had its sentence set, fails.
+    """
+    def look(app):
+        said = {}
+        for key, _title, _builder in charts.CHARTS:
+            panels = app.query(f"#panel-{key}")
+            line = str(app.query_one(f"#chart-says-{key}").render())
+            said[key] = (panels.first()._chart.says if panels else None, line)
+        return said
+
+    said = drive(fort, look)
+    assert said["causes"][0], "the cause chart was built with nothing to say"
+    for key, (says, line) in said.items():
+        assert line == (says or ""), f"{key}: shows {line!r}, its chart says {says!r}"

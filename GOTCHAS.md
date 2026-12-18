@@ -1299,3 +1299,15 @@ the body template each is built on (`body_base`, `pcg_layering_base`). That is
 where to look when a new DF version describes a beast `bard/bodies.py` cannot
 place; `tests/fixtures/creature_names.json` is the copy of the names it is
 tested against.
+
+## A `function` inside a block of the Codex page is still global
+
+`codex.html` is one classic (non-module) script. A function *declaration*
+inside `{ ... }` is hoisted to the whole script under the legacy web rules,
+so the threshold's own `function loop` replaced the Map's `loop`: the last
+line, `requestAnimationFrame(loop)`, started the threshold's instead, which
+returns at once once you are inside. The Map then never drew, and nothing
+reached the console. Give block-local helpers names no other part of the
+page uses, or write them as `const name = () => ...`.
+`tests/test_codex.py::test_no_two_parts_of_the_page_declare_the_same_function`
+fails on any repeat.

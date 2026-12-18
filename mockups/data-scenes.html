@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phase 34b mockup — Dangledmines in numbers</title>
+<style>
+  html, body { margin:0; background:#0c0a08; }
+  #stage { position:fixed; inset:0; width:100vw; height:100vh; display:block; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+</style>
+<canvas id="stage" aria-hidden="true"></canvas>
+<div id="track"></div>
+<div class="sr" id="said" aria-live="polite"></div>
+<script>
+// Phase 34b, the agreed sample: Dangledmines' real figures. Every death in the
+// log is one particle, and the same 664 of them rearrange from scene to scene,
+// so the reader watches the fort's dead become each finding in turn.
+const GOLD = '#e2b24e', LIT = '#e9dcc0', DIM = '#5c5142', BLOOD = '#b5503e', OCHRE = '#9c7638', ASH = '#3a332a';
+const GRAIN = '.:-=+*#%', FONT = '"Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace';
+const N = 664;
+const CAUSES = [['wounds', 464, GOLD], ['struck down', 77, OCHRE], ['no cause recorded', 71, DIM], ['bleeding', 21, BLOOD], ['eight other causes', 31, ASH]];
+const RACES = [['olm men', 350, GOLD], ['dwarves', 82, BLOOD], ['cats', 43, OCHRE], ['llamas', 43, OCHRE], ['crundles', 42, OCHRE], ['others', 104, DIM]];
+const SEASONS = [['spring', 49], ['summer', 60], ['autumn', 445], ['winter', 110]];
+const FILL = [2, 3, 1, 0];   // seasons handed out autumn first, so the olm men's dead are autumn's
+const POP = [[113.62, 42], [113.66, 31], [113.72, 22], [114.0, 22], [114.08, 31], [114.16, 35], [114.27, 26], [114.36, 24],
+  [114.47, 22], [114.56, 17], [114.66, 24], [115.22, 47], [115.4, 55], [115.6, 60], [115.92, 57], [116.0, 60], [117.48, 52],
+  [117.66, 57], [118.18, 60], [119.15, 59]];
+const CAPTIONS = [
+  ['664 deaths written down', 'Dangledmines, years 113 to 119'],
+  ['Seven deaths in ten were from wounds', '464 of 664'],
+  ['More olm men died here than anything else', '350, against 82 dwarves'],
+  ['Two deaths in three came in autumn', '445 of 664'],
+  ['59 dwarves now', 'It fell to 17 in 114 and was back to 54 by 115'],
+  ['The worst, the olm men in autumn 113', 'took 40 of 59 in 3 months'],
+  ['Two dwarves in three were alive four years later', 'Nearly every horse was (97%)'],
+  ['Every one of them is in the charts below', ''],
+];
+const S = CAPTIONS.length;
+
+const cv = document.getElementById('stage'), ctx = cv.getContext('2d');
+const rnd = (i, k = 1) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const span = (a, b, v) => clamp((v - a) / (b - a));
+const ease = k => k < .5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2;
+const lerp = (a, b, k) => a + (b - a) * k;
+const groupOf = (list, i, order = list.map((_, g) => g)) => { let s = 0; for (const g of order) { if (i < s + list[g][1]) return [g, i - s]; s += list[g][1]; } return [order.at(-1), 0]; };
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+let W, H, P, LH, CW, F, X, BED, BG, pop;
+
+function mask(text, size, cx, cy, step) {
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  g.font = `bold ${size}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText(text, cx, cy);
+  const d = g.getImageData(0, 0, W, H).data, pts = [];
+  for (let y = 0; y < H; y += step) for (let x = 0; x < W; x += step * .8) if (d[(Math.round(y) * W + Math.round(x)) * 4 + 3] > 140) pts.push([x, y]);
+  return pts;
+}
+const blank = () => ({ x: new Float32Array(N), y: new Float32Array(N), g: new Array(N).fill('#'), c: new Array(N).fill(LIT) });
+const set = (f, i, x, y, g, c) => { f.x[i] = x; f.y[i] = y; f.g[i] = g; f.c[i] = c; };
+// A pile of `n` cells, `w` wide, standing on `base`, centred on `cx`.
+const pile = (j, w, cx, base) => [cx - (w - 1) * CW / 2 + (j % w) * CW, base - Math.floor(j / w) * LH];
+
+function layout() {
+  const d = devicePixelRatio || 1; W = innerWidth; H = innerHeight; cv.width = W * d; cv.height = H * d; ctx.setTransform(d, 0, 0, d, 0, 0);
+  P = clamp(Math.floor(Math.min(W / 105, H / 58)), 7, 13); LH = P * 1.15; CW = P * .95;
+  document.getElementById('track').style.height = ((S - 1) * 1.5 + .6) * H + H + 'px';
+  F = []; X = [];
+  const bed = i => [rnd(i, 5) * W, H * .9 + rnd(i, 6) * H * .08];
+  BED = Array.from({ length: N }, (_, i) => bed(i));
+
+  // 0. The number itself.
+  { const f = blank(), size = Math.min(W * .4, H * .5), pts = mask('664', size, W / 2, H * .5, P * .62);
+    for (let i = 0; i < N; i++) { const p = pts[Math.floor(i * pts.length / N)]; set(f, i, p[0], p[1], '#', LIT); }
+    F.push(f); X.push({ fill: pts, anchor: [W / 2 - size * .55, H * .5 - size * .32], labels: [] }); }
+
+  // 1. Causes: the 664 as one block, each cause a run of rows.
+  { const f = blank(), cols = 38, x0 = W / 2 - cols * CW / 2 - W * .07, y0 = H * .5 - Math.ceil(N / cols) * LH / 2, labels = [];
+    for (let i = 0; i < N; i++) { const [g] = groupOf(CAUSES, i); set(f, i, x0 + (i % cols) * CW, y0 + Math.floor(i / cols) * LH, '#', CAUSES[g][2]); }
+    let s = 0; for (const [name, n, c] of CAUSES) { labels.push([`${n} ${name}`, x0 + cols * CW + P * 2, y0 + Math.floor((s + n / 2) / cols) * LH, c, P * 1.25, 'left']); s += n; }
+    F.push(f); X.push({ anchor: [x0 + cols * CW + P * 1.2, y0 + 6 * LH], labels }); }
+
+  // 2. Victims: a pile for each kind of creature.
+  { const f = blank(), rows = Math.floor(H * .5 / LH), w = Math.max(9, Math.ceil(350 / rows)), gap = 3, total = RACES.length * w + (RACES.length - 1) * gap,
+        base = H * .8, labels = [], cx = k => W / 2 - total * CW / 2 + (k * (w + gap) + w / 2) * CW;
+    for (let i = 0; i < N; i++) { const [g, j] = groupOf(RACES, i), [x, y] = pile(j, w, cx(g), base); set(f, i, x, y, '#', RACES[g][2]); }
+    RACES.forEach(([name, n, c], k) => { labels.push([name, cx(k), base + LH * 1.8, c, P * 1.2, 'center'], [String(n), cx(k), base - Math.ceil(n / w) * LH - LH * .6, c === DIM ? DIM : LIT, P * 1.2, 'center']); });
+    F.push(f); X.push({ anchor: [cx(0), base - Math.ceil(350 / w) * LH - LH * 1.6], labels }); }
+
+  // 3. Seasons: the same dead, by the time of year.
+  { const f = blank(), rows = Math.floor(H * .5 / LH), w = Math.max(12, Math.ceil(445 / rows)), gap = 5, base = H * .8, labels = [],
+        cx = k => W / 2 + (k - 1.5) * (w + gap) * CW;
+    for (let i = 0; i < N; i++) { const [g, j] = groupOf(SEASONS, i, FILL), [x, y] = pile(j, w, cx(g), base); set(f, i, x, y, '#', g === 2 ? GOLD : OCHRE); }
+    SEASONS.forEach(([name, n], k) => labels.push([name, cx(k), base + LH * 1.8, k === 2 ? GOLD : OCHRE, P * 1.2, 'center'], [String(n), cx(k), base - Math.ceil(n / w) * LH - LH * .6, LIT, P * 1.2, 'center']));
+    F.push(f); X.push({ anchor: [cx(2), base - Math.ceil(445 / w) * LH - LH * 1.6], labels }); }
+
+  // 4. Population: the dead settle to the floor; the living are a line.
+  { const f = blank(); for (let i = 0; i < N; i++) set(f, i, BED[i][0], BED[i][1], '.', ASH);
+    const L = W * .14, R = W * .88, T = H * .3, B = H * .78;
+    pop = { L, R, T, B, x: y => L + (y - 113.5) / (119.3 - 113.5) * (R - L), y: p => B - p / 65 * (B - T) };
+    const labels = [[0, 20, 40, 60].map(v => [String(v), L - P, pop.y(v), DIM, P * 1.1, 'right']), [114, 115, 116, 117, 118, 119].map(y => [String(y), pop.x(y), B + LH * 1.6, DIM, P * 1.1, 'center'])].flat();
+    F.push(f); X.push({ anchor: [pop.x(113.62), pop.y(42)], labels }); }
+
+  // 5. The worst crisis: 59 dwarves, and 40 of them fall. The 40 are the
+  //    dwarves' own particles from the victims pile.
+  { const f = blank(), cols = 15, sx = Math.min(P * 5, W * .8 / 15), sy = sx * 1.3, x0 = W / 2 - (cols - 1) * sx / 2, y0 = H * .5 - 1.5 * sy,
+        seats = Array.from({ length: 59 }, (_, k) => [x0 + (k % cols) * sx, y0 + Math.floor(k / cols) * sy]),
+        order = seats.map((_, k) => k).sort((a, b) => rnd(a, 9) - rnd(b, 9)), died = order.slice(0, 40), lived = order.slice(40);
+    for (let i = 0; i < N; i++) { const j = i - 350; if (j >= 0 && j < 40) set(f, i, ...seats[died[j]], '☺', LIT); else set(f, i, BED[i][0], BED[i][1], '.', ASH); }
+    F.push(f); X.push({ anchor: [seats[7][0], y0 - sy * .9], labels: [...lived.map(k => ['☺', seats[k][0], seats[k][1], LIT, sx * .7, 'center']), ['59 before', x0, y0 + 4 * sy, DIM, P * 1.3, 'left'], ['19 after', x0 + (cols - 1) * sx, y0 + 4 * sy, LIT, P * 1.3, 'right']], big: sx * .7 }); }
+
+  // 6. Survival: three dwarves, and one of them crumbles.
+  { const f = blank(), size = Math.min(W * .2, H * .34), d = size * 1.15, faces = [-1, 0, 1].map(k => mask('☺', size, W / 2 + k * d, H * .52, P * .55));
+    for (let i = 0; i < N; i++) { const face = faces[i % 3], p = face[Math.floor((i / 3 | 0) * face.length / Math.ceil(N / 3)) % face.length]; set(f, i, p[0], p[1], '#', i % 3 === 2 ? OCHRE : LIT); }
+    F.push(f); X.push({ anchor: [W / 2 + d, H * .52 - size * .5], labels: [], crumble: 2 }); }
+
+  // 7. The way down to the charts: the 664 in one line, coloured by cause.
+  { const f = blank(), half = Math.ceil(N / 2), step = (W * .84) / half;
+    for (let i = 0; i < N; i++) { const [g] = groupOf(CAUSES, i); set(f, i, W * .08 + (i % half) * step, H * .62 + Math.floor(i / half) * LH, '|', CAUSES[g][2]); }
+    F.push(f); X.push({ anchor: [W * .08, H * .62 - LH], labels: [['↓', W / 2, H * .8, GOLD, P * 2, 'center']] }); }
+
+  BG = []; for (let r = 0; r < H / LH; r++) for (let c = 0; c < W / CW; c++) if (rnd(r * 977 + c, 2) > .965) BG.push([c * CW, r * LH, r * 977 + c]);
+}
+
+// Where particle i is in scene s at local time t (only 5 and 6 move within a scene).
+function at(s, i, t) {
+  const f = F[s]; let x = f.x[i], y = f.y[i], g = f.g[i], c = f.c[i], a = 1;
+  if (s === 5 && i >= 350 && i < 390) { const k = ease(span(.25 + rnd(i, 4) * .15, .5 + rnd(i, 4) * .15, t)); if (k > 0 && k < 1) g = GRAIN[(rnd(i, 5 + Math.floor(k * 5)) * 8) | 0]; else if (k >= 1) { g = '†'; c = BLOOD; } y += k * P * 1.5; a = 1 - k * .3; }
+  if (s === 6 && i % 3 === X[6].crumble) { const k = ease(span(.25 + rnd(i, 8) * .25, .55 + rnd(i, 8) * .25, t)); x = lerp(x, BED[i][0] * .3 + x * .7, k); y = lerp(y, BED[i][1], k); if (k > 0) { g = k < 1 ? GRAIN[(rnd(i, 3) * 4) | 0] : '.'; c = k > .6 ? ASH : c; } }
+  return [x, y, g, c, a];
+}
+
+// Words are cells too: each character surfaces out of the grain.
+function say(text, x, y, size, colour, reveal, align = 'center', seed = 0) {
+  if (reveal <= 0) return; ctx.font = `${size}px ${FONT}`; const w = ctx.measureText('M').width, n = [...text].length;
+  let x0 = align === 'center' ? x - n * w / 2 : align === 'right' ? x - n * w : x; ctx.fillStyle = colour;
+  [...text].forEach((ch, k) => { const th = k / Math.max(1, n) * .7; if (ch === ' ' || reveal < th) return;
+    ctx.fillText(reveal >= th + .3 ? ch : GRAIN[(rnd(k + seed, Math.floor(performance.now() / 70)) * 8) | 0], x0 + k * w, y); });
+}
+
+const born = performance.now();
+let lastSaid = -1;
+function frame(now) {
+  const SH = H * 1.5, pos = scrollY / SH, s = clamp(Math.floor(pos), 0, S - 1), t = pos - s, k = s < S - 1 ? span(.62, 1, t) : 0;
+  const intro = still ? 1 : ease(span(0, 2400, now - born));
+  ctx.clearRect(0, 0, W, H); ctx.textBaseline = 'middle';
+
+  // the ground the words come out of
+  ctx.font = `${P}px ${FONT}`; ctx.fillStyle = ASH; ctx.globalAlpha = .55;
+  for (const [x, y, q] of BG) ctx.fillText(GRAIN[(rnd(q, Math.floor(now / 1400 + rnd(q, 3) * 9)) * 3) | 0], x, y);
+  ctx.globalAlpha = 1;
+
+  // this scene's and the next scene's furniture
+  const fade = (scene, tt) => scene === s ? Math.min(scene === 0 ? 1 : span(.0, .18, tt), 1 - span(.58, .7, tt)) : span(.9, 1, t);
+  for (const [scene, tt] of [[s, t], [s + 1, 0]]) { if (scene >= S || (scene !== s && k === 0)) continue; const v = fade(scene, tt), x = X[scene];
+    if (x.fill) { ctx.font = `${P * .8}px ${FONT}`; ctx.fillStyle = ASH; ctx.globalAlpha = v * intro * .8; for (const [px, py] of x.fill) ctx.fillText(':', px, py); ctx.globalAlpha = 1; }
+    for (const [text, lx, ly, c, size, align] of x.labels) say(text, lx, ly, size, c, v, align, lx | 0);
+    if (scene === 4) line(scene === s ? span(.05, .5, t) : 0, v);
+  }
+
+  // the dead
+  ctx.font = `bold ${P}px ${FONT}`;
+  for (let i = 0; i < N; i++) {
+    let [x, y, g, c, a] = at(s, i, t);
+    if (s === 0 && intro < 1) { const q = ease(clamp((intro - rnd(i, 2) * .4) / .6)); x = lerp(rnd(i, 11) * W, x, q); y = lerp(rnd(i, 12) * H * .3 - H * .1, y, q); if (q < 1) g = GRAIN[(rnd(i, 13) * 8) | 0]; }
+    if (k > 0) { const [bx, by, bg, bc] = at(s + 1, i, 0), q = ease(clamp((k - rnd(i, 3) * .35) / .65));
+      x = lerp(x, bx, q); y = lerp(y, by, q) - Math.sin(Math.PI * q) * H * .07 * (rnd(i, 4) - .25);
+      if (q > 0 && q < 1) g = GRAIN[(rnd(i, 7 + Math.floor(q * 6)) * 8) | 0]; else if (q >= 1) g = bg; if (q > .5) c = bc; a = lerp(a, 1, q); }
+    ctx.globalAlpha = a; ctx.fillStyle = c; ctx.font = (g === '☺' || g === '†') ? `${X[5].big}px ${FONT}` : `bold ${P}px ${FONT}`; ctx.fillText(g, x - CW / 2, y);
+  }
+  ctx.globalAlpha = 1;
+
+  // the words
+  const cap = (scene, v) => { const [a, b] = CAPTIONS[scene]; say(a, W / 2, H * .11, Math.max(20, P * 2.6), LIT, v * 1.35, 'center', scene * 50); say(b, W / 2, H * .11 + P * 3.6, Math.max(15, P * 1.8), GOLD, v * 1.35 - .15, 'center', scene * 50 + 25); };
+  cap(s, (s === 0 ? intro * 1.2 - .2 : span(.04, .3, t)) * (1 - span(.55, .68, t)) + (s === 0 ? 0 : 0));
+  if (k > 0 && s + 1 < S) cap(s + 1, span(.9, 1, t) * 1.2);
+  if (s !== lastSaid) { lastSaid = s; document.getElementById('said').textContent = CAPTIONS[s].join(': ') + '.'; }
+
+  thread(s, t, k);
+  if (scrollY < 4 && intro >= 1) { ctx.globalAlpha = .45 + .45 * Math.sin(now / 400); say('↓', W / 2, H * .94, P * 1.8, GOLD, 1); ctx.globalAlpha = 1; }
+  requestAnimationFrame(frame);
+}
+
+// Population, inked left to right in box-drawing glyphs.
+function line(ink, v) {
+  if (v <= 0) return; const { L, R, T, B } = pop; ctx.globalAlpha = v; ctx.font = `${P * 1.1}px ${FONT}`;
+  ctx.fillStyle = DIM; for (let y = T - LH; y < B; y += LH) ctx.fillText('║', L - CW / 2, y); for (let x = L; x < R; x += CW) ctx.fillText('═', x, B);
+  ctx.fillStyle = GOLD; let last = null; const end = lerp(L, R, ink);
+  for (let x = pop.x(113.62); x <= end; x += CW) { const yr = 113.5 + (x - L) / (R - L) * (119.3 - 113.5); let p = POP[0][1]; for (const [a, b] of POP) if (a <= yr) p = b;
+    const r = Math.round(pop.y(p) / LH) * LH; if (last === null || last === r) ctx.fillText('─', x, r); else { const [a, b] = last < r ? [last, r] : [r, last]; for (let y = a + LH; y < b; y += LH) ctx.fillText('│', x, y); ctx.fillText(last < r ? '┐' : '┘', x, last); ctx.fillText(last < r ? '└' : '┌', x, r); } last = r; }
+  if (end > pop.x(114.6)) say('17, in 114', pop.x(114.56), pop.y(17) + LH * 1.6, P * 1.5, GOLD, span(pop.x(114.6), pop.x(115), end) * 1.3, 'center', 7);
+  if (end > pop.x(115.4)) say('54 by 115', pop.x(115.4) + CW * 4, pop.y(54) + LH * 1.4, P * 1.3, LIT, span(pop.x(115.4), pop.x(115.8), end) * 1.3, 'left', 9);
+  ctx.globalAlpha = 1;
+}
+
+// The gold thread: it comes down from above into what each scene found,
+// and when the fort's head count is drawn, it is the line's own pen.
+function thread(s, t, k) {
+  const head = (scene, tt) => { if (scene !== 4) return X[scene].anchor; const { L, R } = pop, x = lerp(L, R, span(.05, .5, tt)), yr = 113.5 + (x - L) / (R - L) * (119.3 - 113.5);
+    let p = POP[0][1]; for (const [a, b] of POP) if (a <= yr) p = b; return [Math.max(x, pop.x(113.62)), pop.y(p)]; };
+  const a = head(s, t), b = s + 1 < S ? head(s + 1, 0) : a, q = ease(k), hx = lerp(a[0], b[0], q), hy = lerp(a[1], b[1], q);
+  const from = s > 0 ? X[s - 1].anchor[0] : W / 2, ex = lerp(from, a[0], s === 0 ? 1 : span(0, .3, t)), grow = s === 0 ? span(.2, 1, (performance.now() - born) / 2600) : 1;
+  ctx.save(); ctx.strokeStyle = GOLD; ctx.lineWidth = 1.4; ctx.shadowColor = GOLD; ctx.shadowBlur = 10; ctx.globalAlpha = .9;
+  ctx.beginPath(); ctx.moveTo(ex, -4); const my = lerp(-4, hy, grow);
+  ctx.bezierCurveTo(ex, my * .5, hx, my * .5, hx, my); ctx.stroke();
+  ctx.fillStyle = GOLD; ctx.beginPath(); ctx.arc(hx, my, 2.6, 0, 7); ctx.fill(); ctx.restore();
+}
+
+addEventListener('resize', layout); layout(); requestAnimationFrame(frame);
+</script>

@@ -669,31 +669,9 @@ biome, vegetation, savagery, evil), the mountain you enter is the one
 
 ### Phase 33 — The threshold: SHIPPED 2026-12-17, see `IMPLEMENTED.md`.
 
-### Phase 34 — Numbers that land (Data, Liner notes, the halls)
+### Phase 34 — Numbers that land: SHIPPED 2026-12-17, see `IMPLEMENTED.md`.
 
-**Question it answers:** what does this number mean for the fort, in words a
-person would use?
-
-Neither half changes what is computed, only how it is said and how it moves.
-
-*Said:* every headline figure gets a human scale beside it.
-
-```
-  489 deaths written down — about one every four days.
-  59 citizens, down from 60 in 116. As few as 17, in 114.
-  Pleased in the middle: 33 of 59 above Content, 20 below it.
-```
-
-*Moving* (the sumslab half): switching chart moves bars and lines from the
-old values to the new ones (about 600 ms, eased) instead of redrawing;
-numbers count to their value; the selected moment is one gold thread running
-down through every chart, the way sumslab's line runs down its page.
-
-**Before it starts:** the real Liner notes and Data lines written out per
-chart, here. That is the first task of the phase and its acceptance criterion.
-
-**Refuses to say:** an average that hides the crises. "One every four days"
-is said beside the crisis count, never instead of it.
+### Phase 34b — The Reckoning: SHIPPED 2026-12-17, see `IMPLEMENTED.md`.
 
 ### Phase 35 — The fort as a world you steer (FEASIBILITY, not a proposal yet)
 
@@ -731,4 +709,4 @@ exists today.
 stations, "step inside") without a second renderer, and it can grow into B.
 C only if A proves the idea and the frame rate is what holds it back.
 
-**Order:** 34, then the decision on 35, stopping for review after each.
+**Order:** the decision on 35, stopping for review after each.

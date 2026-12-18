@@ -54,7 +54,8 @@ def _plural(chronicle, race):
 
 
 def headline(chronicle):
-    """"82 dwarves lost, 72 of them in 4 crises."""
+    """82 dwarves lost, 72 of them in 4 crises. The worst, the olm men in
+    autumn 113, took 40 of 59 in 3 months."""
     if not chronicle["lost"]:
         return "Nobody of the fort's own has died in this log."
     said = f"{kin(chronicle, chronicle['lost'])} lost"
@@ -64,7 +65,17 @@ def headline(chronicle):
         share = "all" if inside == chronicle["lost"] else inside
         said += (f", {share} of them in "
                  + ("1 crisis" if len(crises) == 1 else f"{len(crises)} crises"))
-    return said + "."
+    said += "."
+    if len(crises) > 1:
+        # The worst one, as a share of the heads there were: "took 40 of 59"
+        # is the scale of it, which "40 died" alone does not give.
+        worst = max(crises, key=lambda c: (c["lost"], -c["q"]))
+        took = (f"{worst['lost']} of {worst['before']}" if worst["before"]
+                else f"{worst['lost']}")
+        said += (f" The worst, {crisis_name(chronicle, worst)} in "
+                 f"{when(chronicle, worst['q'])}, took {took} in "
+                 f"{phrasing.days(worst['days'])}.")
+    return said
 
 
 def crisis_name(chronicle, crisis):

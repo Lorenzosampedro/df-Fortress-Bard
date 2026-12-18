@@ -244,3 +244,11 @@ Built in phases:
 27. ✅ Phase 33, the threshold — the Codex opens on the fort's own country
    flown over in ASCII, and goes in through a gate kept by two stone dwarves.
    Python and the Codex page only. See `IMPLEMENTED.md`.
+28. ✅ Phase 34, numbers that land — every chart opens on what it found, in
+   words a person would say ("Seven deaths in ten were from wounds: 464 of
+   664."), in the Bard and the Codex alike; in the Codex the words surface,
+   the bars grow and the lines ink. See `IMPLEMENTED.md`.
+29. ✅ Phase 34b, the Reckoning — the Codex's Data chapter opens on the fort
+   told in scenes: every death a particle that becomes each finding in turn,
+   the crises, the creatures, where dwarves die, what was made. Also fixed:
+   the Map, which had stopped drawing in phase 33. See `IMPLEMENTED.md`.

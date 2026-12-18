@@ -99,6 +99,16 @@ def test_a_fort_of_another_race_is_told_in_its_own_words():
     assert bard_chronicle.headline(told) == "4 gnomes lost, all of them in 1 crisis."
 
 
+def test_the_headline_gives_the_worst_crisis_against_the_heads_it_had():
+    first = [death(day(d), n) for n, d in enumerate((0, 1, 2))]
+    worst = [death(day(200 + d), 10 + n, killer=90 + n, by="olm man")
+             for n, d in enumerate((0, 5, 10, 15, 20))]
+    told = chronicle(heads(0, 30), *first, heads(day(150), 27), *worst)
+    assert bard_chronicle.headline(told) == (
+        "8 dwarves lost, all of them in 2 crises. "
+        "The worst, the olm men in autumn 100, took 5 of 27 in 21 days.")
+
+
 def test_a_visitor_of_the_forts_race_is_not_one_of_its_own():
     told = chronicle(
         event(0, "unit_arrival", unit_id=1, name="Urist", race_name="dwarf", is_citizen=True),

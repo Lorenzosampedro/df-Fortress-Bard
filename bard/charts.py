@@ -18,6 +18,7 @@ crash or draw an empty box).
 
 from analysis import schema
 from analysis.ingest import TICKS_PER_YEAR
+from bard import phrasing
 
 TICKS_PER_DAY = 1200
 
@@ -63,7 +64,8 @@ class ChartData:
 
     def __init__(self, kind, title, x_label, y_label, series=None,
                  labels=None, values=None, note=None, orientation="vertical",
-                 picker=None, y_range=None, x_ticks=None, y_ticks=None):
+                 picker=None, y_range=None, x_ticks=None, y_ticks=None,
+                 says=None):
         self.kind = kind
         self.title = title
         self.x_label = x_label
@@ -77,6 +79,12 @@ class ChartData:
         self.y_range = y_range
         self.x_ticks = x_ticks
         self.y_ticks = y_ticks
+        # What the chart found, in one or two sentences, for the line over it.
+        # Most charts get it in build_all, from the very labels and values
+        # they draw, so the sentence and the bars cannot disagree. A builder
+        # sets it itself only when it needs what the chart does not keep: the
+        # year each point fell in.
+        self.says = says
 
 
 DAYS_PER_YEAR = TICKS_PER_YEAR // TICKS_PER_DAY
@@ -360,6 +368,7 @@ def population_over_time(dataframes, survival):
     last_day = float(frame["absolute_tick"].max() - origin) / TICKS_PER_DAY
     return ChartData(
         "lines", "Population over time", "year", "dwarves",
+        says=_population_says(frame, _fort_plural(dataframes, survival)),
         y_range=y_range, y_ticks=y_ticks,
         x_ticks=_calendar_ticks(origin, last_day),
         series=[{
@@ -450,7 +459,12 @@ def artifacts_over_time(dataframes, survival):
         note = f"{total} artifacts made so far."
 
     y_range, y_ticks = _count_axis(total)
+    first, latest = int(frame["year"].iloc[0]), int(frame["year"].iloc[-1])
+    says = (f"One artifact made, in {first}." if total == 1
+            else f"{total} artifacts made, all in {first}." if first == latest
+            else f"{total} artifacts made, the first in {first} and the latest in {latest}.")
     return ChartData("lines", "Artifacts over time", "year", "artifacts",
+                     says=says,
                      y_range=y_range, y_ticks=y_ticks,
                      x_ticks=_calendar_ticks(origin, x[-1]),
                      series=[{"key": "artifacts", "label": "artifacts",
@@ -556,10 +570,254 @@ def build_all(dataframes, survival):
     every tab after it onto the wrong chart.
     """
     built = {}
+    fort = _fort_race(survival)
+    plurals = _plurals(dataframes, survival)
     for key, _title, builder in CHARTS:
         try:
-            built[key] = builder(dataframes, survival)
+            chart = builder(dataframes, survival)
+            if chart is not None and chart.says is None and key in _SAYS:
+                chart.says = _SAYS[key](chart, fort, plurals)
+            built[key] = chart
         except Exception as error:  # a broken chart shouldn't kill the view
             built[key] = ChartData("bars", getattr(builder, "__name__", "chart"),
                                    "", "", note=f"could not be built: {error}")
     return built
+
+
+# ---------------------------------------------------------- what each one says
+#
+# The rules, from plan.md phase 34: a ratio a person would say aloud, then the
+# exact count behind it; the denominator always there; never a bare
+# percentage, only one in brackets beside a word; one sentence, a second only
+# for a contrast that changes the reading.
+
+_NUMBER = ["no", "one", "two", "three", "four", "five", "six", "seven",
+           "eight", "nine", "ten"]
+
+# Spaced at most 0.1 apart, so the nearest one is never more than 0.05 off;
+# past 0.02 off it is said with "about".
+_FRACTIONS = [(1, 10), (1, 5), (1, 4), (3, 10), (1, 3), (2, 5), (1, 2),
+              (3, 5), (2, 3), (7, 10), (3, 4), (4, 5), (9, 10)]
+
+
+def share(fraction, one, many):
+    """(phrase, plural) for a share of a group, said as a person would.
+
+    `one` and `many` are the noun: "death"/"deaths". The phrase is lower
+    case and has no verb; `plural` says whether its verb takes "were".
+    0.7 is ("seven deaths in ten", True), 0.5 ("half the deaths", True),
+    0.97 ("nearly every death", False).
+    """
+    if fraction >= 1:
+        return f"every {one}", False
+    if fraction >= .95:
+        return f"nearly every {one}", False
+    if fraction <= 0:
+        return f"no {one}", False
+    if fraction < .07:
+        return f"hardly any {many}", True
+    a, b = min(_FRACTIONS, key=lambda f: abs(fraction - f[0] / f[1]))
+    about = "about " if abs(fraction - a / b) > .02 else ""
+    if (a, b) == (1, 2):
+        return f"{about}half the {many}", True
+    return (f"{about}{_NUMBER[a]} {one if a == 1 else many} in {_NUMBER[b]}",
+            a != 1)
+
+
+def _sentence(text):
+    return text[0].upper() + text[1:]
+
+
+def _fort_race(survival):
+    """The race most of the fort's residents are, or None."""
+    if survival is None or survival.empty or "race_name" not in survival:
+        return None
+    residents = survival
+    if "resident" in survival:
+        residents = survival[survival["resident"].astype(bool)]
+    names = residents["race_name"].dropna()
+    return str(names.mode().iloc[0]) if not names.empty else None
+
+
+def _plurals(dataframes, survival):
+    """race name -> DF's own plural, where a raws dump supplied one."""
+    found = {}
+    for frame in (dataframes.get("deaths"), survival):
+        if frame is None or frame.empty:
+            continue
+        if "race_name" in frame and "race_name_plural" in frame:
+            for name, plural in zip(frame["race_name"], frame["race_name_plural"]):
+                if name and plural and str(plural) != "nan":
+                    found[str(name)] = str(plural)
+    return found
+
+
+def _plural(name, plurals):
+    return plurals.get(name) or phrasing.pluralize(name)
+
+
+def _fort_plural(dataframes, survival):
+    fort = _fort_race(survival)
+    return _plural(fort, _plurals(dataframes, survival)) if fort else "dwarves"
+
+
+def _survival_at(series, day):
+    """A Kaplan-Meier curve's value on `day`, or None past where it was seen."""
+    if not series["x"] or day > series["x"][-1]:
+        return None
+    value = series["y"][0]
+    for x, y in zip(series["x"], series["y"]):
+        if x > day:
+            break
+        value = y
+    return value
+
+
+def _years_later(years):
+    return "a year later" if years == 1 else f"{_NUMBER[years]} years later"
+
+
+def _survival_says(chart, fort, plurals):
+    if not chart.series:
+        return None
+    own = next((s for s in chart.series if s["key"] == fort), chart.series[0])
+    name = own["key"]
+    years = min(4, int(own["x"][-1] // DAYS_PER_YEAR))
+    if years < 1:
+        return (f"{own['n']} {_plural(name, plurals)} tracked, none of them for a "
+                "year yet: too soon to say how long they last.")
+    day = years * DAYS_PER_YEAR
+    alive = _survival_at(own, day)
+    many = _plural(name, plurals)
+    said = _lasted(alive, name, many, _years_later(years))
+    # The contrast: whichever other race, seen that long, lasted most
+    # differently. Only when the gap would change how the first line reads,
+    # and said as better or worse, so the reader knows why it is there.
+    others = [(abs(v - alive), s, v) for s in chart.series if s is not own
+              for v in [_survival_at(s, day)] if v is not None]
+    if others:
+        gap, other, value = max(others, key=lambda o: (o[0], o[1]["n"]))
+        if gap >= .25:
+            said += (f" {_sentence(_plural(other['key'], plurals))} fared far "
+                     f"{'better' if value > alive else 'worse'}: {_how_many(value)}.")
+    return said
+
+
+def _ratio(fraction):
+    """(a, b, about) for the nearest of _FRACTIONS, or None past either end."""
+    if fraction >= .95 or fraction < .07:
+        return None
+    a, b = min(_FRACTIONS, key=lambda f: abs(fraction - f[0] / f[1]))
+    return a, b, abs(fraction - a / b) > .02
+
+
+def _lasted(fraction, one, many, when):
+    """A share of a race said whole: "Of every three dwarves who came here,
+    two were still alive four years later." A bare "two dwarves in three
+    were alive" read as a count of dwarves, not as a share of them."""
+    tail = f"still alive {when}."
+    if fraction >= 1:
+        return f"Every {one} who came here was {tail}"
+    if fraction >= .95:
+        return f"Nearly every {one} who came here was {tail}"
+    if fraction < .07:
+        return f"Hardly any {many} who came here were {tail}"
+    a, b, about = _ratio(fraction)
+    about = "about " if about else ""
+    if (a, b) == (1, 2):
+        return _sentence(f"{about}half the {many} who came here were {tail}")
+    return (f"Of every {_NUMBER[b]} {many} who came here, {about}{_NUMBER[a]} "
+            f"{'was' if a == 1 else 'were'} {tail}")
+
+
+def _how_many(fraction):
+    """The contrast's own share, as "nearly all of them did"."""
+    if fraction >= 1:
+        return "all of them did"
+    if fraction >= .95:
+        return "nearly all of them did"
+    if fraction < .07:
+        return "hardly any of them did"
+    a, b, about = _ratio(fraction)
+    if (a, b) == (1, 2):
+        return f"{'about ' if about else ''}half of them did"
+    return f"{'about ' if about else ''}{_NUMBER[a]} in {_NUMBER[b]} did"
+
+
+# How each cause reads after "Seven deaths in ten". {be} is "were" or "was".
+_CAUSE_SAYS = {
+    "killed by wounds": "{be} from wounds",
+    "struck down": "{be} struck down at once",
+    "no cause recorded": "left no cause on record",
+    "bleed": "{be} from bleeding",
+    "butchered": "{be} butchered",
+    "trap": "{be} in traps",
+    "drown": "{be} by drowning",
+    "old age": "{be} of old age",
+}
+
+
+def _causes_says(chart, fort, plurals):
+    total = sum(chart.values)
+    pairs = [(label, value) for label, value in zip(chart.labels, chart.values)
+             if label != "other"]
+    if not total or not pairs:
+        return None
+    label, value = pairs[0]
+    phrase, plural = share(value / total, "death", "deaths")
+    how = _CAUSE_SAYS.get(label, "{be} from " + label)
+    return (f"{_sentence(phrase)} {how.format(be='were' if plural else 'was')}: "
+            f"{value:,} of {total:,}.")
+
+
+def _victims_says(chart, fort, plurals):
+    if not chart.labels:
+        return None
+    top, most = chart.labels[0], chart.values[0]
+    if top == fort:
+        return (f"{_sentence(_plural(fort, plurals))} died here more than "
+                f"anything else: {most:,}.")
+    said = f"More {_plural(top, plurals)} died here than anything else: {most:,}"
+    if fort in chart.labels:
+        said += (f", against {chart.values[chart.labels.index(fort)]:,} "
+                 f"{_plural(fort, plurals)}")
+    return said + "."
+
+
+def _seasons_says(chart, fort, plurals):
+    pairs = [(label, value) for label, value in zip(chart.labels, chart.values)
+             if label in SEASON_ORDER]
+    total = sum(value for _label, value in pairs)
+    if not total:
+        return None
+    season, most = max(pairs, key=lambda p: p[1])
+    if total < 5:
+        return f"{total} death{'' if total == 1 else 's'} so far, {most} in {season}."
+    if most / total < .4:
+        return (f"Deaths came all year round; the most, {most:,} of {total:,}, "
+                f"in {season}.")
+    phrase, _plural_verb = share(most / total, "death", "deaths")
+    return f"{_sentence(phrase)} came in {season}: {most:,} of {total:,}."
+
+
+def _population_says(frame, plural):
+    """"59 dwarves now. It fell to 17 in 114 and was back to 58 by 116.\""""
+    counts = [int(p) for p in frame["population"]]
+    years = [int(y) for y in frame["year"]]
+    now = counts[-1]
+    low = min(range(len(counts)), key=lambda i: (counts[i], i))
+    before = max(counts[:low + 1])
+    if counts[low] <= before * .6 and before - counts[low] >= 5:
+        said = f"{now} {plural} now. It fell to {counts[low]} in {years[low]}"
+        back = next((i for i in range(low, len(counts))
+                     if counts[i] >= before * .9), None)
+        return said + (f" and was back to {counts[back]} by {years[back]}."
+                       if back is not None else ".")
+    peak = max(range(len(counts)), key=lambda i: (counts[i], -i))
+    if counts[peak] == now:
+        return f"{now} {plural} now, the most it has held."
+    return f"{now} {plural} now; at most {counts[peak]}, in {years[peak]}."
+
+
+_SAYS = {"survival": _survival_says, "causes": _causes_says,
+         "victims": _victims_says, "seasons": _seasons_says}

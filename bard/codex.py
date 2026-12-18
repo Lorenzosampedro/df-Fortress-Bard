@@ -16,7 +16,7 @@ from pathlib import Path
 from analysis.ingest import TICKS_PER_YEAR, describe_source
 from analysis.places import TICKS_PER_QUARTER
 from bard import bestiary as bestiary_module
-from bard import bodies, charts, crests, curate, fort_map, fort_state, phrasing
+from bard import bodies, charts, crests, curate, fort_map, fort_state, phrasing, reckoning
 from bard import chronicle as chronicle_module
 from bard import nemesis as nemesis_module
 
@@ -24,7 +24,7 @@ TEMPLATE = Path(__file__).resolve().parent / "codex.html"
 DATA_SLOT = "/*DATA*/null"
 
 _CHART_FIELDS = ("kind", "title", "x_label", "y_label", "series", "labels",
-                 "values", "note", "y_range", "x_ticks", "y_ticks")
+                 "values", "note", "y_range", "x_ticks", "y_ticks", "says")
 
 
 def inline_json(data):
@@ -88,8 +88,7 @@ def _beasts(bestiary):
     return rows
 
 
-def _charts(dataframes, survival):
-    built = charts.build_all(dataframes, survival)
+def _charts(built):
     return [{"key": key, "tab": tab,
              **{name: getattr(built[key], name) for name in _CHART_FIELDS}}
             for key, tab, _builder in charts.CHARTS if built[key]]
@@ -247,6 +246,10 @@ def build_codex(source, *, sessions, events, dataframes, survival, indexes,
                 cemetery, museum, bestiary, overview, places, chronicle=None,
                 nemesis=None):
     """The page's data, from the tables the app has already built."""
+    built = charts.build_all(dataframes, survival)
+    kins = (bestiary["plurals"].get(bestiary["fort_race"])
+            or phrasing.pluralize(bestiary["fort_race"] or "dwarf"))
+    works = _works(museum)
     return {
         "fort": source["label"], "described": describe_source(source),
         "world": overview["identity"].get("world_name") or "",
@@ -260,12 +263,18 @@ def build_codex(source, *, sessions, events, dataframes, survival, indexes,
         "halls": _halls(places),
         "seasons": _seasons(dataframes.get("deaths"), places),
         "notes": _notes(sessions, indexes),
-        "charts": _charts(dataframes, survival),
+        "charts": _charts(built),
+        "scenes": reckoning.scenes(
+            fort=source["label"], years=places.get("years") or [0, 0], built=built,
+            chronicle=chronicle, nemesis=nemesis, bestiary=bestiary,
+            places=places, works=works, dataframes=dataframes,
+            kin=bestiary["fort_race"] or "dwarf", kins=kins,
+            plurals=bestiary["plurals"]),
         "chronicle": _chronicle(chronicle),
         "nemesis": _nemesis(nemesis, bestiary),
         "graves": _graves(cemetery),
         "deaths_here": [cemetery["race_deaths"], cemetery["remembered"]],
-        "works": _works(museum),
+        "works": works,
         "beasts": _beasts(bestiary),
         "beastsay": " ".join(bestiary_module.headline(bestiary)),
         "lesser": bestiary_module.lesser(bestiary),

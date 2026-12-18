@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>The Bard's Codex</title>
+<title>The Engraving</title>
 <style>
 /* Lampblack stone, and the four pigments of an illuminated page. They double
    as the game's own sixteen colours, and death, beast and grave keep the
@@ -156,6 +156,13 @@ mark { background:var(--gold); color:#1a1206 }
 #tip { position:fixed; z-index:9; pointer-events:none; display:none; background:var(--black); border:1px solid var(--gold); padding:7px 11px; max-width:380px; font-size:13px }
 #tip b { color:var(--lit); font-weight:400 }
 
+/* the Reckoning: the scenes the Data chapter opens on */
+#reckoning { position:relative; margin:6px -34px 40px }
+#reckonstage { position:sticky; top:0; overflow:hidden }
+#reckon { display:block; width:100% }
+#reckongo { position:absolute; left:50%; bottom:6%; transform:translateX(-50%); color:var(--key) }
+@media (max-width:860px) { #reckoning { margin:6px -16px 30px } }
+
 @media (max-width:860px) {
   body { display:block; overflow:auto; height:auto } main { overflow:visible }
   nav { flex-direction:row; position:sticky; top:0; z-index:5; border:0; border-bottom:1px solid var(--seam) } nav .crest,nav footer { display:none }
@@ -214,6 +221,7 @@ body:has(#threshold:not([hidden])) { overflow:hidden }
 
   <section id="data" hidden>
     <h2 class="letters">Data</h2>
+    <div id="reckoning"><div id="reckonstage"><canvas id="reckon" aria-hidden="true"></canvas><button class="link" id="reckongo" hidden>The Map shows the whole fort this way, turning. Open it →</button></div><p class="unseen" id="reckonsaid" aria-live="polite"></p></div>
     <div class="tools" id="charts"></div>
     <p class="say" id="charttitle" style="margin-top:0"></p>
     <div class="tools" id="legend"></div>
@@ -434,13 +442,13 @@ shown.map = () => { if (sheet.fit()) gather(); };
 /* ---------- data ---------- */
 const paper = new Sheet($('chart'), 8, 16, 14); const CHARTS = D.chronicle ? [{ tab:'Chronicle', kind:'chronicle', title:D.chronicle.says, series:[] }, ...(D.nemesis ? [{ tab:'Nemesis', kind:'nemesis', title:D.nemesis.says, series:[] }] : []), ...D.charts] : D.charts;
 let chart = CHARTS[0], hidden = new Set(), cross = null, frame2 = null;
-choice('charts', CHARTS.map(c => [c.tab, c]), c => { chart = c; hidden = new Set(); page(); });
+choice('charts', CHARTS.map(c => [c.tab, c]), c => { chart = c; hidden = new Set(); drain(page); });
 const colourOf = i => chart.series.length > 1 ? D.colours[i % D.colours.length] : C.gold;
-function page() { if (!chart) { $('charttitle').textContent = 'This log holds nothing to chart yet.'; $('plot').style.display = $('legend').style.display = 'none'; return; } $('charttitle').textContent = chart.title; $('chartnote').textContent = chart.note || ''; for (const id of ['legend','bars','crises','moment','foes']) $(id).replaceChildren(); $('chart').classList.toggle('walk', chart.kind === 'chronicle'); $('chart').tabIndex = chart.kind === 'chronicle' ? 0 : -1;
+function page() { if (!chart) { $('charttitle').textContent = 'This log holds nothing to chart yet.'; $('plot').style.display = $('legend').style.display = 'none'; return; } surface($('charttitle'), chart.says || chart.title); $('chartnote').textContent = chart.note || ''; for (const id of ['legend','bars','crises','moment','foes']) $(id).replaceChildren(); $('chart').classList.toggle('walk', chart.kind === 'chronicle'); $('chart').tabIndex = chart.kind === 'chronicle' ? 0 : -1;
   if (chart.kind === 'chronicle') { $('plot').hidden = false; $('plot').style.display = ''; $('legend').style.display = 'none'; return walk(); } if (chart.kind === 'nemesis') { $('plot').hidden = true; $('plot').style.display = $('legend').style.display = 'none'; return hunt(); } const lines = chart.kind === 'lines'; $('plot').hidden = !lines; $('plot').style.display = lines ? '' : 'none'; $('legend').style.display = chart.series.length > 1 ? '' : 'none';
-  if (!lines) { const most = Math.max(...chart.values, 1), wide = Math.max(10, Math.floor(($('data').clientWidth - 90 - Math.max(...chart.labels.map(l => l.length)) * 8.3 - 70) / 8.3)); chart.labels.forEach((l, i) => { const v = chart.values[i], b = make('span', 'b'); b.append('█'.repeat(v ? Math.max(1, Math.round(v / most * Math.min(wide, 96))) : 0) + ' ', make('b', '', fmt(v))); $('bars').append(make('span', '', l), b); }); return; }
+  if (!lines) { const most = Math.max(...chart.values, 1), wide = Math.max(10, Math.floor(($('data').clientWidth - 90 - Math.max(...chart.labels.map(l => l.length)) * 8.3 - 70) / 8.3)); grow(chart.labels.map((l, i) => { const v = chart.values[i], b = make('span', 'b'); $('bars').append(make('span', '', l), b); return [b, v, v ? Math.max(1, Math.round(v / most * Math.min(wide, 96))) : 0]; })); return; }
   if (chart.series.length > 1) $('legend').append(...chart.series.map((s, i) => tick(s.label, true, colourOf(i), b => { hidden.has(s.key) ? hidden.delete(s.key) : hidden.add(s.key); b.set(!hidden.has(s.key)); plot(); }, ['[█] ','[ ] '])));
-  if (paper.fit()) plot(); }
+  ink(); }
 const valueAt = (s, x) => { if (x < s.x[0] || x > s.x.at(-1)) return null; let i = 0; while (i + 1 < s.x.length && s.x[i + 1] <= x) i++; return s.y[i]; };
 // Every one of these is a stair, so it is drawn as one: a corner at each change.
 function plot() { paper.wipe(); const L = 8, B = paper.rows - 4, W = paper.cols - L - 3, xMax = Math.max(...chart.series.map(s => s.x.at(-1))), [y0, y1] = chart.y_range || [0, Math.max(...chart.series.flatMap(s => s.y))], row = y => Math.round(B - 1 - (y - y0) / (y1 - y0) * (B - 2)), xOf = c => (c - L - 1) / (W - 1) * xMax; frame2 = { L, B, W, xOf };
@@ -448,9 +456,222 @@ function plot() { paper.wipe(); const L = 8, B = paper.rows - 4, W = paper.cols 
   for (const [v, t] of chart.y_ticks || []) { const r = row(v); paper.word(L - 1 - t.length, r, t, C.dim); paper.put(L, r, '╣', C.seam); for (let c = L + 2; c < L + W; c += 3) paper.put(c, r, '·', C.seam); }
   for (const [v, t] of chart.x_ticks || []) { const c = L + 1 + Math.round(v / xMax * (W - 1)); paper.put(c, B, '╤', C.dim); paper.word(Math.min(c - (t.length >> 1), paper.cols - t.length), B + 1, t, C.dim); }
   paper.word(L + 1 + Math.max(0, (W - chart.x_label.length) >> 1), B + 2, chart.x_label, C.dim);
-  chart.series.forEach((s, i) => { if (hidden.has(s.key)) return; const colour = colourOf(i), rank = 3 + (chart.series.length - i) / 100; let last = null; for (let c = L + 1; c <= L + W; c++) { const v = valueAt(s, xOf(c)); if (v === null) continue; const r = row(v);
+  const thread = threadAt(); if (thread !== null && thread >= 0 && thread <= xMax) { const c = L + 1 + Math.round(thread / xMax * (W - 1)); const at = K.seasons.find(q => q.q === moment.q), said = at ? `${['spring','summer','autumn','winter'][moment.q % 4]} ${at.year}` : ''; for (let r = 1; r < Math.round(B * inked); r++) paper.put(c, r, '╏', C.gold, 2); if (inked >= 1) paper.word(Math.min(c + 2, paper.cols - said.length), 0, said, C.gold); }
+  chart.series.forEach((s, i) => { if (hidden.has(s.key)) return; const colour = colourOf(i), rank = 3 + (chart.series.length - i) / 100; let last = null; for (let c = L + 1; c <= L + Math.round(W * inked); c++) { const v = valueAt(s, xOf(c)); if (v === null) continue; const r = row(v);
       if (last === null || last === r) paper.put(c, r, '─', colour, rank); else { const down = r > last, [t, b] = down ? [last, r] : [r, last]; for (let y = t + 1; y < b; y++) paper.put(c, y, '│', colour, rank); paper.put(c, last, down ? '┐' : '┘', colour, rank); paper.put(c, r, down ? '└' : '┌', colour, rank); } last = r; } });
   if (cross !== null) for (let r = 0; r < B; r++) paper.put(cross, r, '┊', C.dim, 1); paper.paint(); }
+// -- how the numbers arrive (phase 34) -----------------------------------
+// The threshold's motion and nothing else: words surface out of the grain
+// the terrain is drawn in, bars grow while their count climbs, lines are
+// inked left to right. Reduced motion lands everything at once.
+const GRAIN = '.:-=+*#%', ease = k => 1 - (1 - Math.min(1, Math.max(0, k))) ** 3;
+let surfacing = 0, inking = 0, growing = 0, inked = 1;
+function surface(el, text) { const id = ++surfacing, plain = make('span', 'sr', text), seen = make('span'); seen.setAttribute('aria-hidden', 'true'); el.replaceChildren(plain, seen);
+  if (still) return seen.textContent = text; const t0 = performance.now(), span = 150 + text.length * 6;
+  (function step(now) { if (id !== surfacing) return; const k = (now - t0) / span; let out = '';
+    for (let i = 0; i < text.length; i++) { const at = i / text.length * .75; out += text[i] === ' ' || k >= at + .25 ? text[i] : k >= at ? GRAIN[(Math.random() * GRAIN.length) | 0] : ' '; }
+    seen.textContent = out; if (k < 1) requestAnimationFrame(step); else seen.textContent = text; })(t0); }
+// The bars on screen go back to the axis, right end first, then `then`.
+function drain(then) { const bars = [...$('bars').querySelectorAll('.b')]; growing++; if (still || !bars.length) return then();
+  const id = growing, full = bars.map(b => b.firstChild?.textContent.length || 0), t0 = performance.now();
+  (function step(now) { if (id !== growing) return; const k = ease((now - t0) / 200); bars.forEach((b, i) => { if (b.firstChild) b.firstChild.textContent = '█'.repeat(Math.round(full[i] * (1 - k))); }); if (k < 1) requestAnimationFrame(step); else then(); })(t0); }
+// [element, value, cells]: each bar 40 ms after the one above, its count climbing with it.
+function grow(bars) { const id = ++growing, t0 = performance.now(); bars.forEach(([b]) => b.append('', make('b'))); const land = (b, v, n, k) => { b.firstChild.textContent = '█'.repeat(Math.round(n * k)) + ' '; b.lastChild.textContent = fmt(Math.round(v * k)); };
+  if (still) return bars.forEach(([b, v, n]) => land(b, v, n, 1));
+  (function step(now) { if (id !== growing) return; let done = true; bars.forEach(([b, v, n], i) => { const k = ease((now - t0 - i * 40) / 450); if (k < 1) done = false; land(b, v, n, k); }); if (!done) requestAnimationFrame(step); })(t0); }
+// A line chart is inked once, when it is chosen; hovering redraws it whole.
+function ink() { const id = ++inking; if (!paper.fit()) return; if (still) { inked = 1; return plot(); } const t0 = performance.now();
+  (function step(now) { if (id !== inking || chart.kind !== 'lines') return; inked = ease((now - t0) / 600); plot(); if (inked < 1) requestAnimationFrame(step); })(t0); }
+// The Chronicle's chosen season, in the chart's own days: x_ticks say which
+// calendar day the axis starts on, the season's middle is where the thread goes.
+function threadAt() { if (!K || !moment || chart.key === 'survival' || !chart.x_ticks?.length) return null;
+  const [v, t] = chart.x_ticks[0], m = /^(?:(spring|summer|autumn|winter) )?(\d+)$/.exec(t); if (!m) return null;
+  const origin = +m[2] * 336 + (m[1] ? ['spring','summer','autumn','winter'].indexOf(m[1]) * 84 : 0) - v, s0 = K.seasons[0];
+  return (s0.year - Math.floor(s0.q / 4)) * 336 + moment.q * 84 + 42 - origin; }
+// -- the Reckoning: the fort told in scenes (phase 34b) ---------------------
+// Every death in the log is one particle, and the same particles become every
+// scene in turn: the number, the crises, the worst of them, the causes, the
+// creatures. A gold thread comes down into what each scene found. The scroll
+// drives it, so the reader sets the pace. Scenes and their words come from
+// Python (bard/reckoning.py); this only draws them. Inside one function, so
+// nothing here can replace a function of the same name elsewhere (GOTCHAS).
+const Reckon = (() => {
+  const S = D.scenes || [], box = $('reckoning'), stage = $('reckonstage'), cv = $('reckon'), x2 = cv.getContext('2d'), main = document.querySelector('main');
+  if (!S.length) { box.hidden = true; return { show() {} }; }
+  const GR = '.:-=+*#%', FONT = getComputedStyle(document.body).fontFamily, ASH = C.seam;
+  const count = S[0], N0 = count.causes.reduce((a, c) => a + c[1], 0), UNIT = Math.max(1, Math.ceil(N0 / 1400)), N = Math.ceil(N0 / UNIT);
+  const rnd = (i, k = 1) => { const v = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return v - Math.floor(v); };
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), span = (a, b, v) => clamp((v - a) / (b - a));
+  const ease = k => k < .5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2, lerp = (a, b, k) => a + (b - a) * k;
+  // Which run of particles each group owns, biggest first, so the same dead stay together from scene to scene.
+  const runs = list => { let s = 0; return list.map(([label, n]) => { const r = { label, from:s, n:Math.round(n / UNIT) }; s += r.n; return r; }); };
+  const CAUSE = runs(count.causes), RACE = runs(count.races), SEASON = runs([...count.seasons].sort((a, b) => b[1] - a[1]));
+  const kin = RACE.find(r => r.label === count.kin) || { from:0, n:0 }, of = (list, i) => list.find(r => i >= r.from && i < r.from + r.n) || list.at(-1);
+  const causeInk = k => [C.gold, C.ochre, C.dim, C.death][k] || ASH;
+  let W = 0, H = 0, P = 9, LH = 10, CW = 9, F = [], X = [], BED = [], BG = [], born = 0, said = -1, running = false;
+
+  function mask(text, size, cx, cy, step) { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+    g.font = `bold ${size}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText(text, cx, cy);
+    const d = g.getImageData(0, 0, W, H).data, pts = []; for (let y = 0; y < H; y += step) for (let x = 0; x < W; x += step * .8) if (d[(Math.round(y) * W + Math.round(x)) * 4 + 3] > 140) pts.push([x, y]); return pts; }
+  const blank = () => ({ x:new Float32Array(N), y:new Float32Array(N), g:new Array(N).fill('#'), c:new Array(N).fill(C.lit) });
+  const put = (f, i, x, y, g, c) => { f.x[i] = x; f.y[i] = y; f.g[i] = g; f.c[i] = c; };
+  const pile = (j, w, cx, base) => [cx - (w - 1) * CW / 2 + (j % w) * CW, base - Math.floor(j / w) * LH];
+  const dust = (f, i) => put(f, i, BED[i][0], BED[i][1], '.', ASH);
+  // Piles standing on one floor, one per group; returns label furniture.
+  function piles(f, groups, colour, order) { const rows = Math.floor(H * .46 / LH), most = Math.max(...groups.map(g => g.n), 1), w = Math.max(6, Math.ceil(most / rows)), gap = 3,
+      seq = order || groups, total = seq.length * w + (seq.length - 1) * gap, base = H * .8, cx = k => W / 2 - total * CW / 2 + (k * (w + gap) + w / 2) * CW, labels = [];
+    for (let i = 0; i < N; i++) { const g = of(groups, i), k = seq.indexOf(g); if (k < 0) { dust(f, i); continue; } const [x, y] = pile(i - g.from, w, cx(k), base); put(f, i, x, y, '#', colour(g, k)); }
+    seq.forEach((g, k) => labels.push([g.label, cx(k), base + LH * 1.8, colour(g, k), P * 1.15, 'center'], [(g.n * UNIT).toLocaleString('en'), cx(k), base - Math.ceil(g.n / w) * LH - LH * .6, C.lit, P * 1.15, 'center']));
+    const top = seq.reduce((m, g, k) => g.n > m[1] ? [k, g.n] : m, [0, -1]); return { labels, anchor:[cx(top[0]), base - Math.ceil(top[1] / w) * LH - LH * 1.6] }; }
+
+  // Each kind of scene: where the particles go, and the words and marks around them.
+  const BUILD = {
+    count(s) { const f = blank(), text = N0.toLocaleString('en'), size = Math.min(W * 1.25 / Math.max(3, text.length), H * .5), pts = mask(text, size, W / 2, H * .52, P * .62);
+      for (let i = 0; i < N; i++) { const p = pts[Math.floor(i * pts.length / N)] || [W / 2, H / 2]; put(f, i, p[0], p[1], '#', C.lit); }
+      return [f, { fill:pts, anchor:[W / 2 - size * text.length * .28, H * .52 - size * .32], labels:[] }]; },
+    crises(s) { const f = blank(), cols = s.seasons.length, cw = Math.min(W * .84 / cols, CW * 7), x0 = W / 2 - cols * cw / 2, base = H * .78, w = Math.max(1, Math.floor(cw / CW) - 1), labels = [], inCrisis = q => s.crises.find(c => q >= c.first && q <= c.last);
+      let j = 0; const seat = []; s.seasons.forEach(([, lost], q) => { for (let n = 0; n < Math.round(lost / UNIT); n++) seat.push([q, n]); });
+      for (let i = 0; i < N; i++) { const k = i - kin.from; if (k >= 0 && k < kin.n && k < seat.length) { const [q, n] = seat[k], [x, y] = pile(n, w, x0 + (q + .5) * cw, base); put(f, i, x, y, '#', inCrisis(q) ? C.death : C.ochre); } else dust(f, i); }
+      s.seasons.forEach(([label], q) => { if (label.startsWith('spring') || q === 0) labels.push([label.split(' ')[1], x0 + (q + .5) * cw, base + LH * 1.8, C.dim, P * 1.1, 'center']); });
+      s.crises.forEach((c, n) => { const tall = Math.max(...s.seasons.slice(c.first, c.last + 1).map(v => v[1])) / UNIT, y = base - Math.ceil(tall / w) * LH - LH * (1.4 + (n % 2) * 2.2), x = x0 + ((c.first + c.last) / 2 + .5) * cw;
+        labels.push([`${'①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳'[c.number - 1] || c.number} ${c.name}, ${c.lost}`, x, y, C.lit, P * 1.15, x < W * .3 ? 'left' : x > W * .7 ? 'right' : 'center']); });
+      const worst = s.crises.reduce((m, c) => c.lost > m.lost ? c : m); return [f, { labels, anchor:[x0 + ((worst.first + worst.last) / 2 + .5) * cw, base - Math.ceil(Math.max(...s.seasons.slice(worst.first, worst.last + 1).map(v => v[1])) / UNIT / w) * LH - LH * 2] }]; },
+    crisis(s) { const f = blank(), n = s.before, cols = Math.min(15, Math.ceil(Math.sqrt(n * 3))), sx = Math.min(P * 5, W * .8 / cols), sy = sx * 1.3, rows = Math.ceil(n / cols), x0 = W / 2 - (cols - 1) * sx / 2, y0 = H * .5 - (rows - 1) * sy / 2,
+        seats = Array.from({ length:n }, (_, k) => [x0 + (k % cols) * sx, y0 + Math.floor(k / cols) * sy]), order = seats.map((_, k) => k).sort((a, b) => rnd(a, 9) - rnd(b, 9)), died = order.slice(0, s.lost), lived = order.slice(s.lost);
+      for (let i = 0; i < N; i++) { const j = i - kin.from; if (j >= 0 && j < Math.min(s.lost, kin.n)) put(f, i, ...seats[died[j]], '☺', C.lit); else dust(f, i); }
+      const labels = lived.map(k => ['☺', seats[k][0], seats[k][1], C.lit, sx * .7, 'center']); s.chain.forEach((line, k) => labels.push([line, W / 2, y0 + rows * sy + LH * (1.5 + k * 1.8), k === s.chain.length - 1 ? C.death : C.dim, P * 1.2, 'center']));
+      return [f, { labels, big:sx * .7, fall:[kin.from, kin.from + Math.min(s.lost, kin.n)], anchor:[x0 + (cols >> 1) * sx, y0 - sy * .9] }]; },
+    population(s) { const f = blank(); for (let i = 0; i < N; i++) dust(f, i);
+      const y0 = Math.floor(s.points[0][0]), y1 = Math.ceil(s.points.at(-1)[0] + .01), top = Math.max(...s.points.map(p => p[1])), step = top > 150 ? 50 : top > 60 ? 20 : 10, hi = Math.ceil(top / step) * step,
+        L = W * .14, R = W * .88, T = H * .28, B = H * .76, px = y => L + (y - y0) / (y1 - y0) * (R - L), py = v => B - v / hi * (B - T), labels = [];
+      for (let v = 0; v <= hi; v += step) labels.push([String(v), L - P, py(v), C.dim, P * 1.1, 'right']); for (let y = y0; y <= y1; y++) labels.push([String(y), px(y), B + LH * 1.6, C.dim, P * 1.1, 'center']);
+      const low = s.points.reduce((m, p) => p[1] < m[1] ? p : m); s.crises.forEach(([a, , n]) => labels.push(['①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳'[n - 1] || String(n), px(a), T - LH * 1.6, C.death, P * 1.3, 'center']));
+      return [f, { labels, line:{ px, py, ix:x => y0 + (x - L) / (R - L) * (y1 - y0), L, R, T, B, pts:s.points, bands:s.crises, low }, anchor:[px(s.points[0][0]), py(s.points[0][1])] }]; },
+    causes(s) { const f = blank(), cols = Math.min(46, Math.max(20, Math.round(Math.sqrt(N * 2.2)))), x0 = W / 2 - cols * CW / 2 - W * .08, y0 = H * .52 - Math.ceil(N / cols) * LH / 2, labels = [];
+      for (let i = 0; i < N; i++) { const k = CAUSE.indexOf(of(CAUSE, i)); put(f, i, x0 + (i % cols) * CW, y0 + Math.floor(i / cols) * LH, '#', causeInk(k)); }
+      CAUSE.slice(0, 5).forEach((r, k) => labels.push([`${(r.n * UNIT).toLocaleString('en')} ${r.label}`, x0 + cols * CW + P * 2, y0 + Math.floor((r.from + r.n / 2) / cols) * LH, causeInk(k), P * 1.2, 'left']));
+      return [f, { labels, anchor:[x0 + cols * CW + P * 1.2, y0 + Math.floor(CAUSE[0].n / 2 / cols) * LH] }]; },
+    victims(s) { const f = blank(), shown = RACE.slice(0, 6), groups = shown.length < RACE.length ? [...shown.slice(0, 5), { label:'the rest', from:shown[5].from, n:N - shown[5].from }] : shown;
+      const r = piles(f, groups, g => g === groups[0] ? C.gold : g.label === count.kin ? C.death : g.label === 'the rest' ? C.dim : C.ochre); return [f, r]; },
+    seasons(s) { const f = blank(), order = ['spring', 'summer', 'autumn', 'winter'].map(n => SEASON.find(g => g.label === n)).filter(Boolean), most = SEASON[0];
+      const r = piles(f, SEASON, g => g === most ? C.gold : C.ochre, order); return [f, r]; },
+    depth(s) { const f = blank(), lv = [...new Set([...s.levels.map(l => l[0]), ...s.life.slice(0, 2).map(l => l[0])])].sort((a, b) => b - a), hiZ = lv[0], loZ = lv.at(-1),
+        T = H * .26, B = H * .8, yz = z => hiZ === loZ ? (T + B) / 2 : T + (hiZ - z) / (hiZ - loZ) * (B - T), labels = [], seat = [];
+      s.levels.forEach(([z, n]) => { for (let k = 0; k < n; k++) seat.push(z); });
+      for (let i = 0; i < N; i++) { const k = i - kin.from; if (k >= 0 && k < kin.n && k < seat.length) { const z = seat[k], a = rnd(i, 21), b = rnd(i, 22); put(f, i, W / 2 + (a - b) * W * .18, yz(z) + (a + b - 1) * P * 1.6, z === s.worst ? 'X' : 'x', z === s.worst ? C.death : C.ochre); } else dust(f, i); }
+      // Labelled most telling first, and never two on top of each other.
+      const taken = [], telling = z => (z === s.worst ? 1e6 : 0) + ((s.life.find(l => l[0] === z) || [0, 0])[1] * 1e4) + (s.levels.find(l => l[0] === z) || [0, 0])[1];
+      [...lv].sort((a, b) => telling(b) - telling(a)).forEach(z => { const life = s.life.find(l => l[0] === z), dead = (s.levels.find(l => l[0] === z) || [0, 0])[1]; if (!life && dead < 3 && z !== s.worst) return;
+        if (taken.some(y => Math.abs(y - yz(z)) < LH * 2.6)) return; taken.push(yz(z));
+        labels.push([String(z), W / 2 - W * .26, yz(z), z === s.worst ? C.death : C.dim, P * 1.2, 'right'], ...(life && life[1] >= .05 ? [[`${Math.round(life[1] * 100)}% of life`, W / 2 + W * .26, yz(z), C.gold, P * 1.15, 'left']] : []), ...(dead >= 3 ? [[`${dead} died`, W / 2 + W * .26, yz(z) + (life && life[1] >= .05 ? LH * 1.3 : 0), C.death, P * 1.15, 'left']] : [])); });
+      return [f, { labels, planes:{ lv, yz, life:s.life, worst:s.worst }, anchor:[W / 2, yz(s.worst) - P * 3] }]; },
+    beasts(s) { const f = blank(), y0 = Math.floor(s.beasts[0].year), y1 = Math.ceil(s.beasts.at(-1).year + .01), L = W * .12, R = W * .88, px = y => L + (y - y0) / Math.max(1, y1 - y0) * (R - L), base = H * .62, labels = [], seen = {};
+      const worst = s.beasts.find(b => b.worst) || s.beasts[0], at = b => { const k = Math.round(px(b.year) / (CW * 4)); seen[k] = (seen[k] || 0) + 1; return [px(b.year), base - (seen[k] - 1) * P * 3.4]; }, spots = s.beasts.map(at);
+      for (let y = y0; y <= y1; y++) labels.push([String(y), px(y), base + LH * 3, C.dim, P * 1.1, 'center']);
+      s.beasts.forEach((b, k) => labels.push([b.glyph, spots[k][0], spots[k][1], b === worst ? C.death : b.dead ? C.dim : C.beast, b === worst ? P * 5 : P * 3, 'center']));
+      const [wx, wy] = spots[s.beasts.indexOf(worst)]; labels.push([worst.name, wx, wy - P * 4, C.lit, P * 1.2, wx > W * .7 ? 'right' : wx < W * .3 ? 'left' : 'center']);
+      s.nameless.forEach(([name, n], k) => labels.push([`${n} ${name}`, L + k * (R - L) / Math.max(1, s.nameless.length), H * .86, C.dim, P * 1.05, 'left']));
+      // the deadliest one's own dead, in rows under it
+      for (let i = 0; i < N; i++) { const j = i - kin.from; if (j >= 0 && j < Math.min(Math.round(worst.kills / UNIT), kin.n)) put(f, i, wx + ((j % 6) - 2.5) * CW, wy + P * 3.2 + Math.floor(j / 6) * LH, '+', C.death); else dust(f, i); }
+      return [f, { labels, anchor:[wx, wy - P * 6] }]; },
+    killers(s) { const f = blank(); for (let i = 0; i < N; i++) dust(f, i);
+      const all = s.rows.flatMap(([race, n, dead]) => Array.from({ length:n }, (_, k) => [race, k < dead])), cols = Math.min(16, Math.ceil(Math.sqrt(all.length * 2.5))), sx = Math.min(P * 4.4, W * .8 / cols), sy = sx * 1.25,
+        x0 = W / 2 - (cols - 1) * sx / 2, y0 = H * .52 - (Math.ceil(all.length / cols) - 1) * sy / 2, order = all.map((_, k) => k).sort((a, b) => rnd(a, 31) - rnd(b, 31)), marks = [];
+      order.forEach((k, at) => { const [race, dead] = all[k]; marks.push({ x:x0 + (at % cols) * sx, y:y0 + Math.floor(at / cols) * sy, glyph:race[0], dead, colour:race === s.rows[0][0] ? C.gold : C.beast }); });
+      const labels = s.rows.map(([race, n, dead], k) => [`${race}: ${n} known, ${dead} dead`, W / 2, y0 + Math.ceil(all.length / cols) * sy + LH * (1 + k * 1.6), k ? C.beast : C.gold, P * 1.15, 'center']);
+      return [f, { labels, marks, size:sx * .62, anchor:[W / 2, y0 - sy] }]; },
+    survival(s) { const f = blank(), n = s.of, size = Math.min(W * .62 / n / 1.15, H * .34), d = size * 1.15, faces = Array.from({ length:n }, (_, k) => mask('☺', size, W / 2 + (k - (n - 1) / 2) * d, H * .52, Math.max(3, P * .55 * Math.min(1, size / 180))));
+      for (let i = 0; i < N; i++) { const face = faces[i % n], p = face[Math.floor((i / n | 0) * face.length / Math.ceil(N / n)) % face.length] || [W / 2, H / 2]; put(f, i, p[0], p[1], '#', i % n < s.alive ? C.lit : C.ochre); }
+      return [f, { labels:[], crumble:s.alive, of:n, anchor:[W / 2 + ((n - 1) / 2) * d, H * .52 - size * .55] }]; },
+    artifacts(s) { const f = blank(); for (let i = 0; i < N; i++) dust(f, i);
+      const y0 = s.made[0][0], y1 = Math.max(s.made.at(-1)[0], y0 + 1), L = W * .16, R = W * .84, px = y => L + (y - y0) / (y1 - y0) * (R - L), base = H * .66, labels = [], seen = {};
+      for (let y = y0; y <= y1; y++) labels.push([String(y), px(y), base + LH * 2.2, C.dim, P * 1.15, 'center']);
+      s.made.forEach(([y], k) => { seen[y] = (seen[y] || 0) + 1; labels.push(['☼', px(y), base - (seen[y] - 1) * P * 3.8, C.gold, P * 3.4, 'center', null, k]); });
+      return [f, { labels, anchor:[px(s.made[0][0]), base - P * 3], stagger:true }]; },
+    wealth(s) { const f = blank(); for (let i = 0; i < N; i++) dust(f, i);
+      const y0 = Math.floor(s.points[0][0]), y1 = Math.ceil(s.points.at(-1)[0] + .01), top = Math.max(...s.points.map(p => p[1]), 1), L = W * .14, R = W * .86, T = H * .3, B = H * .76, labels = [];
+      const px = y => L + (y - y0) / (y1 - y0) * (R - L), py = v => B - v / top * (B - T); for (let y = y0; y <= y1; y++) labels.push([String(y), px(y), B + LH * 1.6, C.dim, P * 1.1, 'center']);
+      return [f, { labels, coffers:{ px, py, pts:s.points, B }, anchor:[px(s.points.at(-1)[0]), py(s.points.at(-1)[1])] }]; },
+    coda(s) { const f = blank(), half = Math.ceil(N / 2), step = (W * .84) / half;
+      for (let i = 0; i < N; i++) { const k = CAUSE.indexOf(of(CAUSE, i)); put(f, i, W * .08 + (i % half) * step, H * .62 + Math.floor(i / half) * LH, '|', causeInk(k)); }
+      return [f, { labels:[['↓', W / 2, H * .8, C.gold, P * 2, 'center']], anchor:[W * .08, H * .62 - LH] }]; },
+  };
+
+  // Wide, `main` scrolls; narrow, the page does, under the menu stuck to its top.
+  const roof = () => getComputedStyle(main).overflowY === 'visible' ? document.querySelector('nav').getBoundingClientRect().bottom : main.getBoundingClientRect().top;
+  function layout() { const d = devicePixelRatio || 1, narrow = getComputedStyle(main).overflowY === 'visible'; W = box.clientWidth; H = narrow ? innerHeight - roof() : main.clientHeight; if (!W || !H) return false;
+    stage.style.top = narrow ? roof() + 'px' : '0'; stage.style.height = H + 'px'; cv.width = W * d; cv.height = H * d; cv.style.height = H + 'px'; x2.setTransform(d, 0, 0, d, 0, 0);
+    P = clamp(Math.floor(Math.min(W / 105, H / 58)), 7, 13); LH = P * 1.15; CW = P * .95; box.style.height = ((S.length - 1) * 1.5 + .7) * H + H + 'px';
+    BED = Array.from({ length:N }, (_, i) => [rnd(i, 5) * W, H * .9 + rnd(i, 6) * H * .08]); F = []; X = [];
+    for (const s of S) { const [f, x] = BUILD[s.kind](s); F.push(f); X.push(x); }
+    BG = []; for (let r = 0; r < H / LH; r++) for (let c = 0; c < W / CW; c++) if (rnd(r * 977 + c, 2) > .965) BG.push([c * CW, r * LH, r * 977 + c]); return true; }
+
+  // Particle i in scene s at its own time t: only a few scenes move within themselves.
+  function at(s, i, t) { const f = F[s], x = X[s]; let px = f.x[i], py = f.y[i], g = f.g[i], c = f.c[i], a = 1;
+    if (x.fall && i >= x.fall[0] && i < x.fall[1]) { const k = ease(span(.22 + rnd(i, 4) * .15, .46 + rnd(i, 4) * .15, t)); if (k > 0 && k < 1) g = GR[(rnd(i, 5 + Math.floor(k * 5)) * 8) | 0]; else if (k >= 1) { g = '†'; c = C.death; } py += k * P * 1.5; a = 1 - k * .3; }
+    if (x.crumble !== undefined && i % x.of >= x.crumble) { const k = ease(span(.22 + rnd(i, 8) * .25, .52 + rnd(i, 8) * .25, t)); px = lerp(px, BED[i][0] * .3 + px * .7, k); py = lerp(py, BED[i][1], k); if (k > 0) { g = k < 1 ? GR[(rnd(i, 3) * 4) | 0] : '.'; if (k > .6) c = ASH; } }
+    return [px, py, g, c, a]; }
+
+  function say(text, x, y, size, colour, reveal, align = 'center', seed = 0) { if (reveal <= 0 || !text) return; x2.font = `${size}px ${FONT}`; const w = x2.measureText('M').width, n = [...text].length, now = performance.now();
+    const x0 = align === 'center' ? x - n * w / 2 : align === 'right' ? x - n * w : x; x2.fillStyle = colour;
+    [...text].forEach((ch, k) => { const th = k / Math.max(1, n) * .7; if (ch === ' ' || reveal < th) return; x2.fillText(reveal >= th + .3 ? ch : GR[(rnd(k + seed, Math.floor(now / 70)) * 8) | 0], x0 + k * w, y); }); }
+
+  function trace(l, k, v) { const { px, py, ix, L, R, T, B, pts, bands, low } = l; x2.globalAlpha = v; x2.font = `${P * 1.1}px ${FONT}`; x2.fillStyle = C.seam;
+    for (const [a, b] of bands) x2.fillRect(px(a), T - LH * .6, Math.max(3, px(b) - px(a)), B - T + LH * .6);
+    x2.fillStyle = C.dim; for (let y = T - LH; y < B; y += LH) x2.fillText('║', L - CW / 2, y); for (let x = L; x < R; x += CW) x2.fillText('═', x, B);
+    x2.fillStyle = C.gold; let last = null, head = null; const end = lerp(L, R, k);
+    for (let x = px(pts[0][0]); x <= end; x += CW) { const yr = ix(x); if (yr > pts.at(-1)[0] + .02) break; let v2 = pts[0][1]; for (const [a, b] of pts) { if (a > yr) break; v2 = b; }
+      const r = Math.round(py(v2) / LH) * LH; if (last === null || last === r) x2.fillText('─', x, r); else { const [a, b] = last < r ? [last, r] : [r, last]; for (let y = a + LH; y < b; y += LH) x2.fillText('│', x, y); x2.fillText(last < r ? '┐' : '┘', x, last); x2.fillText(last < r ? '└' : '┌', x, r); } last = r; head = [x, r]; }
+    if (end > px(low[0])) say(`${low[1]}, in ${Math.floor(low[0])}`, px(low[0]), py(low[1]) + LH * 1.7, P * 1.5, C.gold, span(px(low[0]), px(low[0]) + W * .06, end) * 1.3, 'center', 7);
+    x2.globalAlpha = 1; return head; }
+
+  function planes(p, v, t, now) { x2.globalAlpha = v * .9; x2.font = `${P}px ${FONT}`; const yaw = t * 1.4 + now / 9000, w = W * .2, dep = H * .035;
+    for (const z of p.lv) { const y = p.yz(z), life = p.life.find(l => l[0] === z), c = z === p.worst ? C.death : life && life[1] > .2 ? C.gold : C.seam, corners = [0, 1, 2, 3].map(k => { const a = yaw + k * Math.PI / 2; return [W / 2 + Math.cos(a) * w, y + Math.sin(a) * dep]; });
+      x2.fillStyle = c; corners.forEach((a, k) => { const b = corners[(k + 1) % 4], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / CW); for (let s = 0; s <= n; s++) x2.fillText(Math.abs(b[1] - a[1]) > Math.abs(b[0] - a[0]) ? '|' : '-', lerp(a[0], b[0], s / n), lerp(a[1], b[1], s / n)); }); }
+    x2.globalAlpha = 1; }
+
+  function coffers(c, v, t) { x2.globalAlpha = v; x2.font = `bold ${P}px ${FONT}`; const k = span(.05, .5, t), bars = c.pts.length, end = Math.ceil(bars * k);
+    for (let n = 0; n < end; n++) { const [y, val] = c.pts[n], x = c.px(y), top = c.py(val); for (let r = c.B; r > top; r -= LH) { x2.fillStyle = r - top < LH * 2 ? C.gold : C.ochre; x2.fillText('▄', x, r); } }
+    x2.globalAlpha = 1; return end ? [c.px(c.pts[end - 1][0]), c.py(c.pts[end - 1][1])] : null; }
+
+  function beat(now) { if (!running) return; requestAnimationFrame(beat); if (current !== 'data') return;
+    const SH = H * 1.5, top = box.getBoundingClientRect().top - roof(), pos = clamp(-top / SH, 0, S.length - 1 + .7), s = Math.min(S.length - 1, Math.floor(pos)), t = pos - s;
+    const k = s < S.length - 1 ? (still ? (t > .8 ? 1 : 0) : span(.62, 1, t)) : 0, intro = still ? 1 : ease(span(0, 2400, now - born));
+    x2.clearRect(0, 0, W, H); x2.textBaseline = 'middle';
+    x2.font = `${P}px ${FONT}`; x2.fillStyle = ASH; x2.globalAlpha = .55; for (const [x, y, q] of BG) x2.fillText(GR[(rnd(q, Math.floor(now / 1400 + rnd(q, 3) * 9)) * 3) | 0], x, y); x2.globalAlpha = 1;
+    let pen = null;
+    // One clock per scene, read off the scroll itself (tt = pos - n), so a
+    // scene that began to appear at the end of the last one carries on from
+    // there instead of being wiped and drawn a second time.
+    const lasting = tt => 1 - span(.58, .7, tt), seen = (n, tt) => n === 0 ? lasting(tt) : Math.min(span(-.12, .06, tt), lasting(tt));
+    for (const n of [s, s + 1]) { if (n >= S.length || (n !== s && k === 0)) continue; const x = X[n], tt = pos - n, v = seen(n, tt);
+      if (x.fill) { x2.font = `${P * .8}px ${FONT}`; x2.fillStyle = ASH; x2.globalAlpha = v * intro * .8; for (const [px, py] of x.fill) x2.fillText(':', px, py); x2.globalAlpha = 1; }
+      if (x.planes) planes(x.planes, v, tt, now);
+      if (x.line) { const h = trace(x.line, span(.05, .5, tt), v); if (n === s) pen = h; }
+      if (x.coffers) { const h = coffers(x.coffers, v, tt); if (n === s) pen = h; }
+      if (x.marks) { x2.globalAlpha = v; for (const [m, mk] of x.marks.map((m, q) => [m, q])) { const fell = m.dead && tt > .25 + rnd(mk, 41) * .3; x2.font = `${x.size}px ${FONT}`; x2.fillStyle = fell ? C.death : m.colour; x2.fillText(fell ? '†' : m.glyph, m.x - x.size * .3, m.y + (fell ? P * .8 : 0)); } x2.globalAlpha = 1; }
+      x.labels.forEach(([text, lx, ly, c, size, align, , order], q) => say(text, lx, ly, size, c, x.stagger && order !== undefined ? span(.05 + order * .03, .15 + order * .03, tt) * 1.3 * lasting(tt) : v * 1.3, align, lx | 0)); }
+    x2.font = `bold ${P}px ${FONT}`;
+    for (let i = 0; i < N; i++) { let [x, y, g, c, a] = at(s, i, t);
+      if (s === 0 && intro < 1) { const q = ease(clamp((intro - rnd(i, 2) * .4) / .6)); x = lerp(rnd(i, 11) * W, x, q); y = lerp(rnd(i, 12) * H * .3 - H * .1, y, q); if (q < 1) g = GR[(rnd(i, 13) * 8) | 0]; }
+      if (k > 0) { const [bx, by, bg, bc] = at(s + 1, i, 0), q = ease(clamp((k - rnd(i, 3) * .35) / .65)); x = lerp(x, bx, q); y = lerp(y, by, q) - Math.sin(Math.PI * q) * H * .07 * (rnd(i, 4) - .25);
+        if (q > 0 && q < 1) g = GR[(rnd(i, 7 + Math.floor(q * 6)) * 8) | 0]; else if (q >= 1) g = bg; if (q > .5) c = bc; a = lerp(a, 1, q); }
+      x2.globalAlpha = a; x2.fillStyle = c; x2.font = (g === '☺' || g === '†') && X[s].big ? `${X[s].big}px ${FONT}` : `bold ${P}px ${FONT}`; x2.fillText(g, x - CW / 2, y); }
+    x2.globalAlpha = 1;
+    const cap = (n, v) => { const [a, b] = S[n].says; say(a, W / 2, H * .1, Math.max(18, P * 2.4), C.lit, v * 1.35, 'center', n * 50); say(b, W / 2, H * .1 + P * 3.4, Math.max(14, P * 1.6), C.gold, v * 1.35 - .15, 'center', n * 50 + 25); };
+    const words = (n, tt) => (n === 0 ? intro * 1.2 - .2 : span(-.1, .22, tt)) * (1 - span(.55, .68, tt));
+    cap(s, words(s, t)); if (k > 0 && s + 1 < S.length) cap(s + 1, words(s + 1, pos - s - 1));
+    if (s !== said) { said = s; $('reckonsaid').textContent = S[s].says.filter(Boolean).join(': ') + '.'; $('reckongo').hidden = S[s].kind !== 'depth'; }
+    // the thread: down from where the last scene's finding was, into this one's
+    const head = n => n === s && pen ? pen : X[n].anchor, a = head(s), b = s + 1 < S.length ? X[s + 1].anchor : a, q = ease(k), hx = lerp(a[0], b[0], q), hy = lerp(a[1], b[1], q);
+    const from = s > 0 ? X[s - 1].anchor[0] : W / 2, ex = lerp(from, a[0], s === 0 ? 1 : span(0, .3, t)), my = lerp(-4, hy, s === 0 ? span(.2, 1, (now - born) / 2600) : 1);
+    x2.save(); x2.strokeStyle = C.gold; x2.lineWidth = 1.4; x2.shadowColor = C.gold; x2.shadowBlur = 10; x2.globalAlpha = .9; x2.beginPath(); x2.moveTo(ex, -4); x2.bezierCurveTo(ex, my * .5, hx, my * .5, hx, my); x2.stroke();
+    x2.fillStyle = C.gold; x2.beginPath(); x2.arc(hx, my, 2.6, 0, 7); x2.fill(); x2.restore();
+    if (pos < .02 && intro >= 1) { x2.globalAlpha = .45 + .45 * Math.sin(now / 400); say('↓', W / 2, H * .94, P * 1.8, C.gold, 1); x2.globalAlpha = 1; } }
+
+  $('reckongo').onclick = () => go('map');
+  return { show() { if (!layout()) return; if (!born) born = performance.now(); if (!running) { running = true; requestAnimationFrame(beat); } } };
+})();
 // Nemesis: the killers by kind, then by name. Choosing one opens it in place.
 let hunted = null, quarry = null;
 function hunt() { const N = D.nemesis, most = Math.max(...N.rows.filter(r => r.race).map(r => r.kills)), box = $('foes'); box.replaceChildren(); let races = true;
@@ -510,7 +731,7 @@ $('chart').onpointermove = e => { if (chart.kind === 'chronicle') { const c = co
   const before = (chart.x_ticks || []).filter(t => t[0] <= x).at(-1), said = chart.key === 'survival' ? `${(x / 336).toFixed(1)} years after arriving` : before ? `After the start of ${before[1]}` : 'In the first year';
   tip(e, [said, ...chart.series.filter(s => !hidden.has(s.key)).map(s => [s, valueAt(s, x)]).filter(v => v[1] !== null).sort((a, b) => b[1] - a[1]).map(([s, v]) => `${share ? Math.round(v * 100) + '%' : fmt(v)} ${s.label}`)]); };
 $('chart').onpointerleave = () => { cross = null; tip(); if (chart?.kind === 'chronicle') { pointed = null; return rise(); } if (chart.kind === 'lines') plot(); };
-shown.data = page;
+shown.data = () => { Reckon.show(); page(); };
 
 /* ---------- solids: the stones of the cemetery, the pieces of the museum ----------
    Everything here is a distance function looked at one character cell at a
@@ -1094,17 +1315,17 @@ function massif() {
     const on = min(1, e * 1.5); clearInterval(guttering); frame(U0 * Math.pow(.035, e), 2, M0 + (G + 12 - M0) * on * on * (3 - 2 * on)); if (z >= 1) inside(); }
   function inside() { if (!flying) return; flying = false; clearInterval(guttering); if (!location.hash) history.replaceState(null, '', '#overview'); box.classList.add('gone'); $('enter').blur(); setTimeout(() => { box.hidden = true; }, 700); }
   function enter() { if (!flying) return; if (dive || still) return inside(); dive = performance.now(); box.classList.add('going'); }
-  function loop(now) { if (!flying) return; const dt = min(.1, (now - before) / 1000); before = now;
+  function soar(now) { if (!flying) return; const dt = min(.1, (now - before) / 1000); before = now;
     if (dive && now - dive > 1300) down(now);
     else { const k = dive ? min(1, (now - dive) / 1100) : 0; camY += dt * 7 * (1 + k * k * 6); if (now - last > 55 && !document.hidden) { last = now; fly(now); } }
-    requestAnimationFrame(loop); }
+    requestAnimationFrame(soar); }
 
   { box.hidden = false; size(); addEventListener('resize', () => { if (flying) { size(); if (still) fly(performance.now()); } }); born = before = performance.now();
     addEventListener('pointermove', e => { aimX = e.clientX / innerWidth - .5; px = e.clientX; py = e.clientY; });
     box.onclick = enter; $('enter').onclick = e => { e.stopPropagation(); enter(); };
     // While the threshold is up, keys belong to it: the chapter letters would otherwise open pages behind it.
     addEventListener('keydown', e => { if (!flying) return; e.stopImmediatePropagation(); if (e.key === 'Tab') return; e.preventDefault(); if (dive) inside(); else enter(); }, true);
-    $('enter').focus(); if (still) fly(born); else requestAnimationFrame(loop); } }
+    $('enter').focus(); if (still) fly(born); else requestAnimationFrame(soar); } }
 
 let sizing; addEventListener('resize', () => { clearTimeout(sizing); sizing = setTimeout(() => { if (current === 'map' || current === 'data') shown[current](); }, 80); });
 show(location.hash.slice(1)); requestAnimationFrame(loop);

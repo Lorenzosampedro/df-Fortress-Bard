@@ -92,6 +92,19 @@ def test_the_page_asks_the_network_for_nothing(tmp_path):
     assert not re.search(r"\b(src|href)\s*=|https?://|@import|fetch\(", page)
 
 
+def test_no_two_parts_of_the_page_declare_the_same_function():
+    """The page is one classic script, so a `function` declared inside a
+    block is still hoisted to the whole script. The threshold's `loop`
+    replaced the Map's this way and the Map never drew again, with nothing
+    in the console. Named function *expressions*, `(function step(...`,
+    stay where they are and are not counted.
+    """
+    page = codex.page({})
+    names = re.findall(r"(?<![(\w.])function ([A-Za-z_$][\w$]*)", page)
+    twice = sorted({name for name in names if names.count(name) > 1})
+    assert not twice, f"declared more than once: {twice}"
+
+
 def test_the_page_writer_refuses_anything_but_a_page(tmp_path):
     with pytest.raises(ValueError):
         codex.write_codex({}, tmp_path / "session.jsonl")
@@ -139,7 +152,7 @@ def test_o_writes_a_page_named_after_the_fort_and_opens_it(tmp_path, monkeypatch
     """From the Liner notes, the tab the app starts on."""
     _said, out, opened = _press_o(tmp_path, monkeypatch)
     (page,) = out.iterdir()
-    assert re.fullmatch(r"Alpha.*_codex\.html", page.name)
+    assert re.fullmatch(r"Alpha.*_engraving\.html", page.name)
     assert opened == [page.resolve().as_uri()]
 
 
@@ -158,7 +171,7 @@ def test_a_codex_that_fails_says_why_and_can_be_tried_again(tmp_path, monkeypatc
 
     said, out, opened = _press_o(tmp_path, monkeypatch, break_it)
     assert not opened and not out.exists()
-    assert any("Could not write the Codex" in line for line in said)
+    assert any("Could not write the Engraving" in line for line in said)
 
 
 def _places(**what):

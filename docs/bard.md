@@ -457,6 +457,21 @@ exists.
   the keyboard focus with you — arrows pick sessions on the Liner notes tab
   and drive the chart on the Data tab.
 
+  In the Engraving the Data chapter opens on **the Reckoning**: the fort told in
+  scenes as you scroll. Every death in the log is one particle, and the same
+  particles become each finding in turn: how many died, the crises and the
+  worst of them, the head count, how, who, when, the level they died on, the
+  creatures of renown, what became of the killers, who lasted, and what the
+  fort made. A gold thread runs down into each. Scenes the log cannot carry
+  are left out. The charts follow below it. Built in `bard/reckoning.py`.
+
+  Over each chart, in gold, is what it found: "Seven deaths in ten were from
+  wounds: 464 of 664." The sentence is a ratio a person would say, then the
+  exact count behind it, and it is the same in the Engraving. In the Engraving the
+  sentence surfaces out of the glyphs the way the threshold's words do, bars
+  grow with their counts climbing, lines ink left to right, and the season
+  chosen in the Chronicle is a gold thread through Population and Artifacts.
+
   The **Survival** tab has a race picker down its left side, which doubles
   as the chart's legend: a coloured dot, the race, and how many tracked
   units it has, biggest first. `space` ticks one, `a` ticks all, `n` clears
@@ -535,7 +550,7 @@ size, and needs nothing new in the Lua.
 | `m` | show only those seasons on the Map; `0` there brings the rest back |
 | `y` | a column to a year instead of a season |
 
-In the Codex the same chart is the first of the Data chapter: choose a bar or
+In the Engraving the same chart is the first of the Data chapter: choose a bar or
 a crisis, or use the same arrow and bracket keys. A fort too long for the page
 is drawn a year to a column, or several.
 
@@ -579,17 +594,20 @@ one with three kills or more.
 | `m` | show the seasons it killed in on the Map |
 | `b` | open its page in the Bestiary, when it has one |
 
-In the Codex, choose a line to open it in place, with the same four links.
+In the Engraving, choose a line to open it in place, with the same four links.
 
 **What it will not say.** That a killer is alive: with no death in the log it
 was "not seen to die". The deaths nobody was blamed for keep a row, so the rest
 never look like the whole story. A killer can die before its victim does, since
 a wound can take days.
 
-## The Codex: the fort as a web page
+## The Engraving: the fort as a web page
+
+*(Called the Codex until phase 34b. The code still says `codex`:
+`bard/codex.py`, `bard/codex.html`.)*
 
 Press `o` on any tab. The Bard writes everything it knows about the fort on
-screen into one page, `logs/bard/<fort>_codex.html`, and opens it in your
+screen into one page, `logs/bard/<fort>_engraving.html`, and opens it in your
 browser. It needs no server and no network, so it can be kept or sent to
 somebody. It is a snapshot: press `o` again for a newer one, which replaces it.
 

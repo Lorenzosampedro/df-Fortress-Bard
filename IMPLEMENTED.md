@@ -3484,3 +3484,213 @@ Dangledmines and on a fort with no survey.
   classic tileset in game.
 - Only the lead region is named. A fort on several biomes still shows one.
 - `mockups/threshold.html` is the agreed sample. Delete it when nobody needs it.
+
+## Phase 34 — Numbers that land (SHIPPED 2026-12-17)
+
+**Question it answers:** what does this number mean for the fort, in words a
+person would use?
+
+Neither half changes what is computed, only how it is said and how it moves.
+
+### Said: every chart opens on what it found, not on what it is
+
+Today each chart is named for its axes ("Deaths by cause"). The name becomes
+the small label it already is on the button, and the line over the chart says
+what the chart shows about *this* fort. Real figures, Dangledmines, all files:
+
+| chart | today's title | what it will say |
+|---|---|---|
+| Survival | Survival by race | Two in three dwarves who came here were alive four years later. Nearly every horse was (97%). |
+| Causes | Deaths by cause | Seven deaths in ten were from wounds: 464 of 664. |
+| Victims | Deaths by race | Most of the dead were the fort's enemies: 350 olm men, against 82 dwarves. |
+| Population | Population over time | 59 dwarves now. The fort fell to 17 in 114 and was full again by 116. |
+| Seasons | Deaths per season | Two deaths in three came in autumn: 445 of 664. |
+| Artifacts | Artifacts over time | 12 artifacts made in five years, the first in 114. |
+| Chronicle | *(already says it)* | 82 dwarves lost, 72 of them in 4 crises. The worst, the olm men in autumn 113, took 40 of 59 in 76 days. |
+| Nemesis | *(already says it)* | 82 dwarves lost. Of 42 known killers, 39 are since dead. *(unchanged)* |
+
+The rules the lines follow, so a new fort gets the same voice:
+
+- **A ratio a person would say aloud** ("two in three", "seven in ten",
+  "most", "nearly every"), then the exact count behind it. Never a bare
+  percentage in the sentence; a percentage only in brackets, beside a word.
+- **The denominator is always there.** "464 of 664", never "464 deaths" alone.
+- **The fort's own nouns.** "olm men", "dwarves", the fort's year numbers.
+- **One sentence, two at most.** The second only for a contrast that
+  changes the reading (the horse beside the dwarf).
+- **Said in Python** (`bard/charts.py`, beside each builder), so the TUI's
+  Data tab and the Codex say the same words. Tested against the fixture fort,
+  and read on Dangledmines before it ships.
+
+When the figure cannot carry a ratio (too few, all one kind), the line falls
+back to the plain count: "3 dwarves tracked; too few to say how long they
+last."
+
+The Overview's lines already speak this way ("59 citizens, down from 60 in
+116. It has been as few as 17, in 114.") and stay as they are.
+
+### Moving: the numbers surface the way the threshold's words do
+
+The threshold set the Codex's own motion: characters surface out of other
+characters and settle. The Data chapter uses that, and nothing else:
+
+```
+  switching from Causes to Seasons
+
+  0 ms     the sentence scrambles out:  S.v=n #e%-h+ i: *e: ...
+  0-200    the old bars drain to the axis, right end first
+  200-650  the new bars grow, each 40 ms after the one above it;
+           each count beside its bar counts up as the bar grows
+  150-650  the new sentence surfaces from the scramble, left to right
+           ("Two deaths in three came in autumn: 445 of 664.")
+```
+
+- **Lines** draw left to right over 600 ms, as if inked.
+- **The selected moment** (a season, chosen in the Chronicle or by hovering)
+  is one gold vertical thread, drawn top to bottom through every chart that
+  has time on its x axis. It moves when the moment moves.
+- **Reduced motion:** everything lands at once.
+
+**Refuses to say:** an average that hides the crises. No "a dwarf every
+month": 72 of the 82 died in four crises, and an average over the quiet years
+between them would be false. A rate is said only beside the crisis count,
+never instead of it.
+
+### Where the shipped words differ from the sample
+
+Read on Dangledmines before shipping. Four lines came out differently, each
+because the sample's wording claimed something the data cannot carry:
+
+| chart | sample | shipped | why |
+|---|---|---|---|
+| Victims | Most of the dead were the fort's enemies: 350 olm men, against 82 dwarves. | More olm men died here than anything else: 350, against 82 dwarves. | "Most" is 350 of 664, 53%: true but thin. "Enemies" is a judgement no field holds: a fort whose top victim is its own cats would be called enemies too. |
+| Population | …and was full again by 116. | …and was back to 54 by 115. | "Back" has one rule: 90% of the most it held before the fall. 54 is 90% of 59, in 115. "Full" has no definition. |
+| Artifacts | 12 artifacts made in five years, the first in 114. | 12 artifacts made, the first in 114 and the latest in 118. | Two years read straight off the log, instead of a span that needs rounding. |
+| Chronicle | …took 40 of 59 in 76 days. | …took 40 of 59 in 3 months. | `phrasing.days`, the same wording every other span in the Bard uses. |
+
+### What shipped
+
+- `ChartData.says` (`bard/charts.py`): one or two sentences per chart.
+  Survival, Causes, Victims and Seasons are said in `build_all` from the very
+  labels and values the chart draws, so the sentence and the bars cannot
+  disagree. Population and Artifacts set it in their builders, since they
+  need the year each point fell in, which the chart does not keep.
+- `charts.share()`: a fraction said the way a person would ("seven deaths in
+  ten", "half the deaths", "nearly every horse"), with "about" when the
+  nearest fraction is more than 0.02 off, and whether its verb is "were".
+- Survival reads each race at four years (or fewer, if the fort's own race
+  has not been seen that long). It names a second race only when that race
+  lasted at least 25 points differently. Lorenzo's question, "the most
+  different race, or only the dwarves?", was answered by default with the
+  most different one; on Dangledmines that is the horse.
+- The Chronicle's headline adds its worst crisis, against the heads there
+  were before it, when there is more than one crisis.
+- The TUI shows the sentence over each chart (`#chart-says-<key>`, bold,
+  gold). The chart's title stays in the plot.
+- The Codex shows it in place of the title, and moves:
+  - the sentence surfaces out of `.:-=+*#%`, left to right, about 0.5 s;
+    a visually hidden copy carries the real words for screen readers;
+  - switching chart drains the old bars (200 ms), then grows the new ones,
+    40 ms apart, with each count climbing alongside its bar;
+  - lines ink left to right over 600 ms when the chart is chosen; hovering
+    redraws them whole;
+  - the Chronicle's chosen season is a dotted gold thread, named at its top
+    ("autumn 113"), on every chart whose x axis is the calendar
+    (Population, Artifacts). It moves when another season is chosen.
+  - With reduced motion everything lands at once.
+
+### Not done
+
+- The Liner notes were left as they are (the second open question, answered
+  by default). A header line per sitting is still possible.
+- The sentence does not scramble *out* at 0 ms as the sample drew it: it
+  holds through the 200 ms drain, then surfaces.
+- Only seen in the browser pane, about 700 px wide. Not seen full screen.
+
+## Phase 34b — The Reckoning: the fort told in scenes (SHIPPED 2026-12-17)
+
+**Why:** phase 34 put the right words over the charts but kept their frame,
+and Lorenzo found it correct, not spectacular. sumslab's force is that the
+data *is* the page and the scroll tells the story. The agreed sample was a
+page, `mockups/data-scenes.html`. Lorenzo's notes on it widened the story:
+use the Chronicle's crises, say how many artifacts were made and where
+dwarves die (with a nod to the 3D map), show the creatures of renown and the
+deadliest of them, bring in Nemesis, and leave a slot for wealth.
+
+**The idea:** every death in the log is one particle, and the same particles
+become every scene in turn. A gold thread comes down into what each scene
+found; in the population scene it is the pen that draws the line.
+
+**The scenes on Dangledmines, in order:**
+
+| kind | the dead become | the words |
+|---|---|---|
+| count | the number itself, gathering out of the dark | 664 deaths written down / Dangledmines, years 113 to 119 |
+| crises | one pile per season, the crises in red, each named | 82 dwarves lost, 72 of them in 4 crises / The other 10 died in the quiet between them |
+| crisis | 59 dwarves; 40 of them fall to `†`; the crisis's chain under them | The worst, the olm men in autumn 113 / took 40 of 59 in 3 months |
+| population | dust; the living a line inked by the thread, crises banded | 59 dwarves now / It fell to 17 in 114 and was back to 54 by 115 |
+| causes | one block, a run of rows per cause | Seven deaths in ten were from wounds / 464 of 664 |
+| victims | a pile per creature | More olm men died here than anything else / 350, against 82 dwarves |
+| seasons | a pile per season | Two deaths in three came in autumn / 445 of 664 |
+| depth | the dwarves' dead on turning level planes, as the Map draws them | Two dwarf deaths in three were at elevation -106 / 45 of the 69 whose place is known. Life is lived at 13, 119 levels above |
+| beasts | each creature its initial on a timeline, the deadliest's dead under it | 11 forgotten beasts and a giantess came here / The deadliest, Thomo Hateevils the Murky, killed 18 dwarves |
+| killers | the 42 known killers; 39 fall | Of 42 known killers, 39 are since dead / The olm men alone killed 52 of the 82 |
+| survival | three dwarves; one crumbles | Of every three dwarves who came here, two were still alive four years later / Horses fared far better: nearly all of them did |
+| artifacts | a `☼` for each, by the year it was made | 12 artifacts made, the first in 114 and the latest in 118 / 33 works of art have been seen here in all |
+| wealth | *(open slot: absent until the logger records it)* coffers filling year by year | The fort is worth 71,000 now / It has never been richer *(invented figures, browser check only)* |
+| coda | one line of the dead, coloured by cause | Every one of them is in the charts below |
+
+### What shipped
+
+- `bard/reckoning.py`: the scene list, pure, from tables `build_codex`
+  already holds. Where a chart or the Chronicle already says the finding,
+  the scene splits that sentence instead of writing its own. A scene with
+  no data is left out: the small test fort gets count, causes, victims,
+  seasons, coda.
+- `bard/codex.html`, the Data chapter opens on the Reckoning: a sticky
+  canvas over a scroll track 1.5 screens per scene. The engine sits inside
+  one function (`Reckon`), so none of its helpers can replace a page
+  function of the same name. The depth scene carries a button to the Map.
+  Wide screens scroll `main`, narrow ones the page under the stuck menu;
+  the engine measures against whichever does.
+- The survival sentence, in the Bard and the Codex both, now says a share
+  whole: "Of every three dwarves who came here, two were still alive four
+  years later. Horses fared far better: nearly all of them did." Lorenzo
+  could not read "Two dwarves in three were alive… Nearly every horse was
+  (97%)": it read as a count, and the horse came with no reason.
+- **Map fix:** the threshold's block-level `function loop` was hoisted over
+  the Map's `loop`, so the Map never drew after phase 33. Renamed `soar`;
+  `test_no_two_parts_of_the_page_declare_the_same_function` fails on any
+  repeat; the trap is in GOTCHAS.md.
+
+### Not done
+
+- Only seen in the browser pane, about 700 px wide, so in its narrow layout.
+  Not seen full screen.
+- The wealth scene is drawn and was checked with invented figures; no log
+  has the data. It needs a `fort_wealth` event with a `value` (a Lua change,
+  not started).
+- The new scenes' sentences (depth, beasts, killers) live only in the
+  Codex; the Bard has no tab that says them.
+- `mockups/data-scenes.html` is the agreed sample. Delete it when nobody
+  needs it.
+
+### Renamed: the Codex is now the Engraving (2026-12-17)
+
+Lorenzo found "Codex" generic. Dwarves engrave their history on the fort's
+walls, and the page is that history cut in glyphs. Renamed where a person
+sees it: the `o` key's label, the Bard's notices, the file it writes
+(`<fort>_engraving.html`), the page's title, and the docs. The code keeps
+`codex` (`bard/codex.py`, `bard/codex.html`, `build_codex`); renaming those
+changes nothing anyone sees and is a refactor of its own.
+
+### Fixed: a scene drew itself twice
+
+Reported by Lorenzo after 34b shipped: a scene appeared, was wiped, and
+drew itself again more slowly. The next scene's words and marks were faded
+in on one clock during the last tenth of the scene before it, then, once
+the scroll crossed into it, on another clock that started from zero. Every
+scene now reads one clock off the scroll itself (`pos - n`), the same on
+both sides of the line. Checked at 4.97, 5.03 and 5.3: the caption keeps
+surfacing across the boundary.
+
