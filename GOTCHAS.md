@@ -1395,3 +1395,28 @@ the others from the list before it clicks. A copy also needs
 
 `getReadableName(historical_figure)` ends in the profession the history last
 noted, "Peasant" for a working stonecutter. Drop what follows the last comma.
+
+- **`schema._present(0)` is False.** It answers "is there something here", for
+  names and flags. For a number where 0 is a reading, such as a personality value
+  or love, test `is None`: a third of DF's value changes start at exactly 0.
+
+- **The Engraving's `Sheet` clips text at column 0 without a word.** An axis label
+  wider than its margin loses its first digits: "1,500,000" was drawn as
+  "500,000". Size the margin from the labels.
+
+- **A test gate that times out passes everything.** The `Stop` hook ran the suite
+  in one go under a 180 s limit; the suite grew past it, and the hook let every turn
+  end with a note nobody read. It now runs five pytests at once from a queue. If
+  "exceeded 180s; not blocking" ever shows again, nothing is being checked.
+- **Under the hook, tests run beside four others, so a test may not race a clock.**
+  Hold the thing being observed on an event, as `held_reader` does in
+  `tests/test_app_loading.py`; a 0.6 s sleep lost that race.
+- **The game's own wealth figures are guesses until the broker can appraise.** They
+  appear when pointing at the fort's name. At appraisal 1 every line read "2000 ?";
+  at 20, all nine equalled `plotinfo.tasks.wealth`. Seen in the running game.
+- **A fort's residents are not all its citizens.** Livestock belongs to it, so the
+  commonest race among `resident` rows was "llama" in a fort the logger joined late.
+  Ask `is_citizen` on arrivals.
+- **To read a DF tooltip from Lua, set the pointer and draw in the same call**:
+  `gps.mouse_*`, then `vs:logic()`, `vs:render(0)`, then `dfhack.screen.readTile`.
+  A pointer set and left is put back before the next frame. Tried in a copy only.

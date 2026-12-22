@@ -4075,3 +4075,104 @@ met. For a dwarf no logger 18 sitting has read: nothing, not "no family".
 ### Not checked
 
 What the game calls a bond of 50 out of 100. "Friends" is this project's word.
+
+## Phase 42 — A dwarf's page
+
+**Question it answers:** who was this dwarf, before and besides the deaths?
+
+### What shipped
+
+- A page in the Engraving opens on the dwarf's family, their dream, and up to
+  three things that changed them; the dated lines follow. On the playtest joined
+  to the real logs there are 64 pages, where there were 21.
+- `analysis/people.py` has the facts, `bard/people.py` the words. Every trait and
+  value DF has is worded there, and the memories that matter.
+- This is the one place where cause is told, because DF stores a memory and the
+  trait it changed, before and after, as one record.
+- A dwarf the notes tell nothing of gets a page for family in the fort or a change
+  worth telling. A friend or a dream alone does not earn one.
+- A stone standing in the fort now counts as having met somebody, so "Widowed of
+  Tun Erallål", dead since 100, can be said. Phase 41's lines gain by it.
+
+### Where real pages corrected the agreed sample
+
+- "Saw the dead decay" was wrong. DF's name for that memory is
+  BODY_OF_RELATION_ROTTED: it is "endured the decay of somebody close".
+- A value starting at 0 was read as missing (`_present(0)` is False), and a third
+  of the changes vanished without a word. Kûbuk's jailing was one.
+- Parents were said to dream of raising a family: DF can leave that dream open for
+  somebody with children. The page does not repeat it.
+- A child reported dead in 114 had died in 113, as the notes say. Late deaths are
+  dated by their year alone.
+- Names are raised in every part, "Nomal Åblelokun", in the notes too.
+
+### Refuses to say
+
+When a dream came true, unless two readings differ. Whose body they saw. That a
+dream failed. Any trait without words, rather than its DF name.
+
+## Phase 43 (and 32) — Wealth
+
+**Question it answers:** is the fort getting richer, or only bigger?
+
+### What shipped
+
+- **The Engraving's wealth scene**, drawn in phase 34b and never once seen: it read
+  a field named `value`, and the logger writes `total`. Its own test used the
+  invented name, so it passed.
+- **A Wealth chart** in the terminal and the Engraving: "The fort is worth 1,200,868
+  in all, 21,834 for each dwarf." Total and seven parts to tick, `t` for each
+  dwarf's share. The parts add up to the total in every playtest reading.
+- **The tab is hidden** until the log holds 7 days of it (`MIN_WEALTH_DAYS`).
+  Logs from before logger 18 never show it.
+
+### Where the real figures changed the plan
+
+- The parts are a quarter of the total or less, so the axis fits what is ticked
+  (`ChartData.refit`). Every other chart keeps its axis still.
+- Its days count from the first reading, not the log's start: a week of wealth
+  after six years was one column wide.
+- One reading a day is 336 a year. A line keeps 400 points, the scene 60 columns,
+  and the richest day is always one of them.
+- The Engraving's axis cut "1,500,000" to "500,000". Its margin now fits the label.
+
+### Refuses to say
+
+Why the fort got richer. A share for a day with no head count. A total of 0,
+which is DF not having counted yet. What was traded is not counted as held.
+
+**Not built:** books. None has been written in any log, so there is no real line
+to copy. See `plan.md`.
+
+## Phase 31 — Moods
+
+**Question it answers:** who is getting better, and who is breaking?
+
+### What shipped
+
+- A Moods tab in the terminal and the Engraving: how many were in each of DF's
+  seven moods at the first daily count and the last, then everybody by name, the
+  furthest moved first and the rest from the most miserable up.
+- "The totals barely move. Underneath them, 15 dwarves changed mood: 10 for the
+  better, 5 for the worse." The first half is said only when a tenth of the fort
+  or fewer would have to move to turn one count into the other.
+- Choosing a dwarf lights their line among everybody's, over what the log holds
+  of them: tantrums, stress, strange moods, and the deaths of those close to them.
+- Facts in `analysis/moods.py`, words in `bard/moods.py`. The real log gave the
+  agreed sample's figures exactly.
+
+### Decided on the way
+
+- Everybody is listed, not only who moved. The five who have been Miserable all
+  along are who the question is about.
+- A stress warning can come 13 times. A thing that repeats is one line with a
+  count, dated from its first time to its last.
+- A line needs a week of counts (`MIN_DAYS`), like wealth.
+- DF hands a dead dwarf's id on, so a person here is an id and how many had died
+  under it. Two of one name are told nothing: the announcements give no id.
+- No `m` for the map: a mood has no place.
+
+### Refuses to say
+
+Why a mood changed. The raw stress, which DF counts upward for worse. Anything
+before the first census. A name for somebody the log never named.

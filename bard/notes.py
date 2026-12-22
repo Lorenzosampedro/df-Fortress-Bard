@@ -53,7 +53,21 @@ def _cap(words):
     return words[:1].upper() + words[1:]
 
 
-def _when(q):
+def _proper(name):
+    """A dwarf's name with every part raised; DF raises only plain A to Z, so
+    it writes "Nomal åblelokun"."""
+    return " ".join(_cap(part) for part in name.split(" "))
+
+
+def post(name):
+    """"planter", or "duke of Dangledmines", out of DF's full name."""
+    if not own_name(name):
+        return ""
+    role, of, place = name.rsplit(", ", 1)[1].removeprefix("Ghostly ").partition(" of ")
+    return role.lower() + of + place
+
+
+def dated(q):
     return f"{SEASONS[q % 4]} {q // 4}"
 
 
@@ -166,7 +180,7 @@ def _killing(season):
             armed = theirs
             said.append(f"The {_plural(season, race)} killed {whole}. "
                         f"{called(top['name'])} killed {number(len(theirs))} of them, "
-                        f"{phrasing.join([_cap(d['who']) for d in theirs])}, "
+                        f"{phrasing.join([_proper(d['who']) for d in theirs])}, "
                         f"with {weapon}.")
         else:
             line = f"The {_plural(season, race)} killed {whole}"
@@ -249,7 +263,7 @@ def _reckoning(season, top):
             and top["unit_id"] not in [b["unit_id"] for b in season["beasts"]]):
         by = top["by"]
         by = by if not by or own_name(by) else _a(by)
-        when = "" if quarter(top["died"]) == season["q"] else f" in {_when(quarter(top['died']))}"
+        when = "" if quarter(top["died"]) == season["q"] else f" in {dated(quarter(top['died']))}"
         said.append(f"{called(top['name'])} "
                     + (f"was killed by {by}" if by else "died") + when + ".")
     if crisis and quarter(crisis["start"]) == quarter(crisis["end"]) == season["q"] \
@@ -277,16 +291,16 @@ def _few_deaths(season):
 def _known_as(names):
     """{full name: what to call them once introduced}: the first name, unless
     two here share it or a nickname stands in its place."""
-    names = {_cap(name) for name in names}
+    names = {_proper(name) for name in names}
     firsts = [name.split(" ")[0] for name in names]
     return {name: name if first.startswith("`") or firsts.count(first) > 1 else first
             for name, first in ((name, name.split(" ")[0]) for name in names)}
 
 
-def _titled(name):
+def titled(name):
     """A relative's name, with the post when one dwarf holds it at a time."""
-    who = _cap(plain(name))
-    role = name.rsplit(", ", 1)[1].lower() if own_name(name) else ""
+    who = _proper(plain(name))
+    role = post(name)
     return f"{who}, the {role}" if role and _ONLY_ONE.search(role) else who
 
 
@@ -312,8 +326,8 @@ def _ties(season, lead):
     dead, told = season["deaths"], {life["who"] for life in season["lives"]}
     gone = {death["hf"] for death in dead}
     called_ = _known_as([death["who"] for death in dead])
-    short = {death["who"]: called_[_cap(death["who"])] if _cap(death["who"]) in lead
-             or death["who"] in lead else _cap(death["who"]) for death in dead}
+    short = {death["who"]: called_[_proper(death["who"])] if _proper(death["who"]) in lead
+             or death["who"] in lead else _proper(death["who"]) for death in dead}
 
     def each(rows, words):
         return [f"{short[a['who']]} and {short[b['who']]} {words(kin)}."
@@ -322,7 +336,8 @@ def _ties(season, lead):
     def left(tie):
         # Those with a page of their own below have it said there.
         return [(death, kin) for death in dead if death["who"] not in told
-                for kin in death["kin"] if kin["tie"] == tie and kin["hf"] not in gone]
+                for kin in death["kin"] if kin["tie"] == tie and kin["hf"] not in gone
+                and not (tie == "spouse" and kin["gone"])]
 
     said = [" ".join(each(_pairs(dead, "spouse"), lambda kin: "were married"))]
     widowed = left("spouse")
@@ -330,7 +345,7 @@ def _ties(season, lead):
         said.append(f"{_cap(number(len(widowed)))} of the dead were married to "
                     "somebody who was not among them.")
     elif widowed:
-        first, *rest = [(short[death["who"]], _titled(kin["name"]))
+        first, *rest = [(short[death["who"]], titled(kin["name"]))
                         for death, kin in widowed]
         line = f"{first[0]} was married to " + phrasing.join(
             [first[1]] + [f"{who} to {spouse}" for who, spouse in rest])
@@ -344,7 +359,7 @@ def _ties(season, lead):
             (b, a, kin) for a, b, kin in _pairs(dead, "parent")])[:MOST_KIN]))
     of = {}
     for death, kin in left("parent"):
-        of.setdefault(short[death["who"]], []).append(_titled(kin["name"]))
+        of.setdefault(short[death["who"]], []).append(titled(kin["name"]))
     said.append(" ".join(f"{who} was a child of {phrasing.join(parents)}."
                          for who, parents in list(of.items())[:MOST_KIN]))
     said.append(" ".join(each(_pairs(dead, "sibling"), _same)))
@@ -356,10 +371,12 @@ def kin_line(ties):
     """A dwarf's closest ties as one line under the name, or ""."""
     by = {}
     for kin in ties or ():
-        by.setdefault(kin["tie"], []).append(_titled(kin["name"]))
+        tie = "lost" if kin["tie"] == "spouse" and kin["gone"] else kin["tie"]
+        by.setdefault(tie, []).append(titled(kin["name"]))
     said = [f"{words} " + (phrasing.join(by[tie]) if len(by[tie]) <= MOST_KIN
                            else number(len(by[tie])))
-            for tie, words in (("spouse", "married to"), ("parent", "child of"),
+            for tie, words in (("spouse", "married to"), ("lost", "widowed of"),
+                               ("parent", "child of"),
                                ("child", "parent of")) if tie in by]
     if not said and "sibling" in by:
         said = ["sibling of " + phrasing.join(by["sibling"][:MOST_KIN])]
@@ -457,7 +474,7 @@ _MOOD = {"has been possessed": "was possessed by a mood",
          "begins to stalk and brood": "began to stalk and brood"}
 
 
-def _took(how):
+def took(how):
     return _MOOD.get(how) or how.replace("is taken", "was taken")
 
 
@@ -466,7 +483,7 @@ def _thing(what):
     return what if what.endswith("s") and not what.endswith("ss") else _a(what)
 
 
-def _made(mood):
+def made(mood):
     english = f", {mood['english']}" if mood.get("english") else ""
     return f"made {mood['item']}{english}, {_thing(mood['what'])}"
 
@@ -476,20 +493,20 @@ def _mood(season, mood):
     who = _cap(_person(mood["who"], mood["role"]))
     here = mood["began"] is not None and quarter(mood["began"]) == season["q"]
     if mood["made"] is None:
-        said = f"{who} {_took(mood['how'])}."
+        said = f"{who} {took(mood['how'])}."
         died = season["died_at"].get(mood["who"])
         if died is not None and died > mood["began"]:
             return said + (" The log shows nothing made, and a death in "
-                           f"{_when(quarter(died))}.")
+                           f"{dated(quarter(died))}.")
         # A mood still going on has not come to nothing yet.
         return said if season["latest"] else said + " Nothing they made is in the log."
     if quarter(mood["made"]) != season["q"]:
-        return f"{who} {_took(mood['how'])}."
+        return f"{who} {took(mood['how'])}."
     since = "" if here or mood["began"] is None else (
-        f", in a mood since {_when(quarter(mood['began']))},")
+        f", in a mood since {dated(quarter(mood['began']))},")
     if here:
-        return f"{who} {_took(mood['how'])} and {_made(mood)}."
-    return f"{who.rstrip(',') if since else who}{since} {_made(mood)}."
+        return f"{who} {took(mood['how'])} and {made(mood)}."
+    return f"{who.rstrip(',') if since else who}{since} {made(mood)}."
 
 
 def _griefs(season):
@@ -520,7 +537,7 @@ def _griefs(season):
 def _since(season, beat):
     """", dead since summer 117," when the log saw the ghost's death."""
     died = season["died_at"].get(beat["ghost"])
-    return (f", dead since {_when(quarter(died))}," if died is not None
+    return (f", dead since {dated(quarter(died))}," if died is not None
             and quarter(died) != season["q"] and died < beat["tick"] else "")
 
 
@@ -629,9 +646,9 @@ def _beat(season, beat, times):
     if kind == "died":
         return _death(season, beat)
     if kind == "mood":
-        return _took(beat["how"])
+        return took(beat["how"])
     if kind == "made":
-        return _made(beat)
+        return made(beat)
     if kind == "killed":
         return f"killed {_tally(season, beat['slain'])}"
     if kind == "wrecked":
@@ -665,7 +682,7 @@ def _life(season, life):
             ghost = True
             said = ("came back as a ghost, and " + said if beat["kind"] != "rested"
                     else "came back as a ghost, and was put to rest")
-        when = _when(quarter(beat["tick"]))
+        when = dated(quarter(beat["tick"]))
         if beat["kind"] == "died" and beat["words"]:
             lines.append((when if when != at else "", f"“{beat['words']}”"))
             at = when
@@ -774,7 +791,7 @@ def compose(season):
 def reader_name(name):
     """A dwarf's name as these pages write it, from DF's full one."""
     who = plain(name)
-    return _spelled(who, [who] if _cap(who) != who else [])
+    return _spelled(who, [who] if _proper(who) != who else [])
 
 
 def reader_words(words):
@@ -786,6 +803,12 @@ def _page_of(season, life):
     return {"who": life["who"], "role": life["role"].lower() if life["role"] else "",
             "beats": [("", line) for line in [kin_line(life["kin"])] if line]
                      + _life(season, life)}
+
+
+def end_of(season, death):
+    """The dated lines of somebody whose death is all the notes have of them."""
+    return _spelled(_life(season, {"beats": [{**death, "kind": "died"}]}),
+                    _lowered(season))
 
 
 def lives(season):
@@ -807,7 +830,7 @@ def _lowered(season):
     for life in told:
         for beat in life["beats"]:
             names.update(beat.get(key) for key in ("who", "ghost"))
-    return sorted((name for name in names if name and _cap(name) != name), key=len,
+    return sorted((name for name in names if name and _proper(name) != name), key=len,
                   reverse=True)
 
 
@@ -815,7 +838,7 @@ def _spelled(part, lowered):
     """Every name in a page as a reader would write it."""
     if isinstance(part, str):
         for name in lowered:
-            part = part.replace(name, _cap(name))
+            part = part.replace(name, _proper(name))
         # DF quotes a nickname standing in for a first name: `Asmel' Vathez.
         return re.sub(r"`([^`']+)'", r"\1", part)
     if isinstance(part, dict):

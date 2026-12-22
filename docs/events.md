@@ -557,7 +557,8 @@ the sitting began.
 **`capture_failed`** — a capture raised, usually because a DF update moved a
 field. Written once per capture and sitting; the rest goes on.
 
-None of these six is told by the Bard yet. All were seen working in the real
+The Bard tells `citizen_life`, `death_record` and `fort_wealth`; `writing` waits
+for a real one. All were seen working in the real
 game (`VERIFY.md`).
 
 **`session_started`** / **`session_ended`** — one sitting, which since logger

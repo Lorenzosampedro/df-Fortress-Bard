@@ -21,14 +21,75 @@ wrong expectation, an intentionally broken interface, a half-finished
 refactor. Blocking past that point isn't rigour, it's a hang.
 """
 
+import concurrent.futures
 import json
 import os
+import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 
 MAX_BLOCKS = 2
 TIMEOUT_SECONDS = 180
+# How many pytests run at once. In one go the suite passed the limit, and a
+# gate that times out lets everything through. Measured on 16 threads: eight at
+# once were slower than five.
+WORKERS = 5
+
+
+def parts_of(root):
+    """Every test file, in exactly one list, in the order to run them.
+
+    A file that starts the whole app can take a minute, and nothing about it
+    says so beforehand. So each of those is a part of its own and a free worker
+    takes the next one; the quick rest share a pytest, to pay for its start
+    once. Found afresh each time, so a new file cannot be left out.
+    """
+    tests = pathlib.Path(root) / "tests"
+    files = sorted({*tests.rglob("test_*.py"), *tests.rglob("*_test.py")},
+                   key=lambda path: (-path.stat().st_size, str(path)))
+    slow = [path for path in files
+            if "BardApp" in path.read_text(encoding="utf-8", errors="replace")]
+    quick = [path for path in files if path not in slow]
+    return [[str(path)] for path in slow] + [
+        [str(path) for path in quick[n::WORKERS]]
+        for n in range(min(WORKERS, len(quick)))]
+
+
+def run_part(files, cwd, deadline):
+    """(exit code, output) of pytest over these files; None if out of time."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return None, ""
+    try:
+        # No cache: the parts would all write the same one.
+        done = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "--no-header", "-x",
+             "-p", "no:cacheprovider", *files],
+            cwd=cwd, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=left,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    except subprocess.TimeoutExpired:
+        return None, ""
+    return done.returncode, done.stdout or done.stderr or ""
+
+
+def run_suite(cwd):
+    """[(exit code or None, output)] of the parts, stopping at a failure."""
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
+        waiting = [pool.submit(run_part, files, cwd, deadline)
+                   for files in parts_of(cwd) or [[]]]
+        for done in concurrent.futures.as_completed(waiting):
+            if done.cancelled():
+                continue
+            results.append(done.result())
+            if results[-1][0]:
+                for other in waiting:
+                    other.cancel()
+    return results
 
 
 def state_path(session_id):
@@ -67,35 +128,36 @@ def main():
     root = os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))))
     cwd = payload.get("cwd")
-    if not (cwd and os.path.isdir(cwd)):
+    # A subfolder is a real directory too, and has no tests in it to find.
+    if not (cwd and os.path.isdir(os.path.join(cwd, "tests"))):
         cwd = root
 
     marker = state_path(payload.get("session_id", "unknown"))
 
     try:
-        result = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "--no-header", "-x"],
-            cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired:
-        # Don't block on a hung suite -- that's a slow test problem, not a
-        # correctness signal, and blocking would make it worse.
-        print(f"test gate: pytest exceeded {TIMEOUT_SECONDS}s; not blocking",
-              file=sys.stderr)
-        return 1
+        results = run_suite(cwd)
     except OSError as exc:
         print(f"test gate: could not run pytest ({exc}); not blocking",
               file=sys.stderr)
         return 1
 
-    if result.returncode == 0:
+    # A failure in one part counts even when another part ran out of time.
+    failed = [output for code, output in results if code]
+    if not failed and any(code is None for code, _output in results):
+        # Don't block on a hung suite -- that's a slow test problem, not a
+        # correctness signal, and blocking would make it worse.
+        print(f"test gate: pytest exceeded {TIMEOUT_SECONDS}s; not blocking",
+              file=sys.stderr)
+        return 1
+    if not failed:
         write_blocks(marker, 0)
         return 0
 
     blocks = read_blocks(marker) + 1
     write_blocks(marker, blocks)
 
-    tail = "\n".join((result.stdout or "").strip().splitlines()[-40:])
+    tail = "\n\n".join("\n".join(output.strip().splitlines()[-40:])
+                       for output in failed)
 
     if blocks > MAX_BLOCKS:
         print(

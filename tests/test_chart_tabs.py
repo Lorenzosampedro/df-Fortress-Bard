@@ -94,7 +94,7 @@ def drive(fort, body):
 def test_every_registered_chart_gets_its_own_tab(fort):
     """Property 1, structurally: a tab, a container and a caption per key.
 
-    Plus the Chronicle and Nemesis, widgets of their own, not in the registry.
+    Plus the Chronicle, Nemesis and Moods, widgets of their own, not in the registry.
     """
     def check(app):
         from textual.widgets import TabPane
@@ -104,7 +104,7 @@ def test_every_registered_chart_gets_its_own_tab(fort):
 
     panes, containers = drive(fort, check)
     expected = {f"chart-tab-{key}" for key, _t, _b in charts.CHARTS}
-    expected |= {"chart-tab-chronicle", "chart-tab-nemesis"}
+    expected |= {"chart-tab-chronicle", "chart-tab-nemesis", "chart-tab-moods"}
     assert panes == expected, f"tabs do not match the registry: {panes}"
     assert all(containers)
 

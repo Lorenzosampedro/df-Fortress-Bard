@@ -104,6 +104,11 @@ Dangledmines (60 dwarves). Nothing here is left for you except the last line.
 - [x] Six dwarves killed by olm spears: the body and the world's record name
       the same weapon each time, and the record names the killer
 - [x] `fort_wealth`: the first seven parts add up to `total` exactly
+- [x] `fort_wealth` is what the game shows: all nine figures agreed, 2026-12-22,
+  on a copy. Point at the fort's name, top left, to see them. The game shows
+  guesses ("2000 ?") until the broker is good at appraising, so a mismatch there
+  says nothing about the log.
+- [x] `citizen_census` moods are the counts in the game's top bar, all seven
 - [x] First sweep 31 to 47 ms
 - [ ] An adventurer opens no log. Tested only against the fake game
 

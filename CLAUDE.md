@@ -183,8 +183,9 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   presence, so an old log reports "predates phase 9" rather than four fake
   failures.
 - `.claude/settings.json` + `.claude/hooks/run_tests.py` — a `Stop` hook
-  that runs the suite before a turn can end, so "tests pass" is a fact
-  rather than a claim. It blocks twice and then steps aside: two attempts
+  that runs the suite before a turn can end, five pytests at a
+  time (in one go it is past the 180 s limit, and a gate that times out blocks
+  nothing), so "tests pass" is a fact rather than a claim. It blocks twice and then steps aside: two attempts
   is enough for an oversight, and a third failure usually means a decision
   the agent shouldn't make alone.
 - `analysis/` — Python ingestion (`ingest.py`), schema/validation
@@ -194,7 +195,9 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   (`logfiles.py`), DFHack updates (`check_dfhack.py`),
   who killed whom (`nemesis.py`), what each season held (`seasons.py`), whose dead they are (`losses.py`, shared by
   both), who they were to each
-  other (`kin.py`), and notebooks.
+  other (`kin.py`), what they dreamed of and what
+  changed them (`people.py`), how they are
+  bearing up (`moods.py`), and notebooks.
   Presentation-agnostic.
 - `tests/` — pytest suite (`pytest` from the repo root). Covers the bugs
   that fail silently rather than loudly: `split_sessions`' every-event-
@@ -215,7 +218,9 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   `charts.py` (mode b, chart data), `prompt.py` (the bundled LLM prompt
   template), `notes.py` (the liner notes, a page per season), `fort_map.py` (the 3D map), `chronicle.py` (the
   Chronicle's words, shared with the Engraving, and its widget), `nemesis.py` (the
-  same for the killers), `bestiary.py` (the words
+  same for the killers), `moods.py` (the same for the living),
+  `people.py` (the words
+  about a dwarf, for the Engraving), `bestiary.py` (the words
   about a beast, shared by the tab and the Engraving), `bodies.py` (which of 16
   standard bodies a creature has, and its parts), `codex.py` + `codex.html`
   + `reckoning.py` (the Engraving, formerly the Codex: the whole fort as one

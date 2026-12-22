@@ -65,7 +65,7 @@ class ChartData:
     def __init__(self, kind, title, x_label, y_label, series=None,
                  labels=None, values=None, note=None, orientation="vertical",
                  picker=None, y_range=None, x_ticks=None, y_ticks=None,
-                 says=None):
+                 says=None, start=None, view=None, other=None, refit=False):
         self.kind = kind
         self.title = title
         self.x_label = x_label
@@ -85,6 +85,23 @@ class ChartData:
         # sets it itself only when it needs what the chart does not keep: the
         # year each point fell in.
         self.says = says
+        # The in-game day x = 0 stands for, counted from year 0, where a
+        # surface needs to date a point the ticks do not name.
+        self.start = start
+        # The same chart read another way (wealth for each dwarf), as a whole
+        # ChartData with the same series keys. `view` names each reading.
+        self.view = view
+        self.other = other
+        # Whether the y axis fits the series on screen rather than staying
+        # put. Right where the parts are far smaller than the whole.
+        self.refit = refit
+
+    def y_axis(self, shown=None):
+        """(range, ticks) with only the series in `shown` drawn; None is all."""
+        if not self.refit or shown is None:
+            return self.y_range, self.y_ticks
+        seen = [max(s["y"]) for s in self.series if s["key"] in shown and s["y"]]
+        return _count_axis(max(seen)) if seen else (self.y_range, self.y_ticks)
 
 
 DAYS_PER_YEAR = TICKS_PER_YEAR // TICKS_PER_DAY
@@ -542,6 +559,129 @@ SERIES_COLOURS = [
 ]
 
 
+# Fewer days than this and the line is a dash that says nothing.
+MIN_WEALTH_DAYS = 7
+
+# Points a wealth line keeps. It gains one a day, 336 a year, and no surface
+# has room for more than this.
+MOST_WEALTH_POINTS = 400
+
+# DF's name for each part, and ours. They add up to its `total` exactly.
+WEALTH_PARTS = [("furniture", "furniture"), ("armor", "armor"),
+                ("architecture", "architecture"), ("weapons", "weapons"),
+                ("displayed", "on display"), ("held", "held or worn"),
+                ("other", "other objects")]
+
+
+def evenly(rows, most):
+    """At most `most` of `rows`, evenly spaced, always with first and last."""
+    if len(rows) <= most:
+        return rows
+    step = (len(rows) - 1) / (most - 1)
+    return [rows[round(i * step)] for i in range(most)]
+
+
+def wealth_readings(dataframes):
+    """[{at, year, total, <parts>, heads}], oldest first, or [] for too few days.
+
+    Shared with the Engraving's scene, so both start on the same day. A total
+    of 0 is DF not having counted yet, not a poor fort. `heads` is the census
+    of the same tick, None where there was none.
+    """
+    frame = dataframes.get("fort_wealth")
+    if frame is None or frame.empty or "total" not in frame:
+        return []
+    census = dataframes.get("citizen_census")
+    heads = {}
+    if census is not None and not census.empty and "population" in census:
+        heads = {int(y) * TICKS_PER_YEAR + int(t): int(p) for y, t, p in zip(
+            census["year"], census["tick"], census["population"]) if p == p}
+    found = {}
+    for row in frame.to_dict("records"):
+        if not row["total"] > 0:  # NaN is not > 0 either
+            continue
+        at = int(row["year"]) * TICKS_PER_YEAR + int(row["tick"])
+        parts = {key: row.get(key) for key, _label in WEALTH_PARTS}
+        found[at] = {"at": at, "year": int(row["year"]), "total": int(row["total"]),
+                     "heads": heads.get(at),
+                     **{key: int(v) if v is not None and v == v else 0
+                        for key, v in parts.items()}}
+    rows = [found[at] for at in sorted(found)]
+    days = {row["at"] // TICKS_PER_DAY for row in rows}
+    return rows if len(days) >= MIN_WEALTH_DAYS else []
+
+
+def day_words(at, after=None):
+    """"day 2, spring 119"; only "day 12" when `after` is in the same season."""
+    def season(tick):
+        return tick // (TICKS_PER_YEAR // 4)
+
+    day = f"day {at % (TICKS_PER_YEAR // 4) // TICKS_PER_DAY + 1}"
+    if after is not None and season(after) == season(at):
+        return day
+    return f"{day}, {SEASON_ORDER[season(at) % 4]} {at // TICKS_PER_YEAR}"
+
+
+def _short(value):
+    """1203737 as "1.2M", for a list with six columns to spare."""
+    for size, letter in ((10 ** 6, "M"), (10 ** 3, "K")):
+        if value >= size:
+            count = value / size
+            return f"{count:.1f}{letter}" if count < 10 else f"{count:.0f}{letter}"
+    return str(value)
+
+
+def wealth_over_time(dataframes, survival):
+    """What the fort is worth, in all and for each of its own, and in what.
+
+    Its days are counted from the first reading, not from the log's start
+    like the other lines: wealth is only logged since logger 18, and a week
+    of it at the end of six years would be one column wide.
+    """
+    rows = wealth_readings(dataframes)
+    if not rows:
+        return None
+    race = _fort_race(dataframes, survival) or "dwarf"
+    origin, end = rows[0]["at"], rows[-1]["at"]
+    last_day = (end - origin) / TICKS_PER_DAY
+    x_ticks = _calendar_ticks(origin, last_day)
+    if not x_ticks or len(x_ticks) < 2:
+        x_ticks = [(0, day_words(origin)), (last_day, day_words(end, origin))]
+    named = [("total", "total")] + sorted(
+        ((key, label) for key, label in WEALTH_PARTS
+         if any(row[key] for row in rows)),
+        key=lambda part: -rows[-1][part[0]])
+    counted = [row for row in rows if row["heads"]]
+
+    def reading(view, title, rows, value, says, other=None):
+        rows = evenly(rows, MOST_WEALTH_POINTS)
+        x = [round((row["at"] - origin) / TICKS_PER_DAY, 2) for row in rows]
+        series = [{"key": key, "label": label, "name": label, "x": x,
+                   "y": [value(row, key) for row in rows],
+                   "tail": _short(value(rows[-1], key))} for key, label in named]
+        y_range, y_ticks = _count_axis(max(max(s["y"]) for s in series))
+        return ChartData(
+            "lines", title, "", "worth", series=series, picker="kinds",
+            y_range=y_range, y_ticks=y_ticks, x_ticks=x_ticks, says=says,
+            note=f"Counted once a day, from {day_words(origin)}.",
+            start=origin / TICKS_PER_DAY, view=view, other=other, refit=True)
+
+    says = f"The fort is worth {rows[-1]['total']:,} in all"
+    each = None
+    if counted:
+        last = counted[-1]
+        # The newest day with a head count, which is the newest day.
+        if last is rows[-1]:
+            says += f", {round(last['total'] / last['heads']):,} for each {race}"
+        each = reading(f"per {race}", f"Wealth for each {race}", counted,
+                       lambda row, key: round(row[key] / row["heads"]), says + ".")
+    whole = reading("in all", "Wealth", rows, lambda row, key: row[key],
+                    says + ".", each)
+    if each is not None:
+        each.other = whole
+    return whole
+
+
 # The open slot. Order here is the order of the tabs in the UI, and `key`
 # is what the UI names its widgets after -- so it has to stay a valid
 # Textual id: letters, digits, dashes, no spaces.
@@ -557,7 +697,12 @@ CHARTS = [
     ("population", "Population", population_over_time),
     ("seasons", "Seasons", deaths_per_season),
     ("artifacts", "Artifacts", artifacts_over_time),
+    ("wealth", "Wealth", wealth_over_time),
 ]
+
+# Charts whose tab is not shown until they can be drawn. Every log written
+# before logger 18 would otherwise carry a tab that can never fill.
+HIDDEN_UNTIL_DRAWN = {"wealth"}
 
 
 def build_all(dataframes, survival):
@@ -570,7 +715,7 @@ def build_all(dataframes, survival):
     every tab after it onto the wrong chart.
     """
     built = {}
-    fort = _fort_race(survival)
+    fort = _fort_race(dataframes, survival)
     plurals = _plurals(dataframes, survival)
     for key, _title, builder in CHARTS:
         try:
@@ -628,8 +773,17 @@ def _sentence(text):
     return text[0].upper() + text[1:]
 
 
-def _fort_race(survival):
-    """The race most of the fort's residents are, or None."""
+def _fort_race(dataframes, survival):
+    """The race the fort's citizens are, or None.
+
+    Its residents are not all citizens: a fort the logger joined late had 18
+    llamas arrive and 8 dwarves. They are asked only where no citizen arrived.
+    """
+    came = dataframes.get("arrivals")
+    if came is not None and "is_citizen" in came and "race_name" in came:
+        names = came.loc[came["is_citizen"].eq(True), "race_name"].dropna()
+        if not names.empty:
+            return str(names.mode().iloc[0])
     if survival is None or survival.empty or "race_name" not in survival:
         return None
     residents = survival
@@ -657,7 +811,7 @@ def _plural(name, plurals):
 
 
 def _fort_plural(dataframes, survival):
-    fort = _fort_race(survival)
+    fort = _fort_race(dataframes, survival)
     return _plural(fort, _plurals(dataframes, survival)) if fort else "dwarves"
 
 

@@ -139,6 +139,11 @@ def test_the_worlds_record_names_a_killer_the_body_does_not():
     assert lost["killer_id"] < 0, "a figure's id must not pass for a unit's"
 
 
+def test_the_first_id_of_all_is_an_id():
+    assert [kin._id(value) for value in (0, 7.0, -1, None, float("nan"))] == [
+        0, 7, None, None, None]
+
+
 def test_a_log_without_lives_has_no_kin():
     found = kin.build_kin([death(day(1), 1, "Urist Bo, Miner")])
     assert kin.of(found, 1001) == [] and kin.of(found, None) == []

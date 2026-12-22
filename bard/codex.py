@@ -18,15 +18,18 @@ from analysis.places import TICKS_PER_QUARTER
 from analysis.seasons import SEASONS
 from bard import bestiary as bestiary_module
 from bard import bodies, charts, crests, curate, fort_map, fort_state, notes, phrasing
+from bard import people as people_module
 from bard import reckoning
 from bard import chronicle as chronicle_module
+from bard import moods as moods_module
 from bard import nemesis as nemesis_module
 
 TEMPLATE = Path(__file__).resolve().parent / "codex.html"
 DATA_SLOT = "/*DATA*/null"
 
 _CHART_FIELDS = ("kind", "title", "x_label", "y_label", "series", "labels",
-                 "values", "note", "y_range", "x_ticks", "y_ticks", "says")
+                 "values", "note", "y_range", "x_ticks", "y_ticks", "says",
+                 "start", "view", "refit")
 
 
 def inline_json(data):
@@ -38,18 +41,22 @@ def inline_json(data):
     return json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
 
 
-def _notes(pages, seasons, indexes):
+def _notes(pages, seasons, indexes, people):
     """(seasons, lives): the terminal's pages, and every life as its own.
 
     A season keeps the places of the lives told in it; `entries` are every
     event it held, as `d` shows them in the terminal.
     """
-    told, lives = [], []
+    told, lives, have_page = [], [], set()
     for page in pages:
         season = seasons.get(page["q"])
         said = notes.compose(season) if season else {
             "gist": "", "paragraphs": [], "aside": "", "undone": False}
-        own = notes.lives(season) if season else []
+        whose = [life["hf"] for life in season["lives"] + season["crowded_out"]
+                 ] if season else []
+        own = [{**life, **_about(people, hf)} for life, hf in zip(
+            notes.lives(season) if season else [], whose)]
+        have_page.update(whose)
         shown = len(season["lives"]) if season else 0
         told.append({
             "q": page["q"], "season": page["season"], "year": page["year"],
@@ -63,7 +70,30 @@ def _notes(pages, seasons, indexes):
                             indexes["unit_names"], indexes["first_read"],
                             indexes["later_reads"])]})
         lives += own
-    return told, lives
+    return told, lives + _others(people, have_page, seasons)
+
+
+def _about(people, hf):
+    person = people.get(hf)
+    return people_module.about(person) if person else {
+        "family": "", "dream": "", "changed": []}
+
+
+def _others(people, have_page, seasons):
+    """Pages for those nothing befell that the notes tell, and who still had
+    somebody here or were changed by something. Their death, if it came, is
+    the one dated line."""
+    deaths = {death["hf"]: (season, death) for season in seasons.values()
+              for death in season["deaths"]}
+    pages = []
+    for hf, person in people.items():
+        if hf in have_page or not people_module.worth_a_page(person):
+            continue
+        who, role = people_module.titles(person)
+        season, death = deaths.get(hf, (None, None))
+        pages.append({"who": who, "role": role, "beats": notes.end_of(season, death)
+                      if death else [], **_about(people, hf)})
+    return sorted(pages, key=lambda page: page["who"])
 
 
 def _names(lives, graves, works, bestiary, nemesis, unit_names):
@@ -151,8 +181,13 @@ def _beasts(bestiary):
 
 
 def _charts(built):
-    return [{"key": key, "tab": tab,
-             **{name: getattr(built[key], name) for name in _CHART_FIELDS}}
+    def told(key, tab, chart):
+        return {"key": key, "tab": tab,
+                **{name: getattr(chart, name) for name in _CHART_FIELDS}}
+
+    # Each reading of a chart with two knows the other; the page is told once.
+    return [{**told(key, tab, built[key]),
+             "other": built[key].other and told(key, tab, built[key].other)}
             for key, tab, _builder in charts.CHARTS if built[key]]
 
 
@@ -317,13 +352,13 @@ def _hall(hall, places, tally, working):
 
 def build_codex(source, *, pages, seasons, events, dataframes, survival, indexes,
                 cemetery, museum, bestiary, overview, places, chronicle=None,
-                nemesis=None):
+                nemesis=None, people=None, moods=None):
     """The page's data, from the tables the app has already built."""
     built = charts.build_all(dataframes, survival)
     kins = (bestiary["plurals"].get(bestiary["fort_race"])
             or phrasing.pluralize(bestiary["fort_race"] or "dwarf"))
     works, graves = _works(museum), _graves(cemetery)
-    told, lives = _notes(pages, seasons, indexes)
+    told, lives = _notes(pages, seasons, indexes, people or {})
     return {
         "fort": source["label"], "described": describe_source(source),
         "world": overview["identity"].get("world_name") or "",
@@ -348,6 +383,7 @@ def build_codex(source, *, pages, seasons, events, dataframes, survival, indexes
             plurals=bestiary["plurals"]),
         "chronicle": _chronicle(chronicle),
         "nemesis": _nemesis(nemesis, bestiary),
+        "moods": moods_module.page(moods),
         "graves": graves,
         "deaths_here": [cemetery["race_deaths"], cemetery["remembered"]],
         "works": works,

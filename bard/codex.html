@@ -94,12 +94,13 @@ input[type=search]::placeholder { color:var(--dim) }
 .lived { margin:22px 0; padding-left:20px; border-left:1px solid var(--ochre); max-width:74ch } .lived h3 { margin:0 0 6px!important; color:var(--lit)!important }
 .lived dl { display:grid; grid-template-columns:12ch minmax(0,1fr); gap:3px 14px; margin:0 } .lived dt { color:var(--dim) } .lived dd { margin:0 }
 .lived dt .name { color:inherit; --c:var(--seam) } .lived dt .name:hover { color:var(--gold) }
+.person { max-width:74ch } .turns { display:grid; grid-template-columns:5ch minmax(0,1fr); gap:9px 18px; margin:0 0 22px; font-size:15px } .turns dt { color:var(--dim) } .turns dd { margin:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 18px } .turns dd { color:#a5a095 } .turns b { font-weight:normal; color:var(--lit) }
 .lived.whole { border:0; padding:0; font-size:15px } .lived.whole dl { gap:9px 18px }
 #account .yard { grid-template-columns:repeat(auto-fill,minmax(132px,1fr)); margin-top:8px }
 #account .links { display:flex; flex-wrap:wrap; gap:4px 20px; margin:6px 0 }
 .refs { font-size:13px; margin-top:12px; color:var(--dim); text-wrap:pretty }
 #account h3 { color:var(--gold); margin:26px 0 8px }
-@media (max-width:560px) { .lived dl { grid-template-columns:1fr } .lived dd { margin:0 0 6px 14px } }
+@media (max-width:560px) { .turns dd { grid-template-columns:1fr } .lived dl { grid-template-columns:1fr } .lived dd { margin:0 0 6px 14px } }
 .entry { display:grid; grid-template-columns:22px 1fr; margin:0 0 7px }
 .entry.cont { margin-top:-5px; color:var(--dim) }
 .entry i { font-style:normal; color:var(--c) }
@@ -144,7 +145,11 @@ mark { background:var(--gold); color:#1a1206 }
 #foes > button { display:grid; grid-template-columns:minmax(0,46ch) 5ch minmax(0,1fr); gap:0 12px; width:100%; text-align:left; padding:2px 6px; color:var(--ink) } #foes > button:hover, #foes > button[aria-expanded=true] { color:var(--lit); background:#ffffff0a }
 #foes .n { color:var(--death); text-align:right } #foes .f { color:var(--dim); overflow-wrap:anywhere } #foes .race { grid-template-columns:24ch 5ch minmax(0,36ch) minmax(0,1fr) } #foes .b { color:var(--ochre); white-space:nowrap; overflow:hidden } #foes .b.none { color:var(--dim) }
 #foes > div { margin:4px 0 16px 6px; padding:4px 0 4px 18px; border-left:1px solid var(--seam); max-width:88ch } #foes dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 18px; margin:6px 0 12px } #foes dt { color:var(--dim) } #foes dd { margin:0 }
-@media (max-width:760px) { #foes > button, #foes .race { grid-template-columns:minmax(0,1fr) 5ch } #foes .f, #foes .b { grid-column:1/-1 } }
+#foes .mood { grid-template-columns:minmax(0,1fr) 25ch 7ch; max-width:92ch } #foes .better { color:#7a9a4a } #foes .worse { color:var(--death) }
+#foes .sky { max-width:none; margin:0 0 22px; padding:0; border:0; display:grid; grid-template-columns:max-content 4ch 4ch minmax(0,1fr); grid-auto-rows:38px; align-items:center; gap:0 8px; color:var(--dim) } .sky > :nth-child(-n+4) { align-self:end } .sky .band { color:var(--ink); grid-column:1 } #foes .sky .n { color:var(--lit) } #foes .sky > .n:nth-child(-n+4) { color:var(--dim) }
+.sky svg { grid-column:4; width:100%; height:100%; cursor:pointer; touch-action:pan-y } .sky .alt { fill:#ffffff08 } .sky path { fill:none; stroke:var(--ochre); stroke-opacity:.45; stroke-width:1; vector-effect:non-scaling-stroke; pointer-events:none } .sky .near { stroke:var(--lit); stroke-opacity:.8 } .sky .lit { stroke:var(--gold); stroke-opacity:1; stroke-width:2.5 }
+.sky .ends { grid-column:4; grid-row:9; align-self:start } .sky .last { justify-self:end }
+@media (max-width:760px) { #foes .mood { grid-template-columns:minmax(0,1fr) } .sky .ends { grid-column:1/-1 } } @media (max-width:760px) { #foes > button, #foes .race { grid-template-columns:minmax(0,1fr) 5ch } #foes .f, #foes .b { grid-column:1/-1 } }
 #plot canvas.walk { cursor:pointer }
 #crises { display:flex; flex-wrap:wrap; gap:4px 22px; margin-top:10px }
 #crises button { color:var(--dim) } #crises button b { color:var(--gold); font-weight:400 } #crises button:hover { color:var(--lit) }
@@ -403,7 +408,7 @@ function linked(text, but) { const box = document.createDocumentFragment(); let 
 const SOLID = { grave:n => ({ name:D.graves[n].name, build:() => carve(D.graves[n], 44), says:[D.graves[n].name.split(/ ["`]|, /)[0], 'the stone'] }), work:n => ({ name:D.works[n].name, build:() => mount(D.works[n], false), says:[D.works[n].title, D.works[n].noun.toLowerCase() || 'work'] }), beast:n => ({ name:D.beasts[n].name, build:() => pedestal(D.beasts[n], false), says:[D.beasts[n].title, D.beasts[n].species] }) };
 function named(texts) { const seen = new Map(); for (const t of texts) for (const [m] of t.matchAll(NAMED)) for (const to of NAMES.get(m)) if (SOLID[to.kind]) seen.set(to.kind + to.n, { ...SOLID[to.kind](to.n), go:() => FOLLOW[to.kind](to.n) }); return [...seen.values()]; }
 function display(box, texts, most = 10) { const things = named(texts).slice(0, most); if (!things.length) return; const yard = make('div', 'yard'); box.append(make('h3', 'rule', 'Named here'), yard); shelf(yard, things, () => null, t => t.build(), t => t.says, t => t.go()); for (const b of yard.children) b.removeAttribute('aria-pressed'); }
-const inLife = l => l.beats.map(b => b[1]), inSeason = n => [...n.paragraphs, n.aside];
+const inLife = l => [l.family, ...l.beats.map(b => b[1])], inSeason = n => [...n.paragraphs, n.aside];
 // Where the notes name a thing: its own life, the seasons, the lives of others.
 function refs(kind, n, q) { const own = [...NAMES].filter(([, to]) => to.some(t => t.kind === kind && t.n === n)).map(([name]) => name), says = t => [...t.matchAll(NAMED)].some(([m]) => own.includes(m));
   const life = D.lives.findIndex(l => own.includes(l.who)), out = life < 0 ? [] : [['the life of ' + D.lives[life].who, 'l' + life]];
@@ -421,8 +426,15 @@ function marked(text, query) { const box = document.createDocumentFragment(); le
   for (let i; query && (i = low.indexOf(query, at)) >= 0; at = i + query.length) box.append(text.slice(at, i), make('mark', '', text.slice(i, i + query.length)));
   box.append(text.slice(at)); return box; }
 function heading(box, word, title, under) { const head = make('div', 'head'), words = make('div'), first = word.normalize('NFD')[0].toUpperCase(); head.append(U[first] ? letters(first, 6, RUBRIC) : ''); words.append(make('h2', '', title)); if (under) words.append(make('p', '', under)); head.append(words); box.append(head); }
+// Who they were, above what befell them: kin, the dream, what changed them.
+function person(l) { const box = make('div', 'person'), say = (t, cls) => { if (!t) return; const p = make('p', 'prose' + cls); p.append(linked(t, l.who)); box.append(p); };
+  say(l.family, ''); say(l.dream, ' rest');
+  if (l.changed.length) { const list = make('dl', 'turns'); box.append(make('h3', 'rule', 'What changed them'), list);
+    for (const [year, happened, effect] of l.changed) { const dd = make('dd', '', happened); dd.append(make('b', '', effect)); list.append(make('dt', '', year), dd); } }
+  if (l.beats.some(b => b[0]) && box.children.length) box.append(make('h3', 'rule', 'What befell them'));
+  return box; }
 function lived(l, i, whole) { const d = make('div', 'lived' + (whole ? ' whole' : '')), list = make('dl'); if (!whole) { const h = make('h3'); h.append(link(l.who, 'life', () => turn('l' + i), SAYS.life), l.role && `, ${l.role}`); d.append(h); }
-  for (const [when, said] of l.beats) { const dt = make('dt'), dd = make('dd'), n = byTitle.get(when); dt.append(n && 's' + n.q !== leaf ? link(when, '', () => turn('s' + n.q), 'Read this season') : when); dd.append(linked(said, l.who)); list.append(dt, dd); }
+  for (const [when, said] of whole && l.family && !l.beats[0]?.[0] ? l.beats.slice(1) : l.beats) { const dt = make('dt'), dd = make('dd'), n = byTitle.get(when); dt.append(n && 's' + n.q !== leaf ? link(when, '', () => turn('s' + n.q), 'Read this season') : when); dd.append(linked(said, l.who)); list.append(dt, dd); }
   d.append(list); return d; }
 function events(box, n, query) { let last = 0; for (const [family, text] of n.entries) { if (!families.has(family) || query && !text.toLowerCase().includes(query)) continue; if (++last > 400) break;
     const cont = /^\s/.test(text), row = make('div', 'entry' + (cont ? ' cont' : '')), body = make('pre'); row.style.setProperty('--c', FAMILY[family][1]); body.append(marked(text.trim().replace(/^[⚔✦⚑◆✧]\s*/u, ''), query)); row.append(make('i', '', cont ? '' : GLYPH[family]), body); box.append(row); }
@@ -447,7 +459,7 @@ function account() { const query = $('search').value.trim().toLowerCase(), box =
     if (!found) box.append(make('p', 'aside', `No event in ${D.notes.length} seasons mentions “${query}” under the kinds ticked above.`)); }
   else if (!leaf) box.append(make('p', 'aside', 'The log holds no season to tell of yet.'));
   else if (leaf[0] === 's') season(box, byQ.get(+leaf.slice(1)));
-  else { const i = +leaf.slice(1), l = D.lives[i]; heading(box, l.who, l.who, l.role); box.append(lived(l, i, true)); display(box, [l.who, ...inLife(l)]); }
+  else { const i = +leaf.slice(1), l = D.lives[i]; heading(box, l.who, l.who, l.role); box.append(person(l), lived(l, i, true)); display(box, [l.who, ...inLife(l)]); }
   for (const b of $('contents').querySelectorAll('button')) b.setAttribute('aria-current', !query && b.dataset.to === leaf); $('page').scrollTop = 0; }
 shown.notes = () => { account(); $('contents').querySelector('[aria-current=true]')?.scrollIntoView({ block:'nearest' }); if (leaf) document.title = `${leaf[0] === 's' ? raised(titled(byQ.get(+leaf.slice(1)))) : D.lives[+leaf.slice(1)].who} — ${D.fort}`; };
 
@@ -534,20 +546,26 @@ $('play').onclick = () => { const stop = () => { clearInterval(playing); playing
 shown.map = () => { if (sheet.fit()) gather(); };
 
 /* ---------- data ---------- */
-const paper = new Sheet($('chart'), 8, 16, 14); const CHARTS = D.chronicle ? [{ tab:'Chronicle', kind:'chronicle', title:D.chronicle.says, series:[] }, ...(D.nemesis ? [{ tab:'Nemesis', kind:'nemesis', title:D.nemesis.says, series:[] }] : []), ...D.charts] : D.charts;
+const paper = new Sheet($('chart'), 8, 16, 14); const CHARTS = D.chronicle ? [{ tab:'Chronicle', kind:'chronicle', title:D.chronicle.says, series:[] }, ...(D.nemesis ? [{ tab:'Nemesis', kind:'nemesis', title:D.nemesis.says, series:[] }] : []), ...(D.moods ? [{ tab:'Moods', kind:'moods', title:D.moods.says, series:[] }] : []), ...D.charts] : D.charts;
 let chart = CHARTS[0], hidden = new Set(), cross = null, frame2 = null;
 choice('charts', CHARTS.map(c => [c.tab, c]), c => { chart = c; hidden = new Set(); drain(page); });
 const colourOf = i => chart.series.length > 1 ? D.colours[i % D.colours.length] : C.gold;
 function page() { if (!chart) { $('charttitle').textContent = 'This log holds nothing to chart yet.'; $('plot').style.display = $('legend').style.display = 'none'; return; } surface($('charttitle'), chart.says || chart.title); $('chartnote').textContent = chart.note || ''; for (const id of ['legend','bars','crises','moment','foes']) $(id).replaceChildren(); $('chart').classList.toggle('walk', chart.kind === 'chronicle'); $('chart').tabIndex = chart.kind === 'chronicle' ? 0 : -1;
-  if (chart.kind === 'chronicle') { $('plot').hidden = false; $('plot').style.display = ''; $('legend').style.display = 'none'; return walk(); } if (chart.kind === 'nemesis') { $('plot').hidden = true; $('plot').style.display = $('legend').style.display = 'none'; return hunt(); } const lines = chart.kind === 'lines'; $('plot').hidden = !lines; $('plot').style.display = lines ? '' : 'none'; $('legend').style.display = chart.series.length > 1 ? '' : 'none';
+  if (chart.kind === 'chronicle') { $('plot').hidden = false; $('plot').style.display = ''; $('legend').style.display = 'none'; return walk(); } if (chart.kind === 'nemesis') { $('plot').hidden = true; $('plot').style.display = $('legend').style.display = 'none'; return hunt(); } if (chart.kind === 'moods') { $('plot').hidden = true; $('plot').style.display = $('legend').style.display = 'none'; return sway(); } const lines = chart.kind === 'lines'; $('plot').hidden = !lines; $('plot').style.display = lines ? '' : 'none'; $('legend').style.display = chart.series.length > 1 ? '' : 'none';
   if (!lines) { const most = Math.max(...chart.values, 1), wide = Math.max(10, Math.floor(($('data').clientWidth - 90 - Math.max(...chart.labels.map(l => l.length)) * 8.3 - 70) / 8.3)); grow(chart.labels.map((l, i) => { const v = chart.values[i], b = make('span', 'b'); $('bars').append(make('span', '', l), b); return [b, v, v ? Math.max(1, Math.round(v / most * Math.min(wide, 96))) : 0]; })); return; }
-  if (chart.series.length > 1) $('legend').append(...chart.series.map((s, i) => tick(s.label, true, colourOf(i), b => { hidden.has(s.key) ? hidden.delete(s.key) : hidden.add(s.key); b.set(!hidden.has(s.key)); plot(); }, ['[█] ','[ ] '])));
+  // The same chart read another way: each knows the other, so a choice is a swap.
+  if (chart.other) { chart.other.other = chart; $('legend').append(...[chart, chart.other].sort((a, b) => D.charts.includes(b) - D.charts.includes(a)).map(c => tick(c.view, c === chart, null, () => { chart = c; page(); }, ['(•) ','( ) ']))); }
+  if (chart.series.length > 1) $('legend').append(...chart.series.map((s, i) => tick(s.label, !hidden.has(s.key), colourOf(i), b => { hidden.has(s.key) ? hidden.delete(s.key) : hidden.add(s.key); b.set(!hidden.has(s.key)); plot(); }, ['[█] ','[ ] '])));
   ink(); }
+const dayWords = d => `Day ${d % 84 + 1}, ${['spring','summer','autumn','winter'][Math.floor(d / 84) % 4]} ${Math.floor(d / 336)}`;
 const valueAt = (s, x) => { if (x < s.x[0] || x > s.x.at(-1)) return null; let i = 0; while (i + 1 < s.x.length && s.x[i + 1] <= x) i++; return s.y[i]; };
+// The axis stays put when a line is hidden, unless the chart asks to refit: charts._count_axis, again.
+function heights() { const on = chart.refit ? chart.series.filter(s => !hidden.has(s.key)) : []; if (!on.length || !hidden.size) return [chart.y_range || [0, Math.max(...chart.series.flatMap(s => s.y))], chart.y_ticks || []];
+  const high = Math.max(1, ...on.flatMap(s => s.y)); let step = 1; for (let e = 1; step * 5 < high; e *= 10) step = [1, 2, 5].map(s => s * e).find(s => s * 5 >= high) || step; const top = Math.ceil(high / step) * step, ticks = []; for (let v = 0; v <= top; v += step) ticks.push([v, fmt(v)]); return [[0, top], ticks]; }
 // Every one of these is a stair, so it is drawn as one: a corner at each change.
-function plot() { paper.wipe(); const L = 8, B = paper.rows - 4, W = paper.cols - L - 3, xMax = Math.max(...chart.series.map(s => s.x.at(-1))), [y0, y1] = chart.y_range || [0, Math.max(...chart.series.flatMap(s => s.y))], row = y => Math.round(B - 1 - (y - y0) / (y1 - y0) * (B - 2)), xOf = c => (c - L - 1) / (W - 1) * xMax; frame2 = { L, B, W, xOf };
+function plot() { paper.wipe(); const [[y0, y1], yTicks] = heights(), L = Math.max(8, ...yTicks.map(t => t[1].length + 1)), B = paper.rows - 4, W = paper.cols - L - 3, xMax = Math.max(...chart.series.map(s => s.x.at(-1))), row = y => Math.round(B - 1 - (y - y0) / (y1 - y0) * (B - 2)), xOf = c => (c - L - 1) / (W - 1) * xMax; frame2 = { L, B, W, xOf };
   for (let r = 0; r <= B; r++) paper.put(L, r, r === B ? '╚' : '║', C.seam); for (let c = L + 1; c < L + W + 1; c++) paper.put(c, B, '═', C.seam);
-  for (const [v, t] of chart.y_ticks || []) { const r = row(v); paper.word(L - 1 - t.length, r, t, C.dim); paper.put(L, r, '╣', C.seam); for (let c = L + 2; c < L + W; c += 3) paper.put(c, r, '·', C.seam); }
+  for (const [v, t] of yTicks) { const r = row(v); paper.word(L - 1 - t.length, r, t, C.dim); paper.put(L, r, '╣', C.seam); for (let c = L + 2; c < L + W; c += 3) paper.put(c, r, '·', C.seam); }
   for (const [v, t] of chart.x_ticks || []) { const c = L + 1 + Math.round(v / xMax * (W - 1)); paper.put(c, B, '╤', C.dim); paper.word(Math.min(c - (t.length >> 1), paper.cols - t.length), B + 1, t, C.dim); }
   paper.word(L + 1 + Math.max(0, (W - chart.x_label.length) >> 1), B + 2, chart.x_label, C.dim);
   const thread = threadAt(); if (thread !== null && thread >= 0 && thread <= xMax) { const c = L + 1 + Math.round(thread / xMax * (W - 1)); const at = K.seasons.find(q => q.q === moment.q), said = at ? `${['spring','summer','autumn','winter'][moment.q % 4]} ${at.year}` : ''; for (let r = 1; r < Math.round(B * inked); r++) paper.put(c, r, '╏', C.gold, 2); if (inked >= 1) paper.word(Math.min(c + 2, paper.cols - said.length), 0, said, C.gold); }
@@ -683,8 +701,9 @@ const Reckon = (() => {
       s.made.forEach(([y], k) => { seen[y] = (seen[y] || 0) + 1; labels.push(['☼', px(y), base - (seen[y] - 1) * P * 3.8, C.gold, P * 3.4, 'center', null, k]); });
       return [f, { labels, anchor:[px(s.made[0][0]), base - P * 3], stagger:true }]; },
     wealth(s) { const f = blank(); for (let i = 0; i < N; i++) dust(f, i);
-      const y0 = Math.floor(s.points[0][0]), y1 = Math.ceil(s.points.at(-1)[0] + .01), top = Math.max(...s.points.map(p => p[1]), 1), L = W * .14, R = W * .86, T = H * .3, B = H * .76, labels = [];
-      const px = y => L + (y - y0) / (y1 - y0) * (R - L), py = v => B - v / top * (B - T); for (let y = y0; y <= y1; y++) labels.push([String(y), px(y), B + LH * 1.6, C.dim, P * 1.1, 'center']);
+      // Years along the floor, or its two ends when it does not span a year.
+      const from = s.points[0][0], to = s.points.at(-1)[0], days = to - from < 1, y0 = days ? from : Math.floor(from), y1 = days ? to : Math.ceil(to + .01), top = Math.max(...s.points.map(p => p[1]), 1), L = W * .14, R = W * .86, T = H * .3, B = H * .76, labels = [];
+      const px = y => L + (y - y0) / (y1 - y0) * (R - L), py = v => B - v / top * (B - T); if (days) labels.push([s.ends[0], L, B + LH * 1.6, C.dim, P * 1.1, 'left'], [s.ends[1], R, B + LH * 1.6, C.dim, P * 1.1, 'right']); else for (let y = y0; y <= y1; y++) labels.push([String(y), px(y), B + LH * 1.6, C.dim, P * 1.1, 'center']);
       return [f, { labels, coffers:{ px, py, pts:s.points, B }, anchor:[px(s.points.at(-1)[0]), py(s.points.at(-1)[1])] }]; },
     coda(s) { const f = blank(), half = Math.ceil(N / 2), step = (W * .84) / half;
       for (let i = 0; i < N; i++) { const k = CAUSE.indexOf(of(CAUSE, i)); put(f, i, W * .08 + (i % half) * step, H * .62 + Math.floor(i / half) * LH, '|', causeInk(k)); }
@@ -781,6 +800,26 @@ function prey(r) { const box = make('div'), list = make('dl'), links = make('div
   link('Show it on the map', () => only(Math.min(...qs), Math.max(...qs)));
   if (r.beast !== null) link('Open it in the Bestiary', () => { go('bestiary'); face(D.beasts[r.beast]); $('foe').scrollIntoView({ block:'nearest' }); });
   box.append(list, links); return box; }
+// Moods: everybody a faint line across the seven, and one chosen lit. The names
+// below choose too, so nothing here needs a mouse.
+let swayed = null;
+function sway() { const M = D.moods, n = M.levels.length, BAND = 38, box = $('foes'), sky = make('div', 'sky'), holder = make('div'); holder.innerHTML = '<svg></svg>'; const svg = holder.firstChild, NS = svg.namespaceURI; box.replaceChildren(sky);
+  $('chartnote').textContent = `${M.span[0].toUpperCase() + M.span.slice(1)}. Each line is one of them; choose one, or a name, for what the log holds. It does not say why a mood changed. ${M.once}`;
+  sky.append(make('span'), make('span', 'n', 'then'), make('span', 'n', 'now'), make('span')); for (const l of M.levels) sky.append(make('span', 'band', l.name), make('span', 'n', l.then), make('span', 'n', l.now)); sky.append(svg);
+  svg.setAttribute('viewBox', `0 0 1000 ${n * BAND}`); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('aria-hidden', 'true'); svg.style.gridRow = `2 / span ${n}`;
+  const add = (tag, at) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); svg.append(e); return e; };
+  for (let i = 0; i < n; i += 2) add('rect', { x:0, y:i * BAND, width:1000, height:BAND, class:'alt' });
+  const lines = M.rows.map(r => { let d = '', on = false; r.y.forEach((v, i) => { if (v === null) { on = false; return; } d += `${on ? 'L' : 'M'}${(M.x[i] * 1000).toFixed(1)} ${((n - v) * BAND).toFixed(1)}`; on = true; }); return add('path', { d }); });
+  const light = near => lines.forEach((l, i) => { const lit = M.rows[i] === swayed || i === near; l.classList.toggle('lit', M.rows[i] === swayed); l.classList.toggle('near', i === near); if (lit) svg.append(l); });
+  const nearest = e => { const b = svg.getBoundingClientRect(), x = (e.clientX - b.left) / b.width, y = n - (e.clientY - b.top) / b.height * n; let at = 0; M.x.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(M.x[at] - x)) at = i; }); let best = -1, gap = .4; M.rows.forEach((r, i) => { const g = r.y[at] === null ? 9 : Math.abs(r.y[at] - y); if (g < gap) { gap = g; best = i; } }); return best; };
+  svg.onpointermove = e => { const i = nearest(e); light(i); tip(e, i < 0 ? null : [M.rows[i].name, M.rows[i].change]); }; svg.onpointerleave = () => { light(-1); tip(); };
+  svg.onclick = e => { const i = nearest(e); if (i < 0) return; swayed = M.rows[i]; tip(); sway(); $('foes').querySelector('[aria-expanded=true]').scrollIntoView({ block:'nearest' }); };
+  sky.append(make('span', 'ends', M.ends[0]), make('span', 'ends last', M.ends[1])); light(-1); let moved = true;
+  for (const r of M.rows) { if (moved && !r.verdict) { moved = false; box.append(make('hr')); }
+    const b = make('button', 'mood'); b.append(make('span', '', r.name), make('span', r.verdict ? '' : 'f', r.change), make('span', r.verdict, r.verdict)); b.setAttribute('aria-expanded', r === swayed);
+    b.onclick = () => { swayed = swayed === r ? null : r; sway(); $('foes').querySelectorAll(':scope > button')[M.rows.indexOf(r)].focus({ preventScroll:true }); }; box.append(b); if (r === swayed) box.append(borne(r)); } }
+function borne(r) { const box = make('div'), list = make('dl'), page = D.lives.findIndex(l => l.who === r.who); for (const [when, what] of r.held) list.append(make('dt', '', when), make('dd', '', what));
+  box.append(r.held.length ? list : make('p', 'aside', 'The log holds no death, tantrum or strange mood of theirs.')); if (r.who && page >= 0) { const b = make('button', 'link', 'Open their page'); b.onclick = () => { go('notes'); turn('l' + page); }; box.append(b); } return box; }
 // The map held to some seasons, looking at where most of their deaths were.
 function only(a, b) { since = a; until = b; const z = busiest(P.deaths.filter(d => d.q >= a && d.q <= b), d => d.at[2]); go('map'); cam.pitch = .8; z === null ? frame(0, Z - 1, 1) : frame(z - 5, z + 5, 1.5); }
 // The Chronicle: one column to a season, or to a year once seasons do not fit.
@@ -822,7 +861,7 @@ $('chart').onkeydown = e => { if (chart.kind !== 'chronicle') return; const { co
   if (to !== undefined) { e.preventDefault(); const c = cols[max(0, min(cols.length - 1, to))]; return settle(c.q, crisisAt(c)); }
   if ('[]'.includes(e.key) && K.crises.length) { const by = e.key === ']' ? 1 : -1, n = K.crises.indexOf(moment.crisis), ahead = K.crises.filter(k => by > 0 ? k.worst_q > moment.q : k.worst_q < moment.q), k = n >= 0 ? K.crises[max(0, min(K.crises.length - 1, n + by))] : (by > 0 ? ahead[0] : ahead.at(-1)) || K.crises.at(by > 0 ? -1 : 0); settle(k.worst_q, k); } };
 $('chart').onpointermove = e => { if (chart.kind === 'chronicle') { const c = columnAt(e); if (c !== pointed) { pointed = c; rise(); } const k = c && crisisAt(c); return tip(e, c && [c.says, ...(k ? [`Crisis ${K.crises.indexOf(k) + 1}: ${k.name}, ${k.lost} dead`] : [])]); } if (chart.kind !== 'lines') return; const r = $('chart').getBoundingClientRect(), c = Math.floor((e.clientX - r.left) / paper.cw); if (c <= frame2.L || c > frame2.L + frame2.W) { cross = null; plot(); return tip(); } cross = c; plot(); const x = frame2.xOf(c), share = chart.y_range?.[1] < 2, start = P.years[0] * 336;
-  const before = (chart.x_ticks || []).filter(t => t[0] <= x).at(-1), said = chart.key === 'survival' ? `${(x / 336).toFixed(1)} years after arriving` : before ? `After the start of ${before[1]}` : 'In the first year';
+  const before = (chart.x_ticks || []).filter(t => t[0] <= x).at(-1), said = chart.key === 'survival' ? `${(x / 336).toFixed(1)} years after arriving` : chart.start != null ? dayWords(Math.floor(chart.start + x)) : before ? `After the start of ${before[1]}` : 'In the first year';
   tip(e, [said, ...chart.series.filter(s => !hidden.has(s.key)).map(s => [s, valueAt(s, x)]).filter(v => v[1] !== null).sort((a, b) => b[1] - a[1]).map(([s, v]) => `${share ? Math.round(v * 100) + '%' : fmt(v)} ${s.label}`)]); };
 $('chart').onpointerleave = () => { cross = null; tip(); if (chart?.kind === 'chronicle') { pointed = null; return rise(); } if (chart.kind === 'lines') plot(); };
 shown.data = () => { Reckon.show(); page(); };

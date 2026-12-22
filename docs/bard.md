@@ -467,9 +467,9 @@ exists.
   inside the terminal with `plotext`. Always fort-wide across every session
   in the log (survival statistics fitted to a single sitting are too thin
   to mean anything), which the UI labels explicitly. One sub-tab per chart
-  — **Chronicle · Nemesis · Survival · Causes · Victims · Population · Seasons ·
-  Artifacts** —
-  so each gets the whole pane, rather than six charts sharing one long
+  — **Chronicle · Nemesis · Moods · Survival · Causes · Victims · Population · Seasons ·
+  Artifacts · Wealth** —
+  so each gets the whole pane, rather than seven charts sharing one long
   scroll. The tabs are built from the `CHARTS` registry in `bard/charts.py`,
   so a new chart arrives as a new tab with no UI change. Each chart claims
   a minimum size rather than squashing to the pane, so `←`/`→` pan and
@@ -491,6 +491,11 @@ exists.
   sentence surfaces out of the glyphs the way the threshold's words do, bars
   grow with their counts climbing, lines ink left to right, and the season
   chosen in the Chronicle is a gold thread through Population and Artifacts.
+
+  The **Wealth** tab appears once the log holds 7 days of it, which takes logger
+  18. It draws the total and the seven parts it is made of. Untick the total and
+  the scale fits the parts; `t` switches between the whole fort and each dwarf's
+  share. Its days count from the first reading, not from the log's start.
 
   The **Survival** tab has a race picker down its left side, which doubles
   as the chart's legend: a coloured dot, the race, and how many tracked
@@ -621,6 +626,21 @@ was "not seen to die". The deaths nobody was blamed for keep a row, so the rest
 never look like the whole story. A killer can die before its victim does, since
 a wound can take days.
 
+## Moods: who is getting better, and who is breaking
+
+How many were in each of the game's seven moods at the first daily count and at
+the last, then everybody by name: the furthest moved first, then the rest from the
+most miserable up. The totals can stand still while a quarter of the fort trades
+places, which is why the names are there.
+
+`↑` `↓` choose, `enter` shows that dwarf's line among everybody's with what the log
+holds of them (tantrums, stress, strange moods, the deaths of family and friends),
+and `g` opens the notes of the last season counted. In the Engraving, point at a
+line or choose a name.
+
+It never says why a mood changed. It needs a week of the daily count, and family
+deaths need logger 18.
+
 ## The Engraving: the fort as a web page
 
 *(Called the Codex until phase 34b. The code still says `codex`:
@@ -664,9 +684,9 @@ Six chapters, each on the key lit in its name:
 | Chapter | Holds |
 |---|---|
 | Overview | The fort as a mountain cut open, the ground, the living, the estate, and the dwarves lost each season; choosing a season opens its notes |
-| Liner notes | A page for each season and each life, with every name a link; every event of a season one click away, and a search across all of them |
+| Liner notes | A page for each season and each dwarf worth one: their family, their dream, what changed them and what befell them, with every name a link; every event of a season one click away, and a search across all of them |
 | Map | The fort in three dimensions, with its levels as a shaft beside it and a season slider |
-| Data | The Chronicle, Nemesis, and the six charts |
+| Data | The Chronicle, Nemesis, Moods, and the seven charts |
 | Cemetery | Every slab as a stone you can turn, its epitaph carved on the face |
 | Bestiary | Every creature of renown as a statue built from the words of its description, a skull at its foot for each dwarf it killed |
 | Museum | Every artifact on a plinth you can turn, with its scenes below |

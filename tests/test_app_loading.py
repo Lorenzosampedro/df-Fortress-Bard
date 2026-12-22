@@ -119,22 +119,30 @@ def slow_reader(monkeypatch, delay, only=None):
     monkeypatch.setattr(app_module, "load_fort", slow)
 
 
-def test_the_app_paints_before_the_fort_has_loaded(two_forts, monkeypatch):
-    """The whole point: chrome and a waiting message, not a frozen terminal."""
-    log_dir, first = two_forts
-    # A gate, not a delay: the read cannot finish until the waiting screen has
-    # been looked at. This used to sleep 0.6s and lost that race on a busy
-    # machine. The timeout is what makes an inline load FAIL here instead of
-    # deadlocking: the app would block, then show the finished account.
+def held_reader(monkeypatch):
+    """Make the fort read wait until the returned event is set.
+
+    A gate, not a delay: the read cannot finish until the waiting screen has
+    been looked at. Two tests used to sleep 0.6s and lost that race on a busy
+    machine. The timeout is what makes an inline load FAIL here instead of
+    deadlocking: the app would block, then show the finished account.
+    """
     from bard import app as app_module
     looked = threading.Event()
     real = app_module.load_fort
 
-    def gated(files, *args, **kwargs):
-        looked.wait(5)
+    def held(files, *args, **kwargs):
+        looked.wait(30)
         return real(files, *args, **kwargs)
 
-    monkeypatch.setattr(app_module, "load_fort", gated)
+    monkeypatch.setattr(app_module, "load_fort", held)
+    return looked
+
+
+def test_the_app_paints_before_the_fort_has_loaded(two_forts, monkeypatch):
+    """The whole point: chrome and a waiting message, not a frozen terminal."""
+    log_dir, first = two_forts
+    looked = held_reader(monkeypatch)
 
     async def drive():
         app = BardApp(first)
@@ -161,7 +169,7 @@ def test_every_pane_says_what_it_is_waiting_for(two_forts, monkeypatch):
     """Not one shared 'Loading…' — the panes wait on different things, and
     saying so is the only thing this screen offers over the old freeze."""
     log_dir, first = two_forts
-    slow_reader(monkeypatch, 0.6)
+    looked = held_reader(monkeypatch)
 
     async def drive():
         app = BardApp(first)
@@ -170,6 +178,7 @@ def test_every_pane_says_what_it_is_waiting_for(two_forts, monkeypatch):
             waiting = {pane: pane_text(app, pane) for pane in
                        ("#liner-notes", "#fort-overview", "#fort-cemetery")}
             charts = pane_text(app, "#chart-survival")
+            looked.set()
             await settle(app, pilot)
             done = pane_text(app, "#fort-overview")
             return waiting, charts, done

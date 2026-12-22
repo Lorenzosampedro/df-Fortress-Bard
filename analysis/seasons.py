@@ -82,7 +82,7 @@ def quarter(tick):
     return int(tick // TICKS_PER_QUARTER)
 
 
-def _beats(events):
+def read_beats(events):
     """Every announcement above, read: {tick, kind, who, role, ...}."""
     found = []
     for tick, kind, payload in payloads(events, *_SAID):
@@ -295,7 +295,7 @@ def build_seasons(events):
     if chronicle is None:
         return []
     losses, bestiary = build_losses(events), build_bestiary(events)
-    names, beats, speech = losses["names"], _beats(events), _speech(events)
+    names, beats, speech = losses["names"], read_beats(events), _speech(events)
     moods = _moods(beats, _english_names(events))
     # Announced deaths know how a body was found where the unit's does not.
     found = {beat["who"]: beat.get("how") for beat in beats if beat["kind"] == "found"}
@@ -360,7 +360,8 @@ def build_seasons(events):
     for who, name in kin["names"].items():
         figures[plain(name)].add(who)
     for who, life in lives.items():
-        life["kin"] = kin_of(kin, *figures[who]) if len(figures[who]) == 1 else []
+        life["hf"] = next(iter(figures[who])) if len(figures[who]) == 1 else None
+        life["kin"] = kin_of(kin, life["hf"])
     homes, crowded = _homes(lives)
     died_at = {death["who"]: death["tick"] for death in deaths}
 

@@ -274,3 +274,12 @@ Built in phases:
 35. ✅ Phase 41, who they were to each other — the notes, the lives and the stones
    name spouses, parents, siblings and friends, and one hand's one weapon.
    Python only; needs a logger 18 sitting. See `IMPLEMENTED.md`.
+36. ✅ Phase 42, a dwarf's page — in the Engraving a dwarf has family, a dream and
+   what changed them above the dated lines, and more dwarves have a page. Python
+   only; needs a logger 18 sitting. See `IMPLEMENTED.md`.
+37. ✅ Phases 43 and 32, wealth — the Engraving's wealth scene appears, and both
+   surfaces have a Wealth chart, in all or for each dwarf. Python only; needs
+   7 days of logger 18. See `IMPLEMENTED.md`.
+38. ✅ Phase 31, moods — who got better and who is breaking, everybody a line and
+   one of them lit, in the terminal and the Engraving. Python only; works on any
+   log with a week of `citizen_census`. See `IMPLEMENTED.md`.

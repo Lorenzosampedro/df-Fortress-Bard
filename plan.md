@@ -553,9 +553,8 @@ next playtest happens.
 Direction agreed with Lorenzo: a Chronicle of the population, a way to record
 chained crises, Nemesis, mood per dwarf, and wealth in total and per dwarf,
 interactive in both the TUI and the Codex. Phases 29 and 30, the Chronicle and
-Nemesis, shipped 2026-12-17 and are in `IMPLEMENTED.md`. **The samples below await approval; no
-code is written for them.** Every chart has to work for any fort the logger
-runs on, not only the one the samples come from. Except in phase 32, every figure is measured
+Nemesis, shipped 2026-12-17 and are in `IMPLEMENTED.md`. Every chart has to work for any fort the logger
+runs on, not only the one the samples come from. Every figure is measured
 on the whole Dangledmines fort (all its files, years 113 to 119, loaded with
 `ingest.load_fort`, so abandoned playthroughs are already out).
 
@@ -577,78 +576,13 @@ Codex version already has a season slider. Keys act only while a chart has
 focus, as the Map's do. The computation is shared, in `analysis/`; each
 surface only draws.
 
-### Phase 31 — Moods
+### Phase 31 — Moods: SHIPPED 2026-12-22, see `IMPLEMENTED.md`.
 
-**Question it answers:** who is getting better, and who is breaking?
-
-```
-  Moods                             winter 118 to spring 119, 93 readings
-
-              then   now
-  Ecstatic       7     8
-  Happy         15    15
-  Pleased       11    10
-  Content        5     6
-  Displeased    10    11
-  Unhappy        5     2
-  Miserable      7     7
-
-  The totals barely move. Underneath them, 15 dwarves changed mood.
-
-  Asën Standardblunted, Planter        Displeased to Pleased    better
-  Såkzul Rightstandard, Dyer           Unhappy to Displeased    better
-  Udil Stabbedwind, Beekeeper          Unhappy to Miserable     worse
-```
-
-**Interactive:** every dwarf is a faint line; choosing one lights it and names
-the deaths, tantrums and moods the log holds for that dwarf.
-
-**Refuses to say:** why a mood changed, or anything before the first census
-(here only about 3 months are covered). Raw stress is never printed: DF counts
-it upward for worse, so a rising line reads backwards. The axis is the mood.
-
-### Phase 32 — Wealth, in total and per dwarf (Lua, needs a playtest)
-
-**The daily figures are built** (logger 18, without `population`, which the
-census beside it has). The chart is not.
-
-**Question it answers:** is the fort getting richer, or only bigger?
-
-**What the log will hold**, beside the daily census. INVENTED figures:
-
-```
-{"tick": 1200, "year": 120, "season": "spring", "event_type": "fort_wealth", "payload": {"total": 412000, "weapons": 31000, "armor": 58000, "furniture": 90000, "other": 120000, "architecture": 88000, "displayed": 15000, "held": 10000, "imported": 42000, "offered": 0, "exported": 9000, "population": 59}}
-```
-
-**What the reader will see.** INVENTED figures, for shape only:
-
-```
-  Wealth                  412,000 in all, 6,983 for each dwarf
-  [ total ]  per dwarf    furniture · armor · architecture · weapons · other
-```
-
-**Interactive:** switch between total and per dwarf, and tick the parts.
-
-**API source:** `df.global.plotinfo.tasks.wealth`. `tasks` is an
-`entity_activity_statistics` (df.plotinfo.xml:852) and `wealth` its compound
-of the eleven figures above (df.report.xml:30-41), both read at df-structures
-`4955a648`, the commit DFHack 53.15-r2 pins.
-
-**Unverifiable until playtest:** how often DF refreshes these, whether they
-match the number on the player's screen, and which parts add up to `total`.
-Old logs can never have wealth, so the chart starts at the first playtest.
-Ships with a check in `VERIFY.md` and `verify_playtest.py`. First, in the
-in-game console:
-
-```
-:lua print(df.global.plotinfo.tasks.wealth.total)
-```
+### Phase 32 — Wealth: SHIPPED 2026-12-22 with phase 43, see `IMPLEMENTED.md`.
 
 ### Today's six charts stay
 
 Decided by Lorenzo, 2026-12-17: none of them goes.
-
-**Order:** 31, 32, stopping for review after each.
 
 ---
 
@@ -733,82 +667,11 @@ Three phases, reviewed one at a time. No Lua: all of it is already logged.
 
 ### Phase 41 — Who they were to each other: SHIPPED 2026-12-22, see `IMPLEMENTED.md`.
 
-### Phase 42 — A dwarf's page
+### Phase 42 — A dwarf's page: SHIPPED 2026-12-22, see `IMPLEMENTED.md`.
 
-**Question it answers:** who was this dwarf, before and besides the deaths?
+### Phase 43 — Wealth: SHIPPED 2026-12-22, see `IMPLEMENTED.md`.
 
-The Engraving has a page for a dwarf only when things happened to them. In the
-playtest, 36 of 60 have a change worth telling and 20 have kin in the fort. It gains
-what they wanted and what changed them, above the dated lines:
-
-```
-  VABÔK BATÔKÅBLEL NEKIK, militia commander
-
-  Widowed of Tun Erallål. Parent of Nish Tobulatír, killed in autumn 113.
-  Dreamed of creating a great work of art, and did.
-
-  What changed them
-    100   their spouse miscarried    cared for others far more afterwards
-    113   saw the dead decay         grew far more anxious
-
-    autumn 113   named a silver spear Udeshokang
-```
-
-```
-  NOMAL ÅBLELOKUN ESÄSTDUMED, spearmaster
-
-  Parent of Goden Ingishalåth, killed in winter 113.
-  Dreamed of mastering a skill, and did.
-
-  What changed them
-    113   saw the dead decay         grew far easier to shake
-    117   was gravely hurt           gloom troubled them far less afterwards
-```
-
-```
-  KÛBUK LOLOKIDOS, bone carver
-
-  Married to Îton Eraroddom.
-  Dreamed of creating a great work of art, and did.
-
-  What changed them
-    114   was jailed                 came to despise power
-```
-
-**Why so few memories.** 982 were read, and 172 are of a fine bedroom. DF marks
-the ones that changed a dwarf, with the trait before and after: 148. Of those, 73
-moved it by 30 or more. Rain and old clothes still make up about a third of
-these, so they are dropped by name. At most three a dwarf, largest first.
-
-This is the one place where cause may be told: DF itself stores the memory and
-the change as one record.
-
-**The rules**
-- A page exists for a dwarf with a dated life, a tie to somebody of the fort, or
-  a change worth telling. Not for all 60: an empty page is worse than none.
-- Links both ways: spouse to spouse, parent to the child's stone, the dead to
-  their killer in the Bestiary.
-- A trait or value without words of its own is left out and counted in a test,
-  never printed as `STRESS_VULNERABILITY`.
-- In the terminal, a life in the notes gains the family line and nothing else.
-
-**Refuses to say:** when a dream came true, unless two readings differ. Whose
-body they saw: the log holds a number whose meaning is not confirmed. That
-an unfulfilled dream failed, while the dwarf lives.
-
-### Phase 43 — Wealth, and books
-
-**Wealth has a picture that can never appear.** `bard/reckoning.py` waits for a
-field named `value`; logger 18 writes `total`. With the name put right, the
-Engraving's Data chapter opens on:
-
-```
-  The fort is worth 1,200,868 now
-  At its richest, 1,203,737, in 119
-```
-
-The terminal gets the chart agreed as phase 32: total or per dwarf, parts ticked.
-It must stay hidden until there are enough days to draw a line.
+### Books, waiting for one
 
 **Books wait for a book.** None was written in the playtest, so there is no real
 line to copy. Planned words, INVENTED: "Kûbuk Lolokidos wrote a poem, The Copper

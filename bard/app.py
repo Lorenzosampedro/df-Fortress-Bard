@@ -38,8 +38,10 @@ from textual.theme import Theme
 from analysis.beasts import build_bestiary
 from analysis.chronicle import SEASONS, build_chronicle
 from analysis.logfiles import log_stem, session_files
+from analysis.moods import build_moods
 from analysis.nemesis import build_nemesis
 from analysis.places import build_places
+from analysis.people import build_people
 from analysis.seasons import build_seasons, season_slices
 from analysis.ingest import (
     TICKS_PER_YEAR,
@@ -66,6 +68,7 @@ from bard import nemesis as nemesis_module
 from bard import notes as notes_module
 from bard import phrasing
 from bard.chronicle import ChroniclePanel
+from bard.moods import MoodsPanel
 from bard.nemesis import NemesisPanel
 from bard.fort_map import FortMap
 from bard.prompt import build_prompt
@@ -275,6 +278,12 @@ class ChartPanel(PlotextPlot):
         self._draw()
         self.refresh()
 
+    def read_as(self, chart):
+        """Draw another reading of the same chart, keeping what is shown."""
+        self._chart = chart
+        self._draw()
+        self.refresh()
+
     def render(self):
         chart = self._chart
         if (chart.kind == "bars" and chart.labels
@@ -346,13 +355,15 @@ class ChartPanel(PlotextPlot):
 
     def _draw_axes(self):
         chart = self._chart
-        if chart.y_range:
+        y_range, y_ticks = chart.y_axis(self._shown)
+        if y_range:
             # Pinned so ticking a race off doesn't rescale the chart under
             # the reader: a curve that fell to 0.4 has to still look like it
-            # fell to 0.4 once the race above it is hidden.
-            self.plt.ylim(*chart.y_range)
-        if chart.y_ticks:
-            self.plt.yticks(*zip(*chart.y_ticks))
+            # fell to 0.4 once the race above it is hidden. A chart of a
+            # whole and its parts asks for the opposite (ChartData.refit).
+            self.plt.ylim(*y_range)
+        if y_ticks:
+            self.plt.yticks(*zip(*y_ticks))
         if chart.x_ticks:
             self.plt.xticks(*zip(*chart.x_ticks))
 
@@ -368,7 +379,18 @@ class SeriesPicker(SelectionList):
     BINDINGS = [
         ("a", "tick_all", "All"),
         ("n", "tick_none", "None"),
+        ("t", "read_other", "Per head"),
     ]
+
+    # Whether the chart beside it has a second reading (ChartData.other).
+    two_readings = False
+
+    def check_action(self, action, parameters):
+        """`t` is in the footer only beside a chart with two readings."""
+        return action != "read_other" or self.two_readings
+
+    def action_read_other(self):
+        self.app.action_read_other()
 
     def action_tick_all(self):
         self.select_all()
@@ -630,6 +652,9 @@ class BardApp(App):
         self.unremembered = False
         self._codex_writing = False
         self.attribution = {}
+        # Which reading of a chart with two is on screen. Kept here so that a
+        # live refresh, which builds every panel anew, does not turn it back.
+        self._read_other = False
         self.unit_names = {}
         self.dataframes = {}
         self.survival = None
@@ -641,6 +666,8 @@ class BardApp(App):
         self.places = None
         self.chronicle = None
         self.nemesis = None
+        self.people = None
+        self.moods = None
         self.first_read = {}
         self.later_reads = {}
         self.current_text = ""
@@ -738,6 +765,8 @@ class BardApp(App):
                             yield ChroniclePanel(id="chronicle")
                         with TabPane("Nemesis", id="chart-tab-nemesis"):
                             yield NemesisPanel(id="nemesis")
+                        with TabPane("Moods", id="chart-tab-moods"):
+                            yield MoodsPanel(id="moods")
                         for key, title, _builder in charts_module.CHARTS:
                             with TabPane(title, id=f"chart-tab-{key}"):
                                 yield from self._compose_chart_pane(key)
@@ -813,6 +842,8 @@ class BardApp(App):
     # -- data ------------------------------------------------------
 
     def on_mount(self):
+        for key in charts_module.HIDDEN_UNTIL_DRAWN:
+            self.query_one("#chart-tabs", TabbedContent).hide_tab(f"chart-tab-{key}")
         self.register_theme(BARD_THEME)
         self.theme = BARD_THEME.name
         self._fit_footer()
@@ -948,7 +979,10 @@ class BardApp(App):
         self.chronicle = None
         self.query_one("#chronicle", ChroniclePanel).clear()
         self.nemesis = None
+        self.people = None
         self.query_one("#nemesis", NemesisPanel).clear()
+        self.moods = None
+        self.query_one("#moods", MoodsPanel).clear()
         for key, _title, _builder in charts_module.CHARTS:
             container = self.query_one(f"#chart-{key}", ScrollableContainer)
             container.remove_children()
@@ -1039,6 +1073,8 @@ class BardApp(App):
                 "places": build_places(timeline, indexes["attribution"], depths),
                 "chronicle": build_chronicle(timeline),
                 "nemesis": build_nemesis(timeline),
+                "people": build_people(timeline),
+                "moods": build_moods(timeline),
             }
             if not paint(self._apply_fort_state, state):
                 return
@@ -1168,10 +1204,14 @@ class BardApp(App):
             self.places, self.source["label"])
         self.chronicle = state["chronicle"]
         self.nemesis = state["nemesis"]
+        self.people = state["people"]
         self.query_one("#chronicle", ChroniclePanel).show_chronicle(
             self.chronicle, self.source["label"])
         self.query_one("#nemesis", NemesisPanel).show_nemesis(
             self.nemesis, self.bestiary, self.source["label"])
+        self.moods = state["moods"]
+        self.query_one("#moods", MoodsPanel).show_moods(
+            self.moods, self.source["label"])
         self._refresh_mark()
         self._build_fort_state()
 
@@ -1492,6 +1532,12 @@ class BardApp(App):
         for key, _title, _builder in charts_module.CHARTS:
             container = self.query_one(f"#chart-{key}", ScrollableContainer)
             chart = built.get(key)
+            if key in charts_module.HIDDEN_UNTIL_DRAWN:
+                strip = self.query_one("#chart-tabs", TabbedContent)
+                (strip.hide_tab if chart is None else strip.show_tab)(
+                    f"chart-tab-{key}")
+            if chart is not None and chart.other and self._read_other:
+                chart = chart.other
             if chart is None:
                 container.mount(Static(
                     "Nothing to draw here yet — this fort's log holds no "
@@ -1506,13 +1552,30 @@ class BardApp(App):
             self.query_one(f"#chart-says-{key}", Static).update(Text(chart.says or ""))
             self._build_picker(key, chart, panel)
 
+    def action_read_other(self):
+        """Switch a chart with two readings to the other one."""
+        for key, _title, _builder in charts_module.CHARTS:
+            try:
+                panel = self.query_one(f"#panel-{key}", ChartPanel)
+            except NoMatches:
+                continue
+            if panel._chart.other is None:
+                continue
+            self._read_other = not self._read_other
+            picker = self.query_one(f"#picker-{key}", SeriesPicker)
+            ticked, at = set(picker.selected), picker.highlighted
+            panel.read_as(panel._chart.other)
+            self._build_picker(key, panel._chart, panel, ticked)
+            picker.highlighted = at
+
     def _set_chart_note(self, key, text):
         self.query_one(f"#chart-note-{key}", Static).update(Text(text))
 
-    def _build_picker(self, key, chart, panel=None):
+    def _build_picker(self, key, chart, panel=None, ticked=None):
         """Fill (or hide) a chart's series picker.
 
-        Every series is ticked. A chart that opens with half its data
+        Every series is ticked, unless `ticked` carries over what the reader
+        had chosen in the chart's other reading. A chart that opens with half its data
         already filtered out is a chart that lies by default: the reader has
         to notice a caption to learn that the fort holds more than this. The
         clutter of thirty curves is a true thing about the fort, and the
@@ -1525,6 +1588,7 @@ class BardApp(App):
             return
 
         picker.display = True
+        picker.two_readings = chart.other is not None
         picker.styles.width = PICKER_WIDTH
         picker.border_title = f"{chart.picker} ({len(chart.series)})"
         options = []
@@ -1542,8 +1606,10 @@ class BardApp(App):
             # survive a narrow panel.
             name = _shorten(series.get("name", series["key"]), PICKER_NAME_WIDTH)
             label = Text.assemble(swatch, name.ljust(PICKER_NAME_WIDTH),
-                                  (f" n={series.get('n', '?')}", "dim"))
-            options.append(Selection(label, series["key"], True))
+                                  (f" {series.get('tail') or 'n=' + str(series.get('n', '?'))}",
+                                   "dim"))
+            options.append(Selection(label, series["key"],
+                                     ticked is None or series["key"] in ticked))
         picker.add_options(options)
         self._apply_picker(key, panel)
 
@@ -1722,6 +1788,9 @@ class BardApp(App):
             self.call_after_refresh(self.call_after_refresh, self._scroll_bestiary_to,
                                     self.bestiary["beasts"][event.beast]["name"])
 
+    def on_moods_panel_go(self, event: MoodsPanel.Go):
+        self._open_notes(event.tick, event.tick)
+
     def _refresh_mark(self):
         """Keep a killer marked on the Chronicle counted up to date."""
         panel = self.query_one("#chronicle", ChroniclePanel)
@@ -1837,8 +1906,10 @@ class BardApp(App):
         **{f"chart-tab-{key}": f"#chart-{key}"
            for key, _title, _builder in charts_module.CHARTS},
         "chart-tab-survival": "#picker-survival",
+        "chart-tab-wealth": "#picker-wealth",
         "chart-tab-chronicle": "#chronicle",
         "chart-tab-nemesis": "#nemesis",
+        "chart-tab-moods": "#moods",
     }
 
     # Every sub-tab, mapped back to the outer pane and the nested tab strip
@@ -1852,6 +1923,7 @@ class BardApp(App):
            for key, _title, _builder in charts_module.CHARTS},
         "chart-tab-chronicle": ("tab-data", "#chart-tabs"),
         "chart-tab-nemesis": ("tab-data", "#chart-tabs"),
+        "chart-tab-moods": ("tab-data", "#chart-tabs"),
     }
 
     def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated):
@@ -1982,7 +2054,8 @@ class BardApp(App):
              "museum": self.museum,
              "bestiary": self.bestiary, "overview": self.overview,
              "places": self.places, "chronicle": self.chronicle,
-             "nemesis": self.nemesis,
+             "nemesis": self.nemesis, "people": self.people,
+             "moods": self.moods,
              "indexes": {"attribution": self.attribution,
                          "unit_names": self.unit_names,
                          "first_read": self.first_read,

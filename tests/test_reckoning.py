@@ -67,12 +67,3 @@ def test_the_crisis_scenes_come_from_the_chronicle_and_name_the_worst():
     assert kinds["crisis"]["says"] == ["The worst, the olm men in autumn 100",
                                        "took 5 of 27 in 21 days"]
     assert (kinds["crisis"]["before"], kinds["crisis"]["lost"]) == (27, 5)
-
-
-def test_wealth_is_an_open_slot_until_the_logger_records_it():
-    assert reckoning._wealth({}) is None
-    frame = pd.DataFrame([{"year": 100, "tick": 0, "value": 1200},
-                          {"year": 101, "tick": 0, "value": 5400},
-                          {"year": 102, "tick": 0, "value": 3100}])
-    scene = reckoning._wealth({"fort_wealth": frame})
-    assert scene["says"] == ["The fort is worth 3,100 now", "At its richest, 5,400, in 101"]

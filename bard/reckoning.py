@@ -31,6 +31,9 @@ MOST_BEASTS = 24
 # Fewer known killers than this is not a crowd worth drawing.
 MIN_KILLERS = 3
 
+# Columns of coin. Each is drawn on every frame, so a day each would not do.
+MOST_COFFERS = 60
+
 
 def _split(sentence, at):
     """"Seven deaths in ten were from wounds: 464 of 664." -> two lines."""
@@ -155,7 +158,7 @@ def scenes(*, fort, years, built, chronicle, nemesis, bestiary, places,
                      f"{len(works)} works of art have been seen here in all"],
             "made": [[w["year"], w["name"]] for w in sorted(made, key=lambda w: w["year"])]})
 
-    # 12. What it is worth. An open slot: nothing logs the fort's wealth yet.
+    # 12. What it is worth.
     wealth = _wealth(dataframes)
     if wealth:
         found.append(wealth)
@@ -250,22 +253,22 @@ def _alive(chart, kin):
 
 
 def _wealth(dataframes):
-    """The fort's worth over time, once the logger records it.
+    """The coffers filling and emptying: what the fort was worth each day.
 
-    The open slot. No event carries the fort's wealth yet, so this returns
-    None for every log there is, and the scene is simply not there. When a
-    `fort_wealth` event lands (its payload needing `value`), the picture is
-    already written: the coffers filling and emptying year by year.
+    None until the log holds enough days (charts.wealth_readings), so the
+    scene and the chart below it arrive together.
     """
-    frame = dataframes.get("fort_wealth")
-    if frame is None or frame.empty or "value" not in frame:
+    rows = charts_module.wealth_readings(dataframes)
+    if not rows:
         return None
-    frame = frame.assign(at=frame["year"] * TICKS_PER_YEAR + frame["tick"]).sort_values("at")
-    values = [int(v) for v in frame["value"]]
-    years = [int(y) for y in frame["year"]]
-    peak = max(range(len(values)), key=lambda i: (values[i], -i))
-    sub = ("It has never been richer" if peak == len(values) - 1
-           else f"At its richest, {values[peak]:,}, in {years[peak]}")
+    now, peak = rows[-1], max(rows, key=lambda row: (row["total"], -row["at"]))
+    sub = ("It has never been richer" if peak["total"] == now["total"]
+           else f"At its richest, {peak['total']:,}, in {peak['year']}")
+    drawn = charts_module.evenly(rows, MOST_COFFERS)
+    if peak not in drawn:
+        drawn = sorted([*drawn, peak], key=lambda row: row["at"])
     return {"kind": "wealth",
-            "says": [f"The fort is worth {values[-1]:,} now", sub],
-            "points": [[_year(at), v] for at, v in zip(frame["at"], values)]}
+            "says": [f"The fort is worth {now['total']:,} now", sub],
+            "ends": [charts_module.day_words(rows[0]["at"]),
+                     charts_module.day_words(now["at"], rows[0]["at"])],
+            "points": [[_year(row["at"]), row["total"]] for row in drawn]}
