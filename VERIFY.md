@@ -19,6 +19,12 @@ It also detects the log's **vintage** from field presence, so running it
 against an old log says "this predates phase 9" instead of reporting four
 fake failures.
 
+## Let the game check itself first
+
+`python tools/playtest.py` plays a copy of your last save in a copy of the
+game, by itself, in about six minutes, and prints this same report. Your saves
+and logs are only read. What it leaves as `SKIP` is what is worth doing by hand.
+
 ## When to run it
 
 **Not once per checklist item.** The log is cumulative and `write_event`
@@ -84,26 +90,28 @@ If it fails here, nothing else in this file matters.
 
 ---
 
-## Logger 18 — sittings, lives, and captures that fail alone (NEW, unrun)
+## Logger 18 — sittings, lives, and captures that fail alone (PLAYED 2026-12-22)
 
-Use a **copy** of a fort you care about, or a new fort. In this order:
+Played by script in the real game, DF 53.17 with DFHack 53.17-r1, on a copy of
+Dangledmines (60 dwarves). Nothing here is left for you except the last line.
 
-- [ ] Load a fort. One new file appears in `logs/raw`, with today's date
-- [ ] Play a day, **save**, play another day, then quit **without saving**
-- [ ] Load it again. The verifier's "the save is signed" goes from SKIP to
-      PASS. In the Bard, the day you threw away is not told
-- [ ] Do it once more with an autosave, and once with save-as
-- [ ] Play seven days: everyone's family, friends, dreams and memories are
-      read once a week. Compare **one dwarf's** with their own page in the game
-- [ ] Get somebody killed by a weapon. Compare weapon and killer with what the
-      game says
-- [ ] Compare `fort_wealth` with the wealth on the game's own screen
-- [ ] Watch the console's `first sweep N ms`. Over about 100 ms, tell me
-- [ ] Load an adventurer, if you have one: no file may appear
+- [x] All 16 captures work, none untested
+- [x] The record follows an autosave, a save-as, a killed game, a quit without
+      saving and a re-run of the script: every sitting names its true parent
+- [x] Deaths in unsaved time are not told
+- [x] Family: 31 of 31 spouses, mothers and fathers agree with
+      `unit.relationship_ids`, a field the logger does not read
+- [x] Six dwarves killed by olm spears: the body and the world's record name
+      the same weapon each time, and the record names the killer
+- [x] `fort_wealth`: the first seven parts add up to `total` exactly
+- [x] First sweep 31 to 47 ms
+- [ ] An adventurer opens no log. Tested only against the fake game
 
-What each unverified claim is protecting: a record that does not follow the
-save makes two saves of a fort one again, silently. Everything else that is
-wrong costs its own field and says so.
+To repeat it, after a DFHack update above all:
+
+```
+python tools/playtest.py
+```
 
 ---
 

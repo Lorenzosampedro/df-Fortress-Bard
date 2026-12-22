@@ -122,7 +122,7 @@ death it commemorates. Note it **cannot be backfilled**: resolving a unit to
 its histfig needs the running game, so a death logged without it is
 unjoinable for good.
 
-Since logger 18 also `x`/`y`/`z`, `last_attacker_unit_id`, and `weapon`
+Since logger 18 also `was_citizen` (true, or absent), `x`/`y`/`z`, `last_attacker_unit_id`, and `weapon`
 (`type`, `name`, `material`, and `shot_from` for a bow), read off the body, so
 animals have them too. `unit_arrival` has `x`/`y`/`z` as well.
 
@@ -557,8 +557,8 @@ the sitting began.
 **`capture_failed`** — a capture raised, usually because a DF update moved a
 field. Written once per capture and sitting; the rest goes on.
 
-None of these six is told by the Bard yet, and their fields are unverified
-until a playtest.
+None of these six is told by the Bard yet. All were seen working in the real
+game (`VERIFY.md`).
 
 **`session_started`** / **`session_ended`** — one sitting, which since logger
 18 is also one file. Older files hold every sitting of a fort in a row.

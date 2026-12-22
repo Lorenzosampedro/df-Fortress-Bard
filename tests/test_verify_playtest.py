@@ -139,3 +139,11 @@ def test_one_spared_part_does_not_rescue_a_constant(bodies):
     rows = [_body(100, 99, flags=(), always=("missing",)) for _ in range(bodies)]
     status, _detail = _run(rows)
     assert status == verify.FAIL
+
+
+def test_two_deaths_are_too_few_to_say_nothing_varies():
+    """The scripted playtest: a dwarf bled out and a llama starved, neither
+    with a wound. That is no evidence against the wounds of the next one."""
+    rows = [_body(50, 50, flags=(), always=("missing",)) for _ in range(2)]
+    status, _detail = _run(rows, {"missing": "known"})
+    assert status == verify.SKIP

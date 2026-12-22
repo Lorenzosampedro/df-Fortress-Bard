@@ -3925,7 +3925,7 @@ whole Engraving by clicking its name?
 
 ---
 
-## Logger 18 — phases 36b, 39 and 40 (BUILT 2026-12-22, not yet played)
+## Logger 18 — phases 36b, 39 and 40 (BUILT and PLAYED BY SCRIPT 2026-12-22)
 
 Three phases in one Lua change, so that one playtest answers for all of them.
 
@@ -4012,3 +4012,66 @@ copy of `logs/raw` loads identically: 28.6 MB became 1.8 MB.
 - Nothing new is told to the reader.
 - `check_dfhack` compares names. A field that keeps its name and changes its
   meaning passes.
+
+### The scripted playtest, same day — two bugs the fake game could not show
+
+The real game was driven through `dfhack-run`, in a copy of the install, on a
+copy of the last autosave of Dangledmines. `VERIFY.md` lists what passed.
+
+- **Nobody's life was written as they died.** The logger asked whether the dead
+  were citizens, and DF strikes them off before it reports the death. The
+  events reference already said so. The logger now remembers who was one, and
+  `unit_death` carries `was_citizen`.
+- **People out of the world's history had stale jobs**: a stonecutter of years'
+  standing came out as "Peasant". Relatives, friends and slayers are now named
+  without a profession.
+
+The fake game now behaves like the real one in both, and three tests failed
+until the logger was fixed.
+
+Measured: a full round of lives for 60 dwarves is about 200 KB, once per
+sitting. `tools/playtest.py` repeats the whole thing in one command.
+
+Two old playtest checks were crying wolf, on Lorenzo's last log as well: a
+llama that starved counted as "livestock killed on purpose", and two deaths
+without a wound counted as proof that wounds never vary. Both now SKIP.
+
+## Phase 41 — Who they were to each other
+
+**Question it answers:** who did a death leave behind?
+
+### What shipped
+
+- `analysis/kin.py` works out the ties from `citizen_life`; the notes, the
+  Cemetery tab and the Engraving take them from there. Words are `bard/notes.py`'s.
+- A season with deaths says who among the dead, and who they left, were married,
+  parent and child, siblings or friends. A life has its closest ties as its first
+  line. A stone has them under what is carved.
+- Old seasons gain: a parent read in 119 names a child killed in 113. Deaths from
+  before the ids are joined through the memorial slab, which knows both.
+- The weapon is told for one or two deaths, for a life, or when one hand killed
+  several with one weapon.
+- The world's record of a death wins over the body's, so a killer that left
+  alive is named. This lives in `analysis/losses.py`, so Nemesis agrees with the
+  notes. A killer known only from that record has a negative id.
+
+### Where the real log corrected the agreed sample
+
+- **Goden Ingishalåth is not told as Nomal's child.** The sample had it, but Goden
+  has no slab and no figure id, so only the name matches. "Never by name" stands.
+- "At most three ties a fight" contradicted a sample with five. It is three
+  sentences, and three names in each; past three widowed they are counted.
+- Somebody whose page stands below is not in the "was married to" sentence too.
+- In a massacre most dead are not named, so a first name alone ("Inod was a
+  child of ...") came from nowhere. It is the full name unless the lead gave it.
+- DF gives a unit id out again after a reload. By id alone a dead miner took over
+  a cook's marriage; the name has to agree as well.
+
+### Refuses to say
+
+Grief, or cause. "Outlived" unless the log saw them afterwards. Kin the log never
+met. For a dwarf no logger 18 sitting has read: nothing, not "no family".
+
+### Not checked
+
+What the game calls a bond of 50 out of 100. "Friends" is this project's word.

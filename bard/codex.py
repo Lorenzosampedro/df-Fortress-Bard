@@ -216,7 +216,8 @@ def _graves(cemetery):
             "known": bool(grave["death"]) and not grave["death"].get("before_log"),
             "ledger": (fort_state.ledger_line(
                 grave["death"], grave["death_season"], bool(stone))
-                or "").strip()})
+                or "").strip(),
+            "kin": fort_state.grave_kin(grave)})
     return rows
 
 

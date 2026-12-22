@@ -219,6 +219,9 @@ local sweep_reported = false
 --   life_told[unit_id] = {family = signature, bonds = ..., dreams = ...,
 --                         memories = {[key] = true}}
 local life_told = {}
+-- Everybody seen among the citizens in this sitting. DF strikes the dead off
+-- before it reports the death, so isCitizen() cannot say it then.
+local was_citizen = {}
 -- Which seventh of the citizens the next daily sweep reads.
 local life_day = 0
 -- How far the world's history and its writings had got at the last look.
@@ -357,7 +360,7 @@ function start_new_session_log()
         terrain_surveyed = false
         level_seen, level_sample_count, level_sample_ms = {}, 0, 0
         level_reported = false
-        life_told, life_day = {}, 0
+        life_told, life_day, was_citizen = {}, 0, {}
         history_read, writings_read = nil, nil
         -- Baseline the save watch against the world we just loaded, so the
         -- next change to the save folder reads as a NEW save rather than as
@@ -1192,10 +1195,11 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
     gather(payload, 'place', place_of, unit)
     gather(payload, 'weapon', blow_payload, unit)
     payload.autopsy = safely('autopsy', autopsy_of, unit)
+    payload.was_citizen = was_citizen[unit_id]
     write_event('unit_death', payload)
 
     -- Their turn in the weekly round may be days off, and it will not come.
-    if payload.is_citizen then
+    if was_citizen[unit_id] then
         safely('lives', record_life, unit)
     end
     safely('population', check_population_change)
@@ -1494,6 +1498,7 @@ end
 function sweep_lives()
     life_day = life_day + 1
     for _, unit in ipairs(dfhack.units.getCitizens(false, true)) do
+        was_citizen[unit.id] = true
         if unit.id % 7 == life_day % 7 then
             record_life(unit)
         end
@@ -1997,6 +2002,9 @@ local function begin_session()
         return
     end
     safely('attribution', baseline_all_units)
+    for _, unit in ipairs(dfhack.units.getCitizens(false, true)) do
+        was_citizen[unit.id] = true
+    end
     -- Take the measure of both lists now, not a day in.
     safely('death records', sweep_history)
     safely('writings', sweep_writings)

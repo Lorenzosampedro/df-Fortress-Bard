@@ -226,7 +226,7 @@ def test_a_check_fails_only_on_evidence():
     # Another death at the site while nobody watched proves nothing here.
     assert verdict(v.check_death_records, ("death_record", {"victim_hf": 5})) == v.SKIP
     assert verdict(v.check_death_records, ("death_record", {"victim_hf": 5}),
-                   ("unit_death", {"hist_figure_id": 6, "is_citizen": True})) == v.FAIL
+                   ("unit_death", {"hist_figure_id": 6, "was_citizen": True})) == v.FAIL
 
     assert verdict(v.check_lives, census[0]) == v.SKIP
     assert verdict(v.check_lives, *census) == v.FAIL

@@ -110,7 +110,7 @@ def test_what_was_never_saved_is_not_told(tmp_path):
     assert len(source["files"]) == 2
     timeline = load_timeline(source)
     dead = timeline[timeline["event_type"] == "unit_death"]["payload"]
-    assert [p["name"] for p in dead] == ["Kol Ax"]
+    assert [p["name"] for p in dead] == ["Kol Ax, Weaver"]
 
 
 def test_a_save_that_cannot_be_signed_is_still_logged(tmp_path):
@@ -128,7 +128,7 @@ def test_a_moved_field_costs_its_own_capture_only(tmp_path):
         load_game() die(urist) die(kol) pass(1200) quit_game()""")
     (log,) = sittings(tmp_path)
     first, second = told(log, "unit_death")
-    assert first["name"] == "Urist Bo" and "autopsy" not in first
+    assert first["name"] == "Urist Bo, Weaver" and "autopsy" not in first
     assert second["autopsy"]["blood_count"] == 10
     assert [p["capture"] for p in told(log, "capture_failed")
             if p["capture"] != "terrain"] == ["autopsy"]
@@ -209,6 +209,8 @@ def test_the_weapon_and_the_slayer(tmp_path):
     (log,) = sittings(tmp_path)
     (death,) = told(log, "unit_death")
     assert (death["x"], death["y"], death["z"]) == (1, 20, 30)
+    # DF has struck them off the roll by now; the logger remembers.
+    assert death["is_citizen"] is False and death["was_citizen"] is True
     assert death["last_attacker_unit_id"] == 77
     assert death["weapon"] == {"type": "WEAPON", "item_id": 3,
                                "name": "iron spear", "material": "iron"}
@@ -233,4 +235,4 @@ def test_only_new_books_by_our_own_are_told(tmp_path):
         pass(2400) quit_game()""")
     (log,) = sittings(tmp_path)
     assert [(p["written_content_id"], p["author_name"], p["form"])
-            for p in told(log, "writing")] == [(3, "Kol Ax", "Poem")]
+            for p in told(log, "writing")] == [(3, "Kol Ax, Weaver", "Poem")]

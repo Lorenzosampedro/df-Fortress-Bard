@@ -25,6 +25,9 @@ WIDTH = 72
 MOST_NAMED = 6
 # Sentences in the closing paragraph; the season's routine is not worth more.
 MOST_ASIDES = 6
+# Sentences on who the dead were to each other, and names in any of them.
+MOST_TIES = 3
+MOST_KIN = 3
 # A killing this quick reads as one fight.
 ONE_FIGHT_DAYS = 2
 
@@ -117,16 +120,19 @@ def _death(season, death):
     """"was struck down by an olm man"; never a cause the log did not give."""
     how, by = _dying(death), _by_hand(season, death)
     if not how:
+        by += f" with {_weapon(death)}" if by and _weapon(death) else ""
         return f"was killed {by}" if by else "died, and the log does not say how"
     if not by:
         return how
+    if _weapon(death):
+        by += f" with {_weapon(death)}"
     return f"{how} {by}" if how.startswith("was ") else f"{how}, killed {by}"
 
 
 def _killing(season):
     """The lead of a season that lost several of the fort's own."""
     dead, killers = season["deaths"], season["killers"]
-    said, total = [], len(dead)
+    said, total, armed = [], len(dead), []
 
     for words in season["alarms"][:1]:
         said.append(f"The call went up: “{words}”")
@@ -147,12 +153,21 @@ def _killing(season):
     if races:
         race, n = max(races.items(), key=lambda pair: pair[1])
         known = top["race"] == race and own_name(top["name"])
+        theirs = [d for d in dead if d["killer_id"] == top["unit_id"]
+                  and d["killer_race"] == top["race"]]
+        weapon = _one_weapon(theirs) if known else ""
         fort = _plural(season, season["race"])
         whole = (f"{number(n)} {_plural(season, season['race'], n)}" if n == total
                  else f"{number(n)} of the {number(total)} {fort} who died")
         if known and top["kills"] == n:
             said.append(f"{'It' if beast and beast['came_now'] else called(top['name'])}"
-                        f" killed {whole}.")
+                        f" killed {whole}{' with ' + weapon if weapon else ''}.")
+        elif weapon and len(theirs) <= MOST_KIN and not any(d["killed"] for d in theirs):
+            armed = theirs
+            said.append(f"The {_plural(season, race)} killed {whole}. "
+                        f"{called(top['name'])} killed {number(len(theirs))} of them, "
+                        f"{phrasing.join([_cap(d['who']) for d in theirs])}, "
+                        f"with {weapon}.")
         else:
             line = f"The {_plural(season, race)} killed {whole}"
             if known and top["kills"] > 1:
@@ -160,11 +175,12 @@ def _killing(season):
             said.append(line + ".")
         said += _resistance(season, race, beast)
 
-    named = [d for d in dead if not (d["killed"] and _stood(d))]
+    named = [d for d in dead if not (d["killed"] and _stood(d)) and d not in armed]
     if len(named) <= MOST_NAMED:
         if named:
             said.append(_cap(phrasing.join([d["who"] for d in named]))
-                        + (" died." if len(named) == total else " died as well."))
+                        + (" died." if len(named) == total else
+                           " died too." if armed else " died as well."))
     else:
         said.append(f"{_cap(_person(dead[0]['who'], dead[0]['role']))} was the "
                     f"first to die, and {_closed(_last(dead[-1]))}")
@@ -254,6 +270,115 @@ def _few_deaths(season):
         if death["words"]:
             said.append(f"“{death['words']}”")
     return " ".join(said)
+
+
+# -- who they were to each other ---------------------------------------
+
+def _known_as(names):
+    """{full name: what to call them once introduced}: the first name, unless
+    two here share it or a nickname stands in its place."""
+    names = {_cap(name) for name in names}
+    firsts = [name.split(" ")[0] for name in names]
+    return {name: name if first.startswith("`") or firsts.count(first) > 1 else first
+            for name, first in ((name, name.split(" ")[0]) for name in names)}
+
+
+def _titled(name):
+    """A relative's name, with the post when one dwarf holds it at a time."""
+    who = _cap(plain(name))
+    role = name.rsplit(", ", 1)[1].lower() if own_name(name) else ""
+    return f"{who}, the {role}" if role and _ONLY_ONE.search(role) else who
+
+
+def _pairs(dead, tie):
+    """[(one, other, their tie)] where both are among these dead, each once."""
+    by_hf = {death["hf"]: death for death in dead if death["hf"] is not None}
+    return [(death, by_hf[kin["hf"]], kin) for death in dead for kin in death["kin"]
+            if kin["tie"] == tie and kin["hf"] in by_hf
+            and dead.index(death) < dead.index(by_hf[kin["hf"]])]
+
+
+def _same(kin):
+    """What two siblings have in common, as far as the log knows."""
+    return {frozenset({"MOTHER"}): "had the same mother",
+            frozenset({"FATHER"}): "had the same father"}.get(
+                frozenset(kin["same"]), "were siblings")
+
+
+def _ties(season, lead):
+    """Who the dead were to each other and to those they left, closest first.
+
+    By first name for those the `lead` has named, in full for the rest."""
+    dead, told = season["deaths"], {life["who"] for life in season["lives"]}
+    gone = {death["hf"] for death in dead}
+    called_ = _known_as([death["who"] for death in dead])
+    short = {death["who"]: called_[_cap(death["who"])] if _cap(death["who"]) in lead
+             or death["who"] in lead else _cap(death["who"]) for death in dead}
+
+    def each(rows, words):
+        return [f"{short[a['who']]} and {short[b['who']]} {words(kin)}."
+                for a, b, kin in rows[:MOST_KIN]]
+
+    def left(tie):
+        # Those with a page of their own below have it said there.
+        return [(death, kin) for death in dead if death["who"] not in told
+                for kin in death["kin"] if kin["tie"] == tie and kin["hf"] not in gone]
+
+    said = [" ".join(each(_pairs(dead, "spouse"), lambda kin: "were married"))]
+    widowed = left("spouse")
+    if len(widowed) > MOST_KIN:
+        said.append(f"{_cap(number(len(widowed)))} of the dead were married to "
+                    "somebody who was not among them.")
+    elif widowed:
+        first, *rest = [(short[death["who"]], _titled(kin["name"]))
+                        for death, kin in widowed]
+        line = f"{first[0]} was married to " + phrasing.join(
+            [first[1]] + [f"{who} to {spouse}" for who, spouse in rest])
+        if all(kin["outlived"] for _death, kin in widowed):
+            line += {1: ", who outlived them", 2: ", who both outlived them"}.get(
+                len(widowed), ", who all outlived them")
+        said.append(line + ".")
+    said.append(" ".join(
+        f"{short[child['who']]} was a child of {short[parent['who']]}."
+        for parent, child, _kin in (_pairs(dead, "child") + [
+            (b, a, kin) for a, b, kin in _pairs(dead, "parent")])[:MOST_KIN]))
+    of = {}
+    for death, kin in left("parent"):
+        of.setdefault(short[death["who"]], []).append(_titled(kin["name"]))
+    said.append(" ".join(f"{who} was a child of {phrasing.join(parents)}."
+                         for who, parents in list(of.items())[:MOST_KIN]))
+    said.append(" ".join(each(_pairs(dead, "sibling"), _same)))
+    said.append(" ".join(each(_pairs(dead, "friend"), lambda kin: "were friends")))
+    return " ".join([line for line in said if line][:MOST_TIES])
+
+
+def kin_line(ties):
+    """A dwarf's closest ties as one line under the name, or ""."""
+    by = {}
+    for kin in ties or ():
+        by.setdefault(kin["tie"], []).append(_titled(kin["name"]))
+    said = [f"{words} " + (phrasing.join(by[tie]) if len(by[tie]) <= MOST_KIN
+                           else number(len(by[tie])))
+            for tie, words in (("spouse", "married to"), ("parent", "child of"),
+                               ("child", "parent of")) if tie in by]
+    if not said and "sibling" in by:
+        said = ["sibling of " + phrasing.join(by["sibling"][:MOST_KIN])]
+    return "; ".join(said)
+
+
+def _weapon(death):
+    """"a copper spear", or "" when no weapon is on record."""
+    weapon = death["weapon"] or {}
+    return _thing(weapon["name"]) if weapon.get("name") and weapon.get(
+        "type") in ("WEAPON", "AMMO") else ""
+
+
+def _one_weapon(deaths):
+    """What one hand killed several with, or ""."""
+    items = {(death["weapon"] or {}).get("item_id") for death in deaths}
+    held = _weapon(deaths[0])
+    return (f"the same {deaths[0]['weapon']['name']}"
+            if len(deaths) > 1 and held and len(items) == 1 and None not in items else "")
 
 
 # -- the beasts --------------------------------------------------------
@@ -601,7 +726,7 @@ def _lead_kind(season):
 def compose(season):
     """{title, gist, paragraphs, lives, aside, undone}: the page as parts, so
     the terminal and the Engraving say the same thing."""
-    kind = _lead_kind(season)
+    kind, ties = _lead_kind(season), ""
     # What a life below tells is not told again in the closing paragraph.
     owners = {life["who"] for life in season["lives"]}
     rest = {**season,
@@ -615,6 +740,7 @@ def compose(season):
     parts["moods"] = parts["mood"]
     if kind == "killing":
         lead = _killing(season)
+        ties = _ties(season, lead)
         # The beasts inside the killing were told there.
         in_it = {k["unit_id"] for k in season["killers"]}
         parts["beasts"] = _beasts({**season, "beasts": [
@@ -622,6 +748,7 @@ def compose(season):
             and _beast_end_safe(b) not in lead]})
     elif kind == "deaths":
         lead = _few_deaths(season)
+        lead = " ".join(filter(None, (lead, _ties(season, lead))))
     elif kind == "quiet":
         lead = ""
     else:
@@ -632,7 +759,7 @@ def compose(season):
     asides = (parts["beasts"] + parts["mood"] + _ghosts(rest)
               + parts["griefs"] + _sorrows(rest) + _deeds(rest))
     asides = asides[:MOST_ASIDES] + _routine(season)
-    paragraphs = [lead] if lead else []
+    paragraphs = [part for part in (lead, ties) if part]
     paragraphs += [f"✎ “{note}”" for note in season["notes"]]
     if not paragraphs and not asides:
         paragraphs = ["The log holds nothing worth a line."]
@@ -650,9 +777,15 @@ def reader_name(name):
     return _spelled(who, [who] if _cap(who) != who else [])
 
 
+def reader_words(words):
+    """Words holding names that need no more than their nickname tidied."""
+    return _spelled(words, [])
+
+
 def _page_of(season, life):
     return {"who": life["who"], "role": life["role"].lower() if life["role"] else "",
-            "beats": _life(season, life)}
+            "beats": [("", line) for line in [kin_line(life["kin"])] if line]
+                     + _life(season, life)}
 
 
 def lives(season):
@@ -667,6 +800,8 @@ def _lowered(season):
     told = season["lives"] + season["crowded_out"]
     names = {*season["died_at"], *(life["who"] for life in told),
              *(who for who, _n in season["masters"])}
+    names.update(plain(kin["name"]) for row in (*season["deaths"], *told)
+                 for kin in row["kin"])
     for row in (*season["beats"], *season["moods"]):
         names.update(row.get(key) for key in ("who", "ghost"))
     for life in told:

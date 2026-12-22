@@ -1381,3 +1381,17 @@ nothing. With the mangled names it works: see `tests/luahost.py`.
 
 Loading another save always reloads the map, so dates inside one file can be
 compared, and dates across files cannot, unless `parent_session` links them.
+
+## The game can be driven from outside, and lists saves that are not its own
+
+`dfhack-run` sends commands to a running game (`DFHACK_PORT` picks which), and
+the title screen can be clicked by script. But even a portable copy of DF lists
+the saves in `%APPDATA%/Bay 12 Games` too, whatever `APPDATA` is set to.
+`savegame_header[i].full_path` tells them apart: `tools/playtest.lua` drops
+the others from the list before it clicks. A copy also needs
+`steam_appid.txt`, or it may start the installed game instead.
+
+## A name out of the world's history carries an old job
+
+`getReadableName(historical_figure)` ends in the profession the history last
+noted, "Peasant" for a working stonecutter. Drop what follows the last comma.

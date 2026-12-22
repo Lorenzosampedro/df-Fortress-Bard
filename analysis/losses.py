@@ -80,6 +80,14 @@ def _end_of(ends, unit, race, last_kill):
                  and (not race or not end["race"] or end["race"] == race)), None)
 
 
+def name_of(unit, race, fallen, names, end=None):
+    """The name a killer died under, the last it was heard by, or the one the
+    world's history gives it. That last has no species, so it is added."""
+    name = (end and end["name"]) or names.get(unit)
+    slayer = next((death["slayer"] for death in reversed(fallen) if death["slayer"]), None)
+    return name if ", " in (name or "") or not slayer else f"{slayer}, {race}"
+
+
 def killers_of(run, names, ends):
     """Who did it, worst first: one row for each killer the log could tell apart.
 
@@ -95,7 +103,8 @@ def killers_of(run, names, ends):
         end = _end_of(ends, unit, race, fallen[-1]["tick"])
         rows.append({
             # The name it died under is the fullest: killing earns a creature names.
-            "unit_id": unit, "name": (end and end["name"]) or names.get(unit),
+            "unit_id": unit,
+            "name": name_of(unit, race, fallen, names, end),
             "race": race, "kills": len(fallen), "last_kill": fallen[-1]["tick"],
             "died": end and end["tick"], "slain_by": end["by"] if end else "",
             "fallen": fallen})
@@ -103,20 +112,48 @@ def killers_of(run, names, ends):
     return rows
 
 
+def _records(events):
+    """({victim: the world's record of the death}, {slayer: its unit id}).
+
+    The record knows its slayer as a historical figure and the body as a unit;
+    a death that has both says which is which."""
+    records, slayers = {}, {}
+    for _tick, _kind, payload in payloads(events, "death_record"):
+        if _present(payload.get("victim_hf")):
+            records[payload["victim_hf"]] = payload
+    for _tick, _kind, payload in payloads(events, "unit_death"):
+        record = records.get(payload.get("hist_figure_id"), {})
+        killer = payload.get("killer_unit_id")
+        if (_present(record.get("slayer_hf")) and _present(killer) and int(killer) >= 0
+                and text(record.get("slayer_race_name"))
+                == text(payload.get("killer_race_name"))):
+            slayers.setdefault(record["slayer_hf"], int(killer))
+    return records, slayers
+
+
 def build_losses(events):
     """{race, plurals, mixed, deaths, earlier, ends, names}, oldest death first.
 
     `deaths` are the fort's own: {tick, race, unit_id, name, cause,
-    killer_id, killer_race}. `ends` is how any unit at all met its end, unit -> [{tick,
+    killer_id, killer_race, slayer, weapon}; a killer the log knows only from
+    the world's history has a negative id. `ends` is how any unit at all met its end, unit -> [{tick,
     name, race, by}], for asking what became of a killer. `earlier` are the
     fort's own who died before the log began: {tick, name, year}, `tick` being
     when that came to light.
     """
     race, plurals, ours = _whose(events)
     deaths, earlier, ends = [], [], collections.defaultdict(list)
+    records, slayers = _records(events)
     for tick, _kind, payload in payloads(events, "unit_death"):
         killer = payload.get("killer_unit_id")
         killer = int(killer) if _present(killer) and int(killer) >= 0 else None
+        record = records.get(payload.get("hist_figure_id"), {})
+        killer_race = text(payload.get("killer_race_name"))
+        if _present(record.get("slayer_hf")):
+            # The world's word over the body's: it names one who left alive.
+            killer = slayers.get(record["slayer_hf"], -int(record["slayer_hf"]))
+            killer_race = text(record.get("slayer_race_name")) or killer_race
+        weapon = record.get("weapon") or payload.get("weapon")
         if _present(payload.get("unit_id")):
             ends[int(payload["unit_id"])].append({
                 "tick": tick, "name": text(payload.get("name")),
@@ -132,7 +169,9 @@ def build_losses(events):
                 "name": (text(payload.get("name"))
                          or text(payload.get("race_name")) or "somebody"),
                 "cause": text(payload.get("cause")), "killer_id": killer,
-                "killer_race": text(payload.get("killer_race_name"))})
+                "killer_race": killer_race,
+                "slayer": text(record.get("slayer_name")) or None,
+                "weapon": weapon if isinstance(weapon, dict) else None})
     return {"race": race, "plurals": plurals, "deaths": deaths, "ends": ends,
             "earlier": earlier,
             "mixed": any(death["race"] != race for death in deaths),

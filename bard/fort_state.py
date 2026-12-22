@@ -23,7 +23,7 @@ never disagree about how one object reads.
 """
 
 from bard import bestiary as bestiary_module
-from bard import crests, phrasing
+from bard import crests, notes, phrasing
 from bard.curate import (
     format_artifact_scene, format_commemoration, format_unit_death,
     improvement_clauses,
@@ -156,6 +156,12 @@ def ledger_line(death, season=None, stone_speaks=False):
     return " · ".join(parts) or "in this log"
 
 
+def grave_kin(grave):
+    """"Child of Vabôk Batôkåblel Nekik.", or "" when no tie is known."""
+    said = notes.reader_words(notes.kin_line(grave.get("kin")))
+    return said[:1].upper() + said[1:] + "." if said else ""
+
+
 def render_cemetery(cemetery):
     """The cemetery section, as lines.
 
@@ -215,6 +221,8 @@ def render_cemetery(cemetery):
         lines.append("    " + ledger_line(grave.get("death"),
                                            grave.get("death_season"),
                                            stone_speaks=bool(engraving)))
+        if grave_kin(grave):
+            lines.append("    " + grave_kin(grave))
 
     return lines
 

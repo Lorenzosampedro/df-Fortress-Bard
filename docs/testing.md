@@ -32,6 +32,9 @@ The suite covers the two places where a bug is invisible rather than loud:
   saves, quits and reloads forts and reads the files it leaves. It cannot
   prove the real game holds what the fake says; that is `VERIFY.md`. Skipped
   where DFHack is not installed (`DFHACK_HACK` points elsewhere).
+- **`tools/playtest.py`** — not a test in the suite but the real game, played
+  by script in a throwaway copy on a copy of a save, then graded. Run it when
+  the Lua changes or DFHack updates; six minutes and 1.4 GB of disk.
 - **`tests/test_lineage.py`** — which sittings are the fort's history, logs
   that have been compressed, and the playtest checks themselves.
 

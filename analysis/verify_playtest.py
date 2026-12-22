@@ -495,6 +495,10 @@ def _damage_census(rows):
     return census, bodies
 
 
+# Fewer deaths than this cannot show that a flag never varies.
+FEW_BODIES = 10
+
+
 def check_damage_discriminates(rows, ctx):
     """Does damaged_parts SEPARATE anything, or is it the same on every body?
 
@@ -538,6 +542,9 @@ def check_damage_discriminates(rows, ctx):
             "bug, add it to KNOWN_CONSTANT_FLAGS with the measurement"
         )
 
+    if not varying and bodies < FEW_BODIES:
+        return SKIP, (f"only {bodies} death(s), none with a wound to compare — "
+                      "fight something")
     if not varying:
         return FAIL, (
             f"{len(constant)} damage flag(s) across {bodies} deaths and not "
@@ -933,7 +940,11 @@ def check_slaughter_flag(rows, ctx):
     # civ_id, DF's "no civilization" sentinel), so an owned animal is one
     # the fort could have marked in the first place.
     candidates = [p for p in animals
-                  if p.get("civ_id") not in (-1, None) and p.get("was_killed")]
+                  if p.get("civ_id") not in (-1, None) and p.get("was_killed")
+                  # DF sets was_killed on the starved too. Butchery is a death
+                  # with no cause and no killer: 29 of 29 on the real fort.
+                  and p.get("cause") in (None, "SLAUGHTER")
+                  and not p.get("killer_race_name")]
     if not candidates:
         return SKIP, (f"{len(animals)} animal deaths, none of them fort "
                       "livestock killed on purpose — only wildlife/strays "
@@ -1306,7 +1317,7 @@ def check_death_records(rows, ctx):
     if not joined:
         # Somebody else's death at the site is no evidence against. Records
         # coming in while none of our own dead is among them is.
-        if any(p.get("is_citizen") for p in of_type(rows, "unit_death")):
+        if any(p.get("was_citizen") for p in of_type(rows, "unit_death")):
             return FAIL, (f"{len(records)} records and dead citizens, but no "
                           "record is of a death in this log")
         return SKIP, f"{len(records)} records, none of a death in this log"

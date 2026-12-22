@@ -266,8 +266,11 @@ Built in phases:
    name a link to its life, stone, work or beast, and back. Two more stations
    in the mountain. Deaths from before the log are no longer counted. See
    `IMPLEMENTED.md`.
-34. 🔶 Logger 18 (phases 36b, 39 and 40) — one file per sitting, signed into
+34. ✅ Logger 18 (phases 36b, 39 and 40) — one file per sitting, signed into
    the save, so unsaved play is never told; families, friends, dreams,
    memories, weapons, slayers, wealth and books captured; one broken field
-   costs one capture. Run in the tests, **not yet in the game**. See
+   costs one capture. Played by script in the real game. See
    `IMPLEMENTED.md` and `VERIFY.md`.
+35. ✅ Phase 41, who they were to each other — the notes, the lives and the stones
+   name spouses, parents, siblings and friends, and one hand's one weapon.
+   Python only; needs a logger 18 sitting. See `IMPLEMENTED.md`.

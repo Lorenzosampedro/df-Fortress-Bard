@@ -690,7 +690,7 @@ Still open from its sample, for a phase of their own if wanted:
 
 ---
 
-## Phases 36 to 40 — Audit of 2026-12-22 (all built; logger 18 waits for a playtest)
+## Phases 36 to 40 — Audit of 2026-12-22 (all built and checked)
 
 Measured on `logs/raw`, on DFHack source at 53.15-r2 and 53.18-r1, and on the
 saved Engraving in a browser. 785 tests pass; none of the faults below fails one.
@@ -721,14 +721,101 @@ the same name, id and world name, and overlapping saves that no census decides.
 
 ### Phase 38 — The Engraving's weakest chapter: SHIPPED 2026-12-22, see `IMPLEMENTED.md`.
 
-### Logger 18 — phases 36b, 39 and 40: BUILT 2026-12-22, waiting for a playtest
+### Logger 18 — phases 36b, 39 and 40: BUILT AND PLAYED BY SCRIPT 2026-12-22
 
-See `IMPLEMENTED.md`; what to do in the game is the first section of
-`VERIFY.md`. It also covers the Lua halves of phase 22 (places, not the 16x16
+See `IMPLEMENTED.md` and `VERIFY.md`. It also covers the Lua halves of phase 22 (places, not the 16x16
 blocks) and phase 32 (wealth, not its chart).
 
-### Next — tell what logger 18 captured (PROPOSED)
+### Phases 41 to 43 — Tell what logger 18 captured (PROPOSED 2026-12-22)
 
-Family, friends, dreams, memories, slayers, weapons and books, in the notes,
-on the stones and in the Engraving. Needs a real log first: nobody has seen
-what DF writes in these fields, and the sample sentences must come from it.
+Every name and number below is from the scripted playtest of Dangledmines.
+Three phases, reviewed one at a time. No Lua: all of it is already logged.
+
+### Phase 41 — Who they were to each other: SHIPPED 2026-12-22, see `IMPLEMENTED.md`.
+
+### Phase 42 — A dwarf's page
+
+**Question it answers:** who was this dwarf, before and besides the deaths?
+
+The Engraving has a page for a dwarf only when things happened to them. In the
+playtest, 36 of 60 have a change worth telling and 20 have kin in the fort. It gains
+what they wanted and what changed them, above the dated lines:
+
+```
+  VABÔK BATÔKÅBLEL NEKIK, militia commander
+
+  Widowed of Tun Erallål. Parent of Nish Tobulatír, killed in autumn 113.
+  Dreamed of creating a great work of art, and did.
+
+  What changed them
+    100   their spouse miscarried    cared for others far more afterwards
+    113   saw the dead decay         grew far more anxious
+
+    autumn 113   named a silver spear Udeshokang
+```
+
+```
+  NOMAL ÅBLELOKUN ESÄSTDUMED, spearmaster
+
+  Parent of Goden Ingishalåth, killed in winter 113.
+  Dreamed of mastering a skill, and did.
+
+  What changed them
+    113   saw the dead decay         grew far easier to shake
+    117   was gravely hurt           gloom troubled them far less afterwards
+```
+
+```
+  KÛBUK LOLOKIDOS, bone carver
+
+  Married to Îton Eraroddom.
+  Dreamed of creating a great work of art, and did.
+
+  What changed them
+    114   was jailed                 came to despise power
+```
+
+**Why so few memories.** 982 were read, and 172 are of a fine bedroom. DF marks
+the ones that changed a dwarf, with the trait before and after: 148. Of those, 73
+moved it by 30 or more. Rain and old clothes still make up about a third of
+these, so they are dropped by name. At most three a dwarf, largest first.
+
+This is the one place where cause may be told: DF itself stores the memory and
+the change as one record.
+
+**The rules**
+- A page exists for a dwarf with a dated life, a tie to somebody of the fort, or
+  a change worth telling. Not for all 60: an empty page is worse than none.
+- Links both ways: spouse to spouse, parent to the child's stone, the dead to
+  their killer in the Bestiary.
+- A trait or value without words of its own is left out and counted in a test,
+  never printed as `STRESS_VULNERABILITY`.
+- In the terminal, a life in the notes gains the family line and nothing else.
+
+**Refuses to say:** when a dream came true, unless two readings differ. Whose
+body they saw: the log holds a number whose meaning is not confirmed. That
+an unfulfilled dream failed, while the dwarf lives.
+
+### Phase 43 — Wealth, and books
+
+**Wealth has a picture that can never appear.** `bard/reckoning.py` waits for a
+field named `value`; logger 18 writes `total`. With the name put right, the
+Engraving's Data chapter opens on:
+
+```
+  The fort is worth 1,200,868 now
+  At its richest, 1,203,737, in 119
+```
+
+The terminal gets the chart agreed as phase 32: total or per dwarf, parts ticked.
+It must stay hidden until there are enough days to draw a line.
+
+**Books wait for a book.** None was written in the playtest, so there is no real
+line to copy. Planned words, INVENTED: "Kûbuk Lolokidos wrote a poem, The Copper
+Rain." The sample is agreed again when the first one is logged.
+
+### Considered and left out
+
+- **A family tree chapter.** Most parents never lived in the fort, so it would be
+  mostly stubs. Worth another look once phase 42's links exist.
+- **Every memory on the page.** That is the log again, which phase 37 removed.

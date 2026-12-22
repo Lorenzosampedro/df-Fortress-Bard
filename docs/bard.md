@@ -295,6 +295,10 @@ On the first fort swept it joined **39 of 57 graves**, all 39 cross-checking
 by name — mostly through the `historical_figure.unit_id` bridge, since those
 dwarves died long before `hist_figure_id` was ever logged.
 
+Under a stone, the closest ties the log knows: "Child of Vabôk Batôkåblel
+Nekik, the militia commander." They come from the lives logger 18 writes, so a
+fort never played with it shows none. The liner notes tell the same ties.
+
 **The Bestiary.** The creatures of renown, deadliest to the fort first:
 
 ```

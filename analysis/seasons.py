@@ -16,8 +16,10 @@ import re
 
 from .beasts import build_bestiary, own_name
 from .chronicle import build_chronicle, plain
-from .ingest import TICKS_PER_YEAR, classify_arrival
-from .losses import build_losses, payloads, text
+from .ingest import TICKS_PER_YEAR, _records_of, classify_arrival
+from .kin import READS, build_kin
+from .kin import of as kin_of
+from .losses import build_losses, name_of, payloads, text
 from .schema import _present
 
 TICKS_PER_DAY = 1200
@@ -137,7 +139,7 @@ def _before_the_log(events):
             and tick % TICKS_PER_YEAR > 28 * TICKS_PER_DAY}
 
 
-def _one_of_each(deaths, speech, kills, found):
+def _one_of_each(deaths, speech, kills, found, kin):
     """The fort's dead, each with what they did and said before it."""
     rows = []
     for death in deaths:
@@ -145,10 +147,13 @@ def _one_of_each(deaths, speech, kills, found):
         slain = [kill for kill in kills.get(death["unit_id"], ())
                  if quarter(kill["tick"]) == quarter(death["tick"])
                  and kill["tick"] <= death["tick"]]
+        figure = kin["dead"].get((death["unit_id"], death["name"]))
         rows.append({
             "tick": death["tick"], "who": name, "role": _role(death["name"]),
             "unit_id": death["unit_id"], "cause": death["cause"],
             "killer_id": death["killer_id"], "killer_race": death["killer_race"],
+            "slayer": death["slayer"], "weapon": death["weapon"],
+            "hf": figure, "kin": kin_of(kin, figure, death["tick"]),
             "found": found.get(name) if not death["cause"]
                      or death["cause"] == "unknown" else None,
             "killed": collections.Counter(k["race"] for k in slain).most_common(),
@@ -308,8 +313,9 @@ def build_seasons(events):
                 "unit_id": payload.get("unit_id"), "name": text(payload.get("name"))})
 
     late = _before_the_log(events)
+    kin = build_kin(_records_of(events, *READS))
     deaths = _one_of_each([d for d in losses["deaths"] if d["unit_id"] not in late],
-                          speech, kills, found)
+                          speech, kills, found, kin)
     learned = collections.defaultdict(list)
     for death in losses["deaths"]:
         if death["unit_id"] in late:
@@ -348,7 +354,14 @@ def build_seasons(events):
                 {"kind": "killed", "slain": tally.most_common(),
                  "tick": max(k["tick"] for k in mine if quarter(k["tick"]) == q)}
                 for q, tally in by_season.items()]
-    homes, crowded = _homes(_lives(beats, deaths, moods, kills_of, shared))
+    lives = _lives(beats, deaths, moods, kills_of, shared)
+    # A life is joined on its name, so its kin only when one figure has it.
+    figures = collections.defaultdict(set)
+    for who, name in kin["names"].items():
+        figures[plain(name)].add(who)
+    for who, life in lives.items():
+        life["kin"] = kin_of(kin, *figures[who]) if len(figures[who]) == 1 else []
+    homes, crowded = _homes(lives)
     died_at = {death["who"]: death["tick"] for death in deaths}
 
     counts = collections.defaultdict(collections.Counter)
@@ -420,7 +433,8 @@ def _killers(deaths, names, ends):
                     if e["race"] == race and e["tick"] >= last - 28 * TICKS_PER_DAY),
                    None)
         rows.append({"unit_id": unit, "race": race, "kills": n,
-                     "name": (end and end["name"]) or names.get(unit),
+                     "name": name_of(unit, race, [
+                         d for d in deaths if d["killer_id"] == unit], names, end),
                      "died": end and end["tick"], "by": end["by"] if end else ""})
     return rows
 

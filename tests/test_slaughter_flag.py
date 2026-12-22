@@ -32,7 +32,8 @@ from analysis import verify_playtest as verify
 PHASE9 = {"phase8": True, "phase9": True, "phase10": True, "clean_utf8": True}
 
 
-def _animal(civ_id=-1, marked=False, was_killed=True, race="wild boar"):
+def _animal(civ_id=-1, marked=False, was_killed=True, race="wild boar",
+            **more):
     """One animal unit_death. Defaults to the exact shape that caused the
     false FAIL: wildlife, unmarked, killed by someone."""
     return {
@@ -40,7 +41,7 @@ def _animal(civ_id=-1, marked=False, was_killed=True, race="wild boar"):
         "payload": {
             "unit_id": 1, "is_animal": True, "race_name": race,
             "civ_id": civ_id, "marked_for_slaughter": marked,
-            "was_killed": was_killed,
+            "was_killed": was_killed, **more,
         },
     }
 
@@ -102,4 +103,15 @@ def test_both_forms_of_no_civilization_count_as_wildlife(civ_id):
     Neither is a fort animal, and treating a missing field as ownership is
     how the old NaN-truthiness class of bug gets in (GOTCHAS)."""
     status, _ = verify.check_slaughter_flag([_animal(civ_id=civ_id)], PHASE9)
+    assert status == verify.SKIP
+
+
+@pytest.mark.parametrize("how", [{"cause": "HUNGER"},
+                                 {"killer_race_name": "olm man"}])
+def test_livestock_that_died_of_something_else_is_no_evidence(how):
+    """`was_killed` is set on a starved llama too. All 29 butchered animals on
+    the real fort have no cause and no killer; that is what butchery looks
+    like, and only that can show the flag being cleared."""
+    status, _ = verify.check_slaughter_flag(
+        [_animal(civ_id=265, was_killed=True, **how)], PHASE9)
     assert status == verify.SKIP

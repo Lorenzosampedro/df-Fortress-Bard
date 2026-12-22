@@ -932,8 +932,9 @@ function carve(g, high) { const kind = KINDS[g.kind], base = g.office ? 9 : 4, t
     carving(words, cp) { if (!words) return ['-- ---- --','---- ---','-- --- ---','----- --','--- ----','-- ----'].map((l, i) => [l, tall * .62 - i * 4.6, 'worn']);
       const n = kind.sign.length, top = tall - kind.crown + n * 2 - 2; return [...kind.sign.map((l, i) => [l, top - 2 * i, 'gold']), ...g.rows.map((l, i) => [l, tall - kind.crown - 5 - i * 2 / cp, 'bone'])]; } }; }
 let tomb = null;
+const kinOf = g => { const p = make('p', 'body'); p.append(linked(g.kin || '', '')); return g.kin ? p : ''; };
 function stand(g, spin = true) { const t = carve(g, KINDS[g.kind].crown + 8 + g.rows.length * 2), place = P.graves.find(p => p.id === g.id); tomb = g;
-  const box = $('tomb'); box.replaceChildren(turntable(t, `The stone of ${g.name}.`, Math.ceil((t.tall + 20) / 2), spin), make('h3', '', g.name), make('p', 'dates', `${g.born ?? '?'} – ${g.died ?? '?'}`), make('div', 'unseen', g.stone.join('. ')), make('p', 'aside', g.ledger), refs('grave', D.graves.indexOf(g), g.q));
+  const box = $('tomb'); box.replaceChildren(turntable(t, `The stone of ${g.name}.`, Math.ceil((t.tall + 20) / 2), spin), make('h3', '', g.name), make('p', 'dates', `${g.born ?? '?'} – ${g.died ?? '?'}`), make('div', 'unseen', g.stone.join('. ')), kinOf(g), make('p', 'aside', g.ledger), refs('grave', D.graves.indexOf(g), g.q));
   if (place) { const b = make('button', 'link', 'Find on the map'); b.onclick = () => { until = P.quarters - 1; go('map'); cam.pitch = .8; frame(place.at[2] - 3, place.at[2] + 3, 5, place.at); }; box.append(b); }
   box.append(make('small', '', HINT)); box.scrollTop = 0; press($('yard'), g); }
 const yard = keep => shelf($('yard'), D.graves.filter(keep), () => tomb, g => carve(g, 44), g => [g.name.split(/ ["`]|, /)[0], `${g.born ?? '?'} – ${g.died ?? '?'}`], stand);

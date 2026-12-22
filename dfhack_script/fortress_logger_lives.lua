@@ -20,6 +20,10 @@ end
 
 -- {hf, name, race_name} of a historical figure; {hf} alone if DF forgot it.
 --
+-- Without the ", Profession" DFHack ends the name with: the one in the history
+-- is as old as the figure's last entry there. In play a stonecutter of years'
+-- standing came out as "Peasant".
+--
 -- dfhack.units.getReadableName accepts a historical_figure as well as a unit:
 -- memorial_payload in fortress-logger.lua already relies on that in play.
 function figure(hf_id)
@@ -32,7 +36,8 @@ function figure(hf_id)
     end
     return {
         hf = hf_id,
-        name = name_or_nil(dfhack.units.getReadableName(hf)),
+        name = name_or_nil((dfhack.units.getReadableName(hf)
+                            :gsub(', [^,]*$', ''))),
         race_name = common.race_name_of(hf.race),
     }
 end

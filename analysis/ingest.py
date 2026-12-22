@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import lineage, schema
+from . import kin, lineage, schema
 from .logfiles import find_named, log_stem, open_log, session_files
 
 # Fortress mode is a fixed 403,200 ticks/year. `tick` alone resets every
@@ -1308,7 +1308,8 @@ def build_cemetery(events):
 
     # Slabs are the cemetery itself; deaths supply what each one commemorates
     # and arrivals supply the fort's race. Nothing else here is read.
-    rows = _records_of(events, "memorial_slab", "unit_death", "unit_arrival")
+    rows = _records_of(events, "memorial_slab", "unit_death", "unit_arrival",
+                       "citizen_life", "citizen_census")
 
     # Newest row per building: the most recent sighting of that slab.
     latest = {}
@@ -1356,6 +1357,7 @@ def build_cemetery(events):
 
     fort_race = max(fort_races, key=fort_races.get) if fort_races else None
 
+    family = kin.build_kin([row for row in rows if row["event_type"] in kin.READS])
     graves, unjoined, remembered, doubled = [], 0, set(), 0
     for row in latest.values():
         payload = row["payload"]
@@ -1384,6 +1386,8 @@ def build_cemetery(events):
             "died_year": payload.get("topic_died_year"),
             "born_year": payload.get("topic_born_year"),
             "description": payload.get("description"),
+            # Who they were to others the log has met; see analysis/kin.py.
+            "kin": kin.of(family, payload.get("topic_hf_id")),
             "death": record["payload"] if record else None,
             # Only of a death logged in the year it happened: a late report's
             # season is when the body was found.

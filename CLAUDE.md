@@ -49,6 +49,8 @@ DFHack-based Dwarf Fortress session journal logger. Captures broad fort events
 - **Lua changes can be run here, but not verified.** `tests/test_lua_runs.py`
   runs the scripts in DFHack's own `lua53.dll` against a fake game, which
   proves they parse and flow, not that DF's structs hold what the fake says.
+  `python tools/playtest.py` does prove it: the real game, scripted, on copies.
+  Run it before asking Lorenzo to check anything in-game by hand.
   When a change touches the Lua, add it to those tests, its check to
   `VERIFY.md` and a matching
   assertion to `analysis/verify_playtest.py` in the same pass. A phase that
@@ -161,7 +163,8 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   before `race_name` was logged inline).
   The whole folder is installed into a DFHack install's script path
   (symlinked, copied, or registered in `script-paths.txt` — see README).
-- `tools/` — `compress_logs.py`, the only thing that may replace a log.
+- `tools/` — `compress_logs.py`, the only thing that may replace a log, and
+  `playtest.py` + `playtest.lua`, which play the real game in a copy.
 - `logs/raw/` — one `.jsonl` (or `.jsonl.gz`) per sitting; gitignored except `.gitkeep`.
 - `README.md` — the GitHub landing page: pitch, sample output, quickstart,
   and a map of `docs/`. Deliberately short. The detail it used to hold now
@@ -190,7 +193,8 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   which sittings are true (`lineage.py`), finding and opening logs
   (`logfiles.py`), DFHack updates (`check_dfhack.py`),
   who killed whom (`nemesis.py`), what each season held (`seasons.py`), whose dead they are (`losses.py`, shared by
-  both), and notebooks.
+  both), who they were to each
+  other (`kin.py`), and notebooks.
   Presentation-agnostic.
 - `tests/` — pytest suite (`pytest` from the repo root). Covers the bugs
   that fail silently rather than loudly: `split_sessions`' every-event-

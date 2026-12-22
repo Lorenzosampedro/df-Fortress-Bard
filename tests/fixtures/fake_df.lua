@@ -52,7 +52,7 @@ local function language(name) return {text = name} end
 
 function figure(id, name, unit_id)
     local hf = struct({
-        id = id, name = language(name), race = 0, unit_id = unit_id or -1,
+        id = id, name = language(name), profession = 'Peasant', race = 0, unit_id = unit_id or -1,
         histfig_links = vec(), info = struct({
             relationships = struct{hf_visual = vec()}}, {'relationships'}),
     }, {'info'})
@@ -88,7 +88,7 @@ function dwarf(id, name)
     local reports = {}
     for slot = 0, 2 do reports[slot] = vec() end
     local unit = struct{
-        id = id, name = language(name), race = 0, caste = 0, civ_id = 255,
+        id = id, name = language(name), profession = 'Weaver', race = 0, caste = 0, civ_id = 255,
         birth_year = 50, birth_time = 0, hist_figure_id = 9000 + id,
         citizen = true, animal = false, pos = {id, 20, 30},
         flags1 = struct{merchant = false, diplomat = false},
@@ -117,6 +117,8 @@ function die(unit)
     for i, other in plain_ipairs(rawget(world.active, 'items')) do
         if other == unit then table.remove(rawget(world.active, 'items'), i) break end
     end
+    -- By the time DFHack reports a death, isCitizen() already says no.
+    unit.citizen = false
     main_events.onUnitDeath.fortress_logger(unit.id)
 end
 
@@ -222,7 +224,8 @@ dfhack = {
         ReadCurrentTick = function() return world.tick end},
     units = {
         getCitizens = citizens,
-        getReadableName = function(unit) return unit.name.text end,
+        getReadableName = function(unit)
+            return unit.name.text .. ', ' .. unit.profession end,
         getPosition = function(unit) return table.unpack(unit.pos) end,
         isCitizen = function(unit) return unit.citizen end,
         isAnimal = function(unit) return unit.animal end,
