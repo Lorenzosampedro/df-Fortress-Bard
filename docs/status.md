@@ -252,3 +252,22 @@ Built in phases:
    told in scenes: every death a particle that becomes each finding in turn,
    the crises, the creatures, where dwarves die, what was made. Also fixed:
    the Map, which had stopped drawing in phase 33. See `IMPLEMENTED.md`.
+30. ✅ Phase 35, the world — through the gate, the Engraving opens on the
+   fort's mountain full screen, travelled hall by hall on rails, each hall a
+   card and a step into its chapter. See `IMPLEMENTED.md`.
+31. ✅ Phase 36a, one fort, one history — forts are told apart by world, id and
+   name, two saves of one fort no longer share fighters or swallow each
+   other's events, and a death a later census disproves is not mourned. Python
+   only; the logger's half (36b) is proposed. See `IMPLEMENTED.md`.
+32. ✅ Phase 37, liner notes that are notes — a page is a season with one lead
+   story and the lives that run through it; `d` shows every event instead.
+   Python only. See `IMPLEMENTED.md`.
+33. ✅ Phase 38, the Engraving's notes — pages of seasons and of lives, every
+   name a link to its life, stone, work or beast, and back. Two more stations
+   in the mountain. Deaths from before the log are no longer counted. See
+   `IMPLEMENTED.md`.
+34. 🔶 Logger 18 (phases 36b, 39 and 40) — one file per sitting, signed into
+   the save, so unsaved play is never told; families, friends, dreams,
+   memories, weapons, slayers, wealth and books captured; one broken field
+   costs one capture. Run in the tests, **not yet in the game**. See
+   `IMPLEMENTED.md` and `VERIFY.md`.

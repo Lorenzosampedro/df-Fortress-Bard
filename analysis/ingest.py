@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import schema
+from . import lineage, schema
+from .logfiles import find_named, log_stem, open_log, session_files
 
 # Fortress mode is a fixed 403,200 ticks/year. `tick` alone resets every
 # year, so comparing durations across a year boundary needs this. See
@@ -27,41 +28,126 @@ def _find_session_files(path):
     Accepts a single file, a directory (every session log in it), or an
     explicit list. The list form is what makes a fort loadable as one
     timeline when its history is spread across several files -- see
-    list_log_sources, which produces exactly that list.
+    list_log_sources, which produces exactly that list -- or one of its
+    sources whole, which is the only form that can name ONE fort out of a
+    file holding two.
     """
+    if isinstance(path, dict):
+        path = path["files"]
     if isinstance(path, (list, tuple, set)):
         return sorted(Path(p) for p in path)
     path = Path(path)
     if path.is_dir():
-        return sorted(path.glob("session_*.jsonl"))
+        return session_files(path)
     return [path]
 
 
 def _dump_search_root(path):
     """Where to look for creature-raws dumps, for any accepted path form."""
+    if isinstance(path, dict):
+        path = path["files"]
     if isinstance(path, (list, tuple, set)):
         files = sorted(Path(p) for p in path)
         return files[0] if len(files) == 1 else (files[0].parent if files else Path("."))
     return Path(path)
 
 
-def _fort_key(identity, session_file):
-    """The value that decides which fort a session file belongs to.
+def _stamp_of(payload):
+    """Who a `session_started` says it is: (world, entity id, fort name, uid).
 
-    Prefers the fortress entity id, which is stable across saves and unique
-    within a world. Falls back through the names, and finally to the file
-    itself: logs written before fort identity was recorded carry an empty
-    `session_started` payload and genuinely cannot be attributed to a fort,
-    so each stays its own source rather than being guessed into a group.
+    None when it says nothing, as logs did before fort identity was recorded.
+    All three are needed. The entity id is unique within a world, but two
+    embarks from copies of one world are dealt the same id, and two worlds
+    can deal it to forts of the same name.
+
+    The uid settles even two forts alike in all three. The logger keeps it in
+    the save since version 18; older logs have None.
     """
-    world = identity.get("world_name")
-    if identity.get("fort_entity_id") is not None:
-        return f"fort:{world}/{identity['fort_entity_id']}"
-    if identity.get("fort_name"):
-        return f"fort:{world}/{identity['fort_name']}"
-    if world:
-        return f"world:{world}"
-    return f"file:{Path(session_file).stem}"
+    if not isinstance(payload, dict):
+        return None
+    stamp = tuple(payload.get(field) or None if field != "fort_entity_id"
+                  else payload.get(field)
+                  for field in ("world_name", "fort_entity_id", "fort_name",
+                                "fort_uid"))
+    return None if not any(part is not None for part in stamp) else stamp
+
+
+def _same_forts(identities):
+    """{stamp: the stamp of the fort it means}, for stamps that differ but agree.
+
+    One fort signs itself three ways. Older scripts wrote the GROUP's name
+    where the fort's belongs, which newer ones record as `group_name`; and a
+    session logged at world load has no name yet. Each is matched to the one
+    fort it can be, and left as its own when there are several: splicing two
+    forts together is far worse than listing one twice.
+
+    A uid outranks all of that, and an older log joins the one uid that has
+    its name, world and id.
+    """
+    signed = _signed_forts(identities)
+    sharing = {}
+    for stamp, fort in signed.items():
+        sharing.setdefault(stamp[:3], set()).add(fort)
+    signed.update({stamp: next(iter(sharing[stamp[:3]])) for stamp in identities
+                   if stamp[3] is None and len(sharing.get(stamp[:3], ())) == 1})
+
+    named = {}
+    grouped = {}
+    for stamp, identity in identities.items():
+        world, entity, name, _uid = stamp
+        if name is None:
+            continue
+        stamp = signed.get(stamp, stamp)
+        named.setdefault((world, entity), set()).add(stamp)
+        group = identity.get("group_name")
+        if group and group != name:
+            grouped.setdefault((world, entity, group, None), set()).add(stamp)
+
+    means = {stamp: next(iter(forts))
+             for stamp, forts in grouped.items() if len(forts) == 1}
+    resolved = {}
+    for stamp in identities:
+        world, entity, name, uid = stamp
+        if stamp in signed:
+            resolved[stamp] = signed[stamp]
+        elif name is None and uid is None:
+            forts = {means.get(fort, fort)
+                     for fort in named.get((world, entity), ())}
+            resolved[stamp] = next(iter(forts)) if len(forts) == 1 else stamp
+        else:
+            resolved[stamp] = means.get(stamp, stamp)
+    return resolved
+
+
+def _signed_forts(identities):
+    """{stamp: the stamp of its fort}, for the stamps that carry a uid.
+
+    One uid is one fort whatever else the stamp says. The reverse has one
+    hole: a first sitting that quits without saving takes its uid with it, and
+    the next one signs the same fort anew. Such a uid never reached a save, so
+    it cannot be a fort anybody went on playing, and it joins its namesake.
+    """
+    homes = {}
+    for stamp in sorted((s for s in identities if s[3]),
+                        key=lambda s: (s[2] is None, str(s))):
+        homes.setdefault(stamp[3], stamp)
+    alike = {}
+    for uid, stamp in homes.items():
+        alike.setdefault(stamp[:3], []).append(stamp)
+    for forts in alike.values():
+        kept = [s for s in forts if identities[s].get("_kept")]
+        if len(forts) > 1 and len(kept) <= 1:
+            home = kept[0] if kept else max(
+                forts, key=lambda s: identities[s].get("wall_time") or 0)
+            homes.update({stamp[3]: home for stamp in forts})
+    return {stamp: homes[stamp[3]] for stamp in identities if stamp[3]}
+
+
+def _fort_key(stamp):
+    """A fort's stamp as the one string a menu can compare."""
+    *names, uid = stamp
+    return "fort:" + "/".join(["" if part is None else str(part)
+                               for part in names] + ([uid] if uid else []))
 
 
 def _decode_log_line(raw):
@@ -92,11 +178,22 @@ def _decode_log_line(raw):
 _ENVELOPE_YEAR = re.compile(r'"year": ?(\d+)')
 
 
-def _scan_session_file(session_file):
-    """(identity, event_count, years) for one log, without parsing every line.
+# Lines that say the logger ran, not that anything happened.
+_MARKERS = ('"session_started"', '"session_ended"', '"world_saved"')
 
-    `years` is the (first, last) in-game year any line carries, or None. It
-    is read here because a fort's span used to be typed by hand into a label
+
+def _scan_session_file(session_file):
+    """{stamp: what this file holds of that fort}, without parsing every line.
+
+    Usually one entry. A file is named for the fort and its entity id, or for
+    the world while the fort has no name, so two forts can share one -- each
+    `session_started` says whose the lines after it are. Lines before the
+    first marker go with it.
+
+    Each entry has `identity`, `count`, `years` (the first and last in-game
+    year any line carries, or None), `told` (whether anything but markers was
+    logged) and `last` (whether the file ends on this fort). The years are
+    read here because a fort's span used to be typed by hand into a label
     ("years 113-116") and went on saying so while the log reached 119.
 
     A real log runs to tens of thousands of lines and this is called for
@@ -104,39 +201,55 @@ def _scan_session_file(session_file):
     actually decoded -- the rest are counted. The substring test is a cheap
     prefilter, not the decision: the JSON parse still confirms the type.
     """
-    identity = {}
-    count = 0
-    years = None
+    def nothing_yet():
+        return {"identity": {}, "count": 0, "years": None, "told": False}
+
+    parts = {}
+    part = nothing_yet()
+    stamp = None
     try:
-        with open(session_file, "rb") as handle:
+        with open_log(session_file) as handle:
             for raw_line in handle:
                 line = _decode_log_line(raw_line)
                 if not line.strip():
                     continue
-                count += 1
+                if '"session_started"' in line:
+                    try:
+                        envelope = json.loads(line)
+                    except ValueError:
+                        envelope = None
+                    if (isinstance(envelope, dict)
+                            and envelope.get("event_type") == "session_started"):
+                        payload = envelope.get("payload")
+                        stamp = _stamp_of(payload)
+                        # The first marker takes the lines above it.
+                        part = parts.setdefault(
+                            stamp, nothing_yet() if parts else part)
+                        if isinstance(payload, dict):
+                            # Last one wins: the most recent is the current truth.
+                            part["identity"].update(
+                                {k: v for k, v in payload.items()
+                                 if v not in (None, "")})
+                part["count"] += 1
+                # A save was made while this uid was in it, or before: either
+                # way the uid is in a save somebody can go on from.
+                if '"world_saved"' in line or '"parent_session"' in line:
+                    part["identity"]["_kept"] = True
+                if not part["told"]:
+                    part["told"] = not any(kind in line for kind in _MARKERS)
                 # The last match, because a payload may carry a "year" of its
                 # own and the envelope's is written after it.
                 found = _ENVELOPE_YEAR.findall(line)
                 if found:
                     year = int(found[-1])
-                    years = ((year, year) if years is None
-                             else (min(years[0], year), max(years[1], year)))
-                if '"session_started"' not in line:
-                    continue
-                try:
-                    envelope = json.loads(line)
-                except ValueError:
-                    continue
-                if envelope.get("event_type") != "session_started":
-                    continue
-                payload = envelope.get("payload")
-                if isinstance(payload, dict):
-                    # Last one wins: if a fort were somehow renamed mid-file,
-                    # the most recent identity is the current truth.
-                    identity.update({k: v for k, v in payload.items() if v not in (None, "")})
-    except OSError:
-        return {}, 0, None
-    return identity, count, years
+                    part["years"] = _widest(part["years"], (year, year))
+    except (OSError, EOFError):
+        return {}
+    if not parts and part["count"]:
+        parts[stamp] = part  # no marker at all
+    for held, entry in parts.items():
+        entry["last"] = held == stamp
+    return parts
 
 
 def _widest(a, b):
@@ -185,8 +298,8 @@ def _load_fort_groups(directory):
 
     groups = []
     for index, group in enumerate(payload.get("groups") or []):
-        files = [Path(directory) / name for name in group.get("files") or []]
-        files = [f for f in files if f.is_file()]
+        files = [find_named(directory, name) for name in group.get("files") or []]
+        files = [f for f in files if f is not None]
         if files:
             groups.append({
                 "label": group.get("label") or f"group {index + 1}",
@@ -206,74 +319,85 @@ def list_log_sources(path):
     different files). Sessions now record their fort identity, so the files
     can be reassembled regardless of what they're called.
 
-    Each source is a dict of `key`, `label`, `files`, `events`, `modified`.
-    `files` is a list, and every loader here already accepts one -- so a
-    grouped fort loads as a single timeline.
+    Each source is a dict of `key`, `label`, `files`, `events`, `modified`,
+    `years` and `stamps`. Hand the whole source to a loader: `files` alone
+    reads every fort in those files, and `stamps` ({file: the stamps in it
+    that are this fort}) is what tells two forts sharing one apart.
     """
     path = Path(path)
-    session_files = sorted(path.glob("session_*.jsonl")) if path.is_dir() else [path]
+    logs = session_files(path) if path.is_dir() else [path]
 
     # A manifest overrides identity-based grouping, because it's the only
     # thing that can speak for logs that carry no identity at all.
     manual_groups = _load_fort_groups(path if path.is_dir() else path.parent)
-    claimed = {f for group in manual_groups for f in group["files"]}
+    scans = {f: _scan_session_file(f)
+             for f in [*(f for group in manual_groups for f in group["files"]),
+                       *logs]}
+    same = _same_forts(_identities(scans.values()))
+
+    # Whose each file is by hand. A manifest names files, so it speaks for
+    # everything unsigned in them and for the fort each one begins with; a
+    # stranger that later came to share the file is still a stranger.
+    by_hand = {}
+    owned = {}
+    for index, group in enumerate(manual_groups):
+        for session_file in group["files"]:
+            by_hand[session_file] = f"manual:{index}"
+            first = next((s for s in scans[session_file] if s is not None), None)
+            if first is not None:
+                owned.setdefault(same[first], f"manual:{index}")
 
     sources = {}
+    for session_file, parts in scans.items():
+        forts = {same[stamp] for stamp in parts if stamp is not None}
+        for stamp, part in parts.items():
+            fort = same[stamp] if stamp is not None else (
+                next(iter(forts)) if len(forts) == 1 else None)
+            if fort is not None:
+                key = owned.get(fort) or _fort_key(fort)
+            else:
+                key = by_hand.get(session_file) or f"file:{log_stem(session_file)}"
+            named = stamp is not None and stamp[2] is not None
+            if not (part["told"] or named or session_file in by_hand):
+                continue  # markers only, no fort named: nothing to offer
+            source = sources.setdefault(key, {
+                "key": key, "identity": {}, "files": [], "stamps": {},
+                "events": 0, "modified": 0.0, "years": None, "last": False,
+                "label": None})
+            if session_file not in source["files"]:
+                source["files"].append(session_file)
+            source["stamps"].setdefault(session_file, set()).add(stamp)
+            source["events"] += part["count"]
+            source["years"] = _widest(source["years"], part["years"])
+            modified = session_file.stat().st_mtime
+            if modified >= source["modified"]:
+                source["last"] = part["last"] or (
+                    source["last"] and modified == source["modified"])
+                source["modified"] = modified
+            # A group's identity is the union of what its files knew.
+            source["identity"] = {**part["identity"], **source["identity"]}
+
     for index, group in enumerate(manual_groups):
-        events = 0
-        modified = 0.0
-        identity = {}
-        years = None
-        for session_file in group["files"]:
-            file_identity, count, file_years = _scan_session_file(session_file)
-            years = _widest(years, file_years)
-            events += count
-            modified = max(modified, session_file.stat().st_mtime)
-            identity = {**file_identity, **identity}
-        if events:
-            key = f"manual:{index}"
-            sources[key] = {
-                "key": key,
-                "identity": identity,
-                "files": list(group["files"]),
-                "events": events,
-                "modified": modified,
-                "years": years,
-                "label": group["label"],
-            }
-
-    for session_file in session_files:
-        if session_file in claimed:
-            continue
-        identity, count, years = _scan_session_file(session_file)
-        if count == 0:
-            continue  # empty or unreadable; nothing to offer
-        key = _fort_key(identity, session_file)
-        source = sources.get(key)
-        if source is None:
-            source = {
-                "key": key,
-                "identity": identity,
-                "files": [],
-                "events": 0,
-                "modified": 0.0,
-                "years": None,
-            }
-            sources[key] = source
-        source["files"].append(session_file)
-        source["events"] += count
-        source["years"] = _widest(source["years"], years)
-        source["modified"] = max(source["modified"], session_file.stat().st_mtime)
-        # A group's identity is the union of what its files knew.
-        source["identity"] = {**identity, **source["identity"]}
-
-    for source in sources.values():
         # A manifest label is a human's answer; never overwrite it.
-        source.setdefault("label", None)
-        if not source["label"]:
-            source["label"] = _fort_label(source)
+        if f"manual:{index}" in sources:
+            sources[f"manual:{index}"]["label"] = group["label"]
+    for source in sources.values():
+        source["label"] = source["label"] or _fort_label(source)
 
-    return sorted(sources.values(), key=lambda s: -s["modified"])
+    # Two forts in one file share its mtime; the one it ends on is the one
+    # being written.
+    return sorted(sources.values(),
+                  key=lambda s: (-s["modified"], not s["last"]))
+
+
+def _identities(scans):
+    """{stamp: identity} over several files' scans, unsigned parts left out."""
+    found = {}
+    for parts in scans:
+        for stamp, part in parts.items():
+            if stamp is not None:
+                found.setdefault(stamp, {}).update(part["identity"])
+    return found
 
 
 def _fort_label(source):
@@ -293,8 +417,7 @@ def _fort_label(source):
     if world:
         return str(world)
 
-    stems = [f.stem[len("session_"):] if f.stem.startswith("session_") else f.stem
-             for f in source["files"]]
+    stems = [log_stem(f).removeprefix("session_") for f in source["files"]]
     return ", ".join(stems)
 
 
@@ -322,8 +445,9 @@ def load_creature_names(path, form="name"):
     if path.is_dir():
         dumps = sorted(path.glob("creature_raws_*.json"))
     else:
-        dumps = [path.parent / f"creature_raws_{path.stem[len('session_'):]}.json"]
-        if not path.stem.startswith("session_") or not dumps[0].exists():
+        stem = log_stem(path)
+        dumps = [path.parent / f"creature_raws_{stem[len('session_'):]}.json"]
+        if not stem.startswith("session_") or not dumps[0].exists():
             # Fall back to any dump sitting beside the log. A single-fort
             # logs/raw is the common case and shouldn't need exact naming.
             dumps = sorted(path.parent.glob("creature_raws_*.json"))
@@ -433,30 +557,32 @@ def _drop_repeat_events(envelopes):
         # first in game time, and the real death from the branch that
         # survived would be dropped as its duplicate -- filtering to
         # canonical history would then lose the death entirely.
-        branch = envelope.get("_branch", BRANCH_KEPT)
+        #
+        # And by fort, for a load that spans several.
+        history = (envelope.get("_branch", BRANCH_KEPT), envelope.get("_fort"))
 
         if envelope.get("event_type") == "unit_death":
             unit_id = payload.get("unit_id")
             if unit_id is not None:
-                if (branch, unit_id) in seen_units:
+                # With the race, because a reload deals ids out again: one
+                # was a troglodyte in one save and a cook in the next.
+                death = (history, unit_id, payload.get("race"))
+                if death in seen_units:
                     continue
-                seen_units.add((branch, unit_id))
+                seen_units.add(death)
 
-        # Report-based events carry DF's own announcement id, which is
-        # unique per world -- so the same report_id twice is the same
-        # announcement recorded twice, never two things that happened.
-        #
-        # This turns up once a fort's logs are read together: files written
-        # under different save names overlap in time and re-record the same
-        # announcements. Measured on one stitched fort: 274 report ids
-        # appearing 2-3 times, 292 extra rows. Small, but it inflates the
-        # per-battle blow counts, which are the numbers the account leans on
-        # once individual strikes stop being quoted.
+        # Report-based events carry DF's own announcement id. It is unique
+        # within one playthrough only: two saves of a fort each go on
+        # counting from where they parted. So a repeat is the same id AND
+        # the same words -- on the real fort all 259 repeated ids said
+        # something different, and matching on the id alone threw away 277
+        # things that happened.
         report_id = payload.get("report_id")
         if report_id is not None:
-            if (branch, report_id) in seen_reports:
+            report = (history, report_id, payload.get("text"))
+            if report in seen_reports:
                 continue
-            seen_reports.add((branch, report_id))
+            seen_reports.add(report)
 
         kept.append(envelope)
     return kept
@@ -503,7 +629,11 @@ def _tag_branches(envelopes):
       that is certain. Across files it is not recoverable from the contents
       (only from filesystem timestamps, which is exactly the kind of silent
       inference this project has decided not to make). Cross-file overlap
-      is handled instead by de-duplicating on report_id/unit_id.
+      is handled instead by de-duplicating (_drop_repeat_events) and by
+      the census (_tag_undone_deaths).
+
+    Called with one fort's events from one file: another fort's earlier
+    start is not a rewind of this one.
 
     Once a rewind to tick T is seen, EVERY earlier-logged event at tick >= T
     is abandoned, including the part that was never replayed -- the branch
@@ -562,38 +692,217 @@ def _tag_saved(envelopes):
             envelope["_saved"] = index <= last_save
 
 
-def _read_envelopes(session_files, include_abandoned=False):
+def _tag_lineage(sittings):
+    """Let the saves' own signatures say what happened (analysis/lineage.py).
+
+    Does nothing for a fort no signed sitting belongs to. Whatever a parent
+    logged up to where its child began was saved by definition; a sitting with
+    no save yet is known not to have been, where an old log is only silent.
+
+    Mutates the envelopes in place, setting `_branch` and `_saved`.
+    """
+    lost = lineage.abandoned(sittings)
+    for envelope in lost:
+        envelope["_branch"] = BRANCH_ABANDONED
+    lost = {id(envelope) for envelope in lost}
+    parents = {(lineage.header_of(sitting) or {}).get("parent_session")
+               for sitting in sittings}
+    for sitting in sittings:
+        header = lineage.header_of(sitting)
+        if not header:
+            continue
+        for envelope in sitting:
+            if header["session_id"] in parents and id(envelope) not in lost:
+                envelope["_saved"] = True
+            elif envelope["_saved"] is None:
+                envelope["_saved"] = False
+
+
+def _tag_earlier_deaths(envelopes):
+    """Mark deaths from before the log began: `before_log` in the payload.
+
+    DFHack reports a body when it notices it, which can be years on, and DF's
+    own `death_year` still says when. Such a death happened to this fort but
+    not in this record, so no count of what the record saw may hold it.
+    Expects the envelopes oldest first.
+    """
+    began = next((e["year"] for e in envelopes if e.get("year")), None)
+    for envelope in envelopes:
+        payload = envelope.get("payload")
+        if envelope.get("event_type") != "unit_death" or not isinstance(payload, dict):
+            continue
+        year = payload.get("death_year")
+        if began and schema._present(year) and 0 < int(year) < began:
+            payload["before_log"] = True
+
+
+def _tag_undone_deaths(envelopes):
+    """Mark deaths that a different save of the fort never had.
+
+    _tag_branches sees a reload inside one file. When the saves were logged
+    to different files, the census is the witness: a citizen counted among
+    the living after "dying" died in a save the fort did not go on from. On
+    the real fort Id Mersethathel was mourned in winter 115 and appears in 93
+    later counts of the living.
+
+    Three things are required, because a wrong answer deletes a real death:
+    another file covers the moment of the death (so there WAS a second save),
+    a census in another file counts the id alive later, and no record gives
+    that id to somebody else -- ids are dealt out again after a reload.
+
+    Mutates the envelopes in place, setting `_branch`.
+    """
+    spans, counted, known, deaths = {}, {}, {}, []
+    for envelope in envelopes:
+        fort, file = envelope["_fort"], envelope["_source_file"]
+        tick = _envelope_tick(envelope)
+        first, last = spans.get((fort, file), (tick, tick))
+        spans[fort, file] = min(first, tick), max(last, tick)
+        if envelope["_branch"] == BRANCH_ABANDONED:
+            continue
+        payload = envelope.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        kind = envelope["event_type"]
+        if kind == "citizen_census":
+            for unit_id in payload.get("unit_ids") or []:
+                seen = counted.setdefault((fort, unit_id), {})
+                seen[file] = max(seen.get(file, tick), tick)
+        elif kind in ("unit_arrival", "unit_death"):
+            unit = (fort, payload.get("unit_id"))
+            known.setdefault(unit, set()).add(_creature_of(payload))
+            if kind == "unit_death":
+                deaths.append((envelope, unit, tick))
+
+    for envelope, unit, tick in deaths:
+        fort, file = envelope["_fort"], envelope["_source_file"]
+        alive_later = any(seen > tick for other, seen in
+                          counted.get(unit, {}).items() if other != file)
+        if (alive_later and len(known[unit]) == 1
+                and any(first <= tick <= last
+                        for (whose, other), (first, last) in spans.items()
+                        if whose == fort and other != file)):
+            envelope["_branch"] = BRANCH_ABANDONED
+
+
+def _creature_of(payload):
+    """(race, first name): the part of a unit that never changes. The rest
+    of a name gains nicknames, titles and "Ghostly" as it goes."""
+    words = (payload.get("name") or "").replace("Ghostly ", "").split()
+    return payload.get("race"), words[0].rstrip(",") if words else None
+
+
+# Far above any id DF has dealt, so files can never meet.
+_REPORT_ID_STRIDE = 10 ** 10
+
+
+def _separate_report_ids(envelopes):
+    """Give each file's reports, and what refers to them, ids of their own.
+
+    `report_attribution` names fighters by report id, and two saves of one
+    fort deal the same ids to different fights: 1,313 blows on the real fort
+    were credited to the fighters of both. A constant is added per file, so
+    neighbouring ids stay neighbours -- curate.py chains a blow to the line
+    before it. The first file keeps its numbers, as does a lone one.
+
+    Mutates the payloads in place.
+    """
+    numbering = {}
+    for envelope in envelopes:
+        payload = envelope.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        whose = (envelope["_source_file"], envelope["_fort"])
+        shift = numbering.setdefault(whose, len(numbering)) * _REPORT_ID_STRIDE
+        if not shift:
+            continue
+        if payload.get("report_id") is not None:
+            payload["report_id"] += shift
+        if payload.get("report_ids"):
+            payload["report_ids"] = [n + shift for n in payload["report_ids"]]
+
+
+def _read_envelopes(path, include_abandoned=False):
+    """Every event `path` covers, in game order, each tagged with its fort,
+    file, branch and whether it was saved. `path` is any form the loaders
+    take; only a source from list_log_sources narrows a shared file to one
+    fort."""
+    stamps = path.get("stamps") if isinstance(path, dict) else None
     envelopes = []
-    for file_path in session_files:
+    identities = {}
+    for file_path in _find_session_files(path):
         source = Path(file_path).name
+        wanted = stamps.get(file_path) if stamps else None
         from_this_file = []
+        stamp = None
+        begun = False
         # Opened as bytes so CP437-era names survive: see _decode_log_line.
         # This used to be errors="replace", which kept the file readable but
         # replaced the accented character in every affected dwarf's name
         # with U+FFFD before anything downstream ever saw it.
-        with open(file_path, "rb") as f:
+        with open_log(file_path) as f:
             for raw_line in f:
                 envelope = schema.parse_line(_decode_log_line(raw_line))
-                if envelope is not None:
-                    # Provenance. Once several files load as one fort, "which
-                    # file did this come from" stops being answerable, and it
-                    # is the first question every duplicate/gap investigation
-                    # needs -- it separates save-overlap duplicates from
-                    # DFHack's re-reported deaths, which look identical
-                    # otherwise.
-                    envelope["_source_file"] = source
-                    from_this_file.append(envelope)
+                if envelope is None:
+                    continue
+                if envelope["event_type"] == "session_started":
+                    stamp = _stamp_of(envelope["payload"])
+                    if stamp is not None:
+                        identities.setdefault(stamp, {}).update(
+                            envelope["payload"])
+                        if envelope["payload"].get("parent_session"):
+                            identities[stamp]["_kept"] = True
+                    if not begun:
+                        # Lines before the first marker go with it.
+                        for earlier in from_this_file:
+                            earlier["_fort"] = stamp
+                    begun = True
+                elif envelope["event_type"] == "world_saved" and stamp:
+                    identities[stamp]["_kept"] = True
+                # Provenance. Once several files load as one fort, "which
+                # file did this come from" stops being answerable, and it
+                # is the first question every duplicate/gap investigation
+                # needs -- it separates save-overlap duplicates from
+                # DFHack's re-reported deaths, which look identical
+                # otherwise.
+                envelope["_source_file"] = source
+                envelope["_fort"] = stamp
+                from_this_file.append(envelope)
+        envelopes.append([e for e in from_this_file
+                          if wanted is None or e["_fort"] in wanted])
+
+    # A source is one fort by definition. Otherwise the signatures decide,
+    # and what is unsigned goes with the only fort there is, if there is one.
+    same = _same_forts(identities)
+    forts = set(same.values())
+    only = next(iter(forts)) if len(forts) == 1 else None
+    sittings = {}
+    for from_this_file in envelopes:
+        by_fort = {}
+        for envelope in from_this_file:
+            stamp = envelope["_fort"]
+            envelope["_fort"] = (None if stamps else
+                                 only if stamp is None else same[stamp])
+            by_fort.setdefault(envelope["_fort"], []).append(envelope)
         # Both run before the sort, while file order still means process
         # order -- which is the only thing either of them can read.
-        _tag_branches(from_this_file)
-        _tag_saved(from_this_file)
-        envelopes.extend(from_this_file)
+        for one_fort in by_fort.values():
+            _tag_branches(one_fort)
+            _tag_saved(one_fort)
+        for fort, one_fort in by_fort.items():
+            sittings.setdefault(fort, []).append(one_fort)
+    for one_fort in sittings.values():
+        _tag_lineage(one_fort)
+    envelopes = [e for from_this_file in envelopes for e in from_this_file]
+    _tag_undone_deaths(envelopes)
 
     # Sort before de-duplicating: "the first death wins" has to mean first in
     # GAME time, not first in file order. Once several files are read as one
     # fort they arrive in filename order, which is unrelated to chronology.
     envelopes.sort(key=lambda e: (e.get("year", 0), e.get("tick", 0)))
     envelopes = _drop_repeat_events(envelopes)
+    _separate_report_ids(envelopes)
+    _tag_earlier_deaths(envelopes)
     if include_abandoned:
         return envelopes
     return [e for e in envelopes if e.get("_branch") != BRANCH_ABANDONED]
@@ -685,6 +994,8 @@ def _build_arrivals(unit_arrival_df):
 
 
 def _build_deaths(unit_death_df, arrivals_df):
+    if "before_log" in unit_death_df:
+        unit_death_df = unit_death_df[unit_death_df["before_log"].isna()]
     deaths = _add_absolute_tick(unit_death_df)
     if deaths.empty:
         deaths["duration"] = pd.Series(dtype="int64")
@@ -774,8 +1085,7 @@ def load_timeline(path, include_abandoned=False):
     deleted), which is what a "history the world does not remember" view
     would want.
     """
-    envelopes = _read_envelopes(_find_session_files(path),
-                                include_abandoned=include_abandoned)
+    envelopes = _read_envelopes(path, include_abandoned=include_abandoned)
     return _timeline_from(envelopes, load_creature_names(path),
                           load_creature_names(path, form="name_plural"))
 
@@ -992,7 +1302,7 @@ def build_cemetery(events):
     figure is exactly what the first playtest will say.
     """
     empty = {"graves": [], "as_of": None, "fort_race": None,
-             "race_deaths": 0, "remembered": 0, "unjoined": 0}
+             "race_deaths": 0, "remembered": 0, "doubled": 0, "unjoined": 0}
     if events is None or getattr(events, "empty", True):
         return empty
 
@@ -1033,7 +1343,7 @@ def build_cemetery(events):
             if schema._present(payload.get("unit_id")):
                 deaths_by_unit.setdefault(payload["unit_id"], record)
             race = payload.get("race_name")
-            if race:
+            if race and not payload.get("before_log"):
                 race_deaths[race] = race_deaths.get(race, 0) + 1
         elif row.get("event_type") == "unit_arrival" and payload.get("is_citizen"):
             # What race this fort is MADE of, read off the data rather than
@@ -1046,7 +1356,7 @@ def build_cemetery(events):
 
     fort_race = max(fort_races, key=fort_races.get) if fort_races else None
 
-    graves, unjoined, remembered = [], 0, 0
+    graves, unjoined, remembered, doubled = [], 0, set(), 0
     for row in latest.values():
         payload = row["payload"]
         record = None
@@ -1054,7 +1364,7 @@ def build_cemetery(events):
             record = deaths_by_hf.get(payload["topic_hf_id"])
         if record is None and schema._present(payload.get("topic_unit_id")):
             record = deaths_by_unit.get(payload["topic_unit_id"])
-        if record is None:
+        if record is None or record["payload"].get("before_log"):
             unjoined += 1
         elif fort_race and record["payload"].get("race_name") == fort_race:
             # Counted per RACE, not per join: the sentence this feeds says
@@ -1062,7 +1372,11 @@ def build_cemetery(events):
             # for a named forgotten beast or a beloved cat is a real grave
             # that does not belong in M. Counting all joins there would make
             # the two halves of one sentence measure different populations.
-            remembered += 1
+            # Per dwarf, not per stone: one real fort engraved two for the same
+            # medical dwarf, and counted that death as remembered twice.
+            whose = record["payload"].get("unit_id") or id(record)
+            doubled += whose in remembered
+            remembered.add(whose)
         graves.append({
             "building_id": payload.get("building_id"),
             "name": payload.get("topic_name"),
@@ -1071,7 +1385,10 @@ def build_cemetery(events):
             "born_year": payload.get("topic_born_year"),
             "description": payload.get("description"),
             "death": record["payload"] if record else None,
-            "death_season": record["season"] if record else None,
+            # Only of a death logged in the year it happened: a late report's
+            # season is when the body was found.
+            "death_season": (record["season"] if record and record["payload"].get(
+                "death_year") in (None, record["year"]) else None),
             "seen_year": row.get("year"),
             "seen_season": row.get("season"),
         })
@@ -1090,7 +1407,8 @@ def build_cemetery(events):
                   "tick": newest.get("absolute_tick")},
         "fort_race": fort_race,
         "race_deaths": race_deaths.get(fort_race, 0) if fort_race else 0,
-        "remembered": remembered,
+        "remembered": len(remembered),
+        "doubled": doubled,
         "unjoined": unjoined,
     }
 
@@ -2081,8 +2399,7 @@ def load_sessions(path, include_abandoned=False):
     by the `dump-creature-raws` DFHack command), any row missing `race_name`
     has it filled in from there -- see load_creature_names().
     """
-    session_files = _find_session_files(path)
-    envelopes = _read_envelopes(session_files, include_abandoned=include_abandoned)
+    envelopes = _read_envelopes(path, include_abandoned=include_abandoned)
     return _dataframes_from(envelopes, load_creature_names(path),
                             load_creature_names(path, form="name_plural"))
 
@@ -2130,8 +2447,7 @@ def load_fort(path, include_abandoned=False):
     because the timeline's name backfill mutates the payload dicts in place.
     See `_dataframes_from`.
     """
-    envelopes = _read_envelopes(_find_session_files(path),
-                                include_abandoned=include_abandoned)
+    envelopes = _read_envelopes(path, include_abandoned=include_abandoned)
     creature_names = load_creature_names(path)
     creature_plurals = load_creature_names(path, form="name_plural")
     dataframes = _dataframes_from(envelopes, creature_names, creature_plurals)

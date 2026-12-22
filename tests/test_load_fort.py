@@ -106,14 +106,13 @@ def test_load_fort_reads_each_file_once(log, monkeypatch):
     from analysis import ingest
 
     reads = []
-    real_open = open
+    real_open = ingest.open_log
 
-    def counting_open(path, *args, **kwargs):
-        if str(path).endswith(".jsonl"):
-            reads.append(str(path))
-        return real_open(path, *args, **kwargs)
+    def counting_open(path):
+        reads.append(str(path))
+        return real_open(path)
 
-    monkeypatch.setattr(ingest, "open", counting_open, raising=False)
+    monkeypatch.setattr(ingest, "open_log", counting_open)
     load_fort(log)
     assert reads.count(str(log)) == 1, (
         f"log parsed {reads.count(str(log))} times, expected 1")

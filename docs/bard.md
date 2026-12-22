@@ -9,6 +9,7 @@ happened. It never talks to the running game.
 ```bash
 python -m bard                    # newest log in logs/raw/
 python -m bard logs/raw/session_myfort.jsonl
+python -m bard --notes            # print the liner notes of every season
 python -m bard --text             # print the curated log, no UI
 python -m bard --text --prompt    # ...wrapped in the LLM prompt template
 python -m bard --text --unremembered   # include discarded playthroughs
@@ -39,7 +40,7 @@ finished playing costs nothing to keep watching.
 A row above the footer says what it is doing:
 
 ```
-● LIVE  following the latest sitting · 92,140 events · updated 3s ago
+● LIVE  following the latest season · 92,140 events · updated 3s ago
 ◐ LIVE  reading 118 new events…
 ⏸ paused · 118 new events · F to resume
 ⏸ paused · Boatmurdered is now being written · F F to follow it
@@ -54,9 +55,9 @@ no end marker, so silence is the only sign that nobody is playing. It is
 still following: the next line DF writes turns it back to `LIVE`.
 
 **It pauses the moment you go anywhere.** A refresh rebuilds the screen —
-it re-selects the newest sitting and re-draws every chart — so it is only
-allowed while you are *pinned to the live edge*: newest sitting selected,
-no series unticked. Select an older sitting or untick a race and the
+it re-selects the latest season and re-draws every chart — so it is only
+allowed while you are *pinned to the live edge*: latest season selected,
+no series unticked. Select an older season or untick a race and the
 refresh stops, counts what arrives, and waits. `f` resumes, and so does
 ticking every series back on. Nothing is lost meanwhile; the count in the
 bar is how much is waiting.
@@ -99,7 +100,8 @@ timeline, which is worse than leaving them apart. The years
 beside a fort's name are read from its log, so they never belong in the
 label. A missing or corrupt
 manifest is ignored rather than fatal, and files it doesn't mention are
-still listed on their own.
+still listed on their own, unless they are signed by the same fort.
+Two forts that share one file are listed as two.
 
 ## Crests
 
@@ -177,11 +179,11 @@ Each pane says what it is still waiting for, so the wait is legible:
   Reading 8 log files · 24.8 MB
 ```
 
-then, once the read lands and the sittings list fills in on the left:
+then, once the read lands and the seasons list fills in on the left:
 
 ```
-  ✓ 88,284 events · 28 sittings
-  Curating the latest sitting…
+  ✓ 88,284 events · 23 seasons
+  Writing up the latest season…
 ```
 
 The charts come last on purpose — they cost the most (mostly importing
@@ -189,9 +191,9 @@ The charts come last on purpose — they cost the most (mostly importing
 with `l`, or toggling `u`, reloads the same way, and starting a new load
 cancels one still in flight rather than letting the two race to paint.
 
-That event count is the whole log, while the list shows only the sittings
-worth reading: sittings holding nothing but their own start/end markers (a
-side effect of reloading the Lua script during development) are hidden, but
+That event count is the whole log, while the list shows only the seasons
+worth reading: seasons holding nothing but start/end markers (a side effect
+of reloading the Lua script during development) are hidden, but
 their events still count toward the fort-wide **Data** and **State of the
 fort** tabs.
 
@@ -429,20 +431,34 @@ one that survived. On the real Region4 logs that surfaces ten lines,
 including a clothier killed by an olm man in a timeline that no longer
 exists.
 
-- **Liner notes** — a curated, chronological account of the session you
-  pick from the sidebar. Curated, not a dump: a real session is ~90%
-  combat spam, so each fight collapses into a blow count, a roster of who
-  fought whom, and at most three quoted blows (the last one struck before
-  a death, ranked by how decisive the wound sounds — see "Reading a
-  battle" below), migrant waves become one line with a headcount, anonymous
-  casualties become one line per species ("7 rodent men died.") while
-  named units keep their own line, and DF's own announcement wording is
-  used verbatim wherever it exists. Press `c` to
-  copy it, `p` to copy it wrapped in a ready-made "dwarven bard" prompt for
-  whatever LLM you already use, or `s` to save both to `logs/bard/`, named
-  for the fort and the sitting (`Dangledmines_session-44_liner_notes.txt`).
-  A fight of one blow that killed nobody is a line, not a battle. Long lines
-  wrap under their own indentation on screen; copies keep one line per fact.
+- **Liner notes** — one page for each season you pick from the sidebar: what
+  the season was about, told as one story, then the lives that run through it,
+  then everything else in a closing paragraph.
+
+  ```
+  Oddom Tangathzuglar, planter
+    winter 116   slipped into depression
+    summer 117   “I've been injured badly. I will not lose hope.”
+                 bled to death, killed by the olm man Bumaludiz
+                 Worrypresent the Dreamy
+    winter 118   came back as a ghost, and possessed Aban Gusilolon
+    spring 119   possessed Id Mersethathel
+  ```
+
+  A life is told once, in the season that mattered most to it. The notes claim
+  the order things happened in and never why. Two dwarves with the same name
+  get no life, because DF's announcements do not say which one they mean.
+
+  Press `d` for **every event of the season**, and again to go back. This is
+  the full log: combat collapses into a blow count, a roster of who fought
+  whom and at most three quoted blows (see "Reading a battle" below), migrant
+  waves become one line, anonymous casualties one line per species, and DF's
+  own announcements are used word for word.
+
+  `c` copies the page on screen, `p` copies it wrapped in a ready-made "dwarven
+  bard" prompt for whatever LLM you already use, and `s` saves both to
+  `logs/bard/`, named for the fort and the season
+  (`Dangledmines_117-2-summer_liner_notes.txt`). Copies keep one line per fact.
 - **Data** — opens on **the Chronicle** (below), then survival curves per race and cause/victim breakdowns, drawn
   inside the terminal with `plotext`. Always fort-wide across every session
   in the log (survival statistics fitted to a single sitting are too thin
@@ -454,7 +470,7 @@ exists.
   so a new chart arrives as a new tab with no UI change. Each chart claims
   a minimum size rather than squashing to the pane, so `←`/`→` pan and
   `↑`/`↓` scroll when one is bigger than the terminal. Switching tabs moves
-  the keyboard focus with you — arrows pick sessions on the Liner notes tab
+  the keyboard focus with you — arrows pick seasons on the Liner notes tab
   and drive the chart on the Data tab.
 
   In the Engraving the Data chapter opens on **the Reckoning**: the fort told in
@@ -618,17 +634,33 @@ region. Over it are the fort's name, its world, its years and its biome. The
 words are drawn in the same character grid as the land. Two lights burn on a
 far ridge. Click, or press any key, and the bard turns toward them, the land
 gives way to the fort's gate between two carved dwarves, its name cut in the
-lintel, and the camera goes through the door into the Overview, or into the
+lintel, and the camera goes through the door into the world, or into the
 chapter the address names. It shows on every load, a reload too. Any key or
 click on the way skips to the end. The land is the region's kind of
 country, not the fort's terrain: the log holds no height map.
+
+**The world.** Through the door is the Overview's mountain, cut open, full
+screen. The camera stands at one *station* at a time: the gate, then each
+hall from the top down (where they lie, where they live, where they died,
+where the beasts are), then the whole of it. Scroll, ↑ ↓, the stations on
+the right, or a click on a hall travels: the camera pulls back, the picture
+goes coarse and the elevation counts down beside it, then it comes in sharp
+on the hall and a card says what is there. **Step inside** opens the
+chapter that hall belongs to: the Map framed on its levels, the Cemetery,
+the Bestiary, or the Data chapter's scenes. Enter takes that step; Esc or
+*Read it as pages* leaves for the chapters, and **The fort, travelled** at
+the top of the menu (or `w`) comes back. The stations are the halls the
+mountain already draws, so every fort has its own route; a fort whose log
+says nowhere gets the gate and the whole. The picture is about 112
+characters wide on any screen, bigger letters on a bigger one, so it costs
+the same everywhere.
 
 Six chapters, each on the key lit in its name:
 
 | Chapter | Holds |
 |---|---|
 | Overview | The fort as a mountain cut open, the ground, the living, the estate, and the dwarves lost each season; choosing a season opens its notes |
-| Liner notes | Every sitting, filtered by kind, with a search across all of them |
+| Liner notes | A page for each season and each life, with every name a link; every event of a season one click away, and a search across all of them |
 | Map | The fort in three dimensions, with its levels as a shaft beside it and a season slider |
 | Data | The Chronicle, Nemesis, and the six charts |
 | Cemetery | Every slab as a stone you can turn, its epitaph carved on the face |

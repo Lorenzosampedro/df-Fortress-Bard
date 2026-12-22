@@ -158,7 +158,7 @@ def _walk(tmp_path, *keys, more=()):
                     "marked": chronicle.view.marked, "q": chronicle.view.q,
                     "chronicle": chronicle.render().plain,
                     "seasons": app.query_one("#fort-map", FortMap).view.seasons,
-                    "sitting": app.query_one("#sessions", ListView).index}
+                    "season": app.query_one("#sessions", ListView).index}
     return asyncio.run(run())
 
 
@@ -182,7 +182,7 @@ def test_m_and_g_lead_to_where_and_when_it_killed(tmp_path):
     at = _walk(tmp_path, "m")
     assert (at["state"], at["seasons"]) == ("tab-map", (2, 2))
     at = _walk(tmp_path, "g")
-    assert (at["pane"], at["sitting"]) == ("tab-notes", 0)
+    assert (at["pane"], at["season"]) == ("tab-notes", 2)
 
 
 def test_b_opens_the_bestiary_only_for_a_creature_that_is_in_it(tmp_path):

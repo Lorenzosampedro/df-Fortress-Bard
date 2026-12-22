@@ -77,7 +77,7 @@ def _dotted(node):
 def _mode_of(call, position):
     """The `mode` argument of an open() call: (given, value).
 
-    `position` differs between the two spellings and getting it wrong is
+    `position` differs between the spellings and getting it wrong is
     silent: builtin `open(file, mode)` puts it second, while the bound
     `path.open(mode)` puts it first, so reading args[1] for both misses
     every `path.open("wb")` in the tree. Found by the discrimination test
@@ -104,7 +104,11 @@ def _write_reason(call):
         name = func.attr
 
     if name == "open":
-        given, mode = _mode_of(call, 1 if isinstance(func, ast.Name) else 0)
+        # `gzip.open(file, mode)` is a function like the builtin, not a method
+        # of the thing being opened.
+        takes_path = (isinstance(func, ast.Name)
+                      or _dotted(func.value) == "gzip")
+        given, mode = _mode_of(call, 1 if takes_path else 0)
         if not given:
             return None  # defaults to "r"
         if mode is None:
@@ -178,6 +182,18 @@ def test_the_allowlist_holds_nothing_stale():
             "drop it from ALLOWED rather than leaving the exemption open")
 
 
+def test_neither_package_reaches_for_the_tools():
+    """tools/compress_logs.py replaces logs on purpose, when the player types
+    its name. Imported from the app it would be a write path after all."""
+    for relative, path in _modules():
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names = ([alias.name for alias in node.names]
+                     if isinstance(node, ast.Import)
+                     else [node.module or ""] if isinstance(node, ast.ImportFrom)
+                     else [])
+            assert not any(name.split(".")[0] == "tools" for name in names), relative
+
+
 # The discrimination tests. A check that has only ever passed is not
 # evidence (CLAUDE.md), and this one can't be broken on purpose in the tree
 # without committing something that could damage a log, so it is broken
@@ -188,6 +204,8 @@ def test_the_allowlist_holds_nothing_stale():
     'open(path, "w", encoding="utf-8")',
     'open(path, mode)',
     'path.open("wb")',
+    'gzip.open(path, "wb")',
+    'gzip.open(path, mode)',
     'Path(target).write_text(body)',
     'path.unlink()',
     'os.remove(path)',
@@ -204,6 +222,7 @@ def test_the_check_catches_a_write(line):
     'open(session_file, "rb")',
     'open(manifest, "r", encoding="utf-8")',
     'open(path)',
+    'gzip.open(path, "rb")',
     'frame.rename(columns={"a": "b"})',
     'text.replace("a", "b")',
     'listing.clear()',

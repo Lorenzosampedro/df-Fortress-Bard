@@ -174,7 +174,7 @@ function fort_identity()
     return identity
 end
 
--- The filename stem for a fort's log. Falls through progressively weaker
+-- The part of a log's filename that names the fort. Falls through progressively weaker
 -- identifiers so a log always gets written, even outside a normal fortress
 -- (no fortress_entity before embark, no world name in odd states).
 -- os.time() is the last resort only: it's unique but tells you nothing and
@@ -191,6 +191,42 @@ function fort_log_key(identity)
         return sanitize_for_filename(base) .. '_' .. tostring(identity.fort_entity_id)
     end
     return sanitize_for_filename(base)
+end
+
+-- Where a fort remembers, inside its own save, who it is and which sitting
+-- last played it. A save copied, renamed or reloaded carries this with it,
+-- which no file name and no entity id does.
+RECORD_KEY = 'fortress-logger'
+
+-- Sixteen hex digits nobody else has: the clock and a random number.
+-- Source: Lua API.rst:845 dfhack.random.new(), :858 rng:random([limit]).
+function new_id()
+    local rng = dfhack.random.new()
+    return ('%08x%08x'):format(os.time() & 0xffffffff,
+                               math.floor(rng:random(0x7fffffff)))
+end
+
+-- Read which sitting this save came from, and sign it with the new one.
+--
+-- Returns fort_uid, the parent sitting's id (nil the first time a fort is
+-- logged) and whether the signature was really kept. The data lives in memory
+-- and DFHack writes it in the same update that a save is asked for
+-- (library/Core.cpp:1536-1541), so a sitting that quits without saving leaves
+-- the old signature on disk, which is what makes the unsaved part provable.
+--
+-- Source: Lua API.rst:740 getSiteData(key), :757 saveSiteData(key, data).
+-- Saving raises when no site is loaded (LuaApi.cpp:321).
+function sign_save(session_id)
+    local record = try(function()
+        return dfhack.persistent.getSiteData(RECORD_KEY)
+    end) or {}
+    local fort_uid = record.fort_uid or new_id()
+    local kept = try(function()
+        dfhack.persistent.saveSiteData(RECORD_KEY,
+            {fort_uid = fort_uid, session_id = session_id})
+        return dfhack.persistent.getSiteData(RECORD_KEY).session_id == session_id
+    end) or false
+    return fort_uid, record.session_id, kept
 end
 
 -- A creature raw id -> its readable name. Moved here from

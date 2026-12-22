@@ -104,14 +104,16 @@ def killers_of(run, names, ends):
 
 
 def build_losses(events):
-    """{race, plurals, mixed, deaths, ends, names}, oldest death first.
+    """{race, plurals, mixed, deaths, earlier, ends, names}, oldest death first.
 
-    `deaths` are the fort's own: {tick, race, name, cause, killer_id,
-    killer_race}. `ends` is how any unit at all met its end, unit -> [{tick,
-    name, race, by}], for asking what became of a killer.
+    `deaths` are the fort's own: {tick, race, unit_id, name, cause,
+    killer_id, killer_race}. `ends` is how any unit at all met its end, unit -> [{tick,
+    name, race, by}], for asking what became of a killer. `earlier` are the
+    fort's own who died before the log began: {tick, name, year}, `tick` being
+    when that came to light.
     """
     race, plurals, ours = _whose(events)
-    deaths, ends = [], collections.defaultdict(list)
+    deaths, earlier, ends = [], [], collections.defaultdict(list)
     for tick, _kind, payload in payloads(events, "unit_death"):
         killer = payload.get("killer_unit_id")
         killer = int(killer) if _present(killer) and int(killer) >= 0 else None
@@ -120,13 +122,18 @@ def build_losses(events):
                 "tick": tick, "name": text(payload.get("name")),
                 "race": text(payload.get("race_name")),
                 "by": text(payload.get("killer_race_name"))})
-        if ours(payload):
+        if ours(payload) and payload.get("before_log"):
+            earlier.append({"tick": tick, "name": text(payload.get("name")),
+                            "year": int(payload["death_year"])})
+        elif ours(payload):
             deaths.append({
                 "tick": tick, "race": text(payload.get("race_name")),
+                "unit_id": payload.get("unit_id"),
                 "name": (text(payload.get("name"))
                          or text(payload.get("race_name")) or "somebody"),
                 "cause": text(payload.get("cause")), "killer_id": killer,
                 "killer_race": text(payload.get("killer_race_name"))})
     return {"race": race, "plurals": plurals, "deaths": deaths, "ends": ends,
+            "earlier": earlier,
             "mixed": any(death["race"] != race for death in deaths),
             "names": build_unit_names(events)}

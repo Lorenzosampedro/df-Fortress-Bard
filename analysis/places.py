@@ -140,6 +140,8 @@ def build_places(events, attribution=None, depths=None):
         units.setdefault(payload.get("unit_id"), payload)
         if row["event_type"] != "unit_death":
             continue
+        if payload.get("before_log"):
+            continue
         tick = int(row["year"]) * TICKS_PER_YEAR + int(row["tick"])
         dwarf = payload.get("race_name") == "dwarf"
         at, how = _place_of(payload, tick, reports, ticks, by_unit)

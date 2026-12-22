@@ -40,6 +40,7 @@ section[hidden] { display:none }
 .say { color:var(--lit); margin-top:14px; text-wrap:balance }
 .aside { color:var(--dim) }
 .tools { display:flex; flex-wrap:wrap; gap:6px 18px; margin:18px 0; align-items:center }
+.tools[hidden] { display:none }
 .tick { color:var(--dim); white-space:nowrap }
 .tick[aria-pressed=true] { color:var(--ink) }
 .tick:hover { color:var(--lit) }
@@ -73,16 +74,32 @@ input[type=search]::placeholder { color:var(--dim) }
 #yearplot .first small { color:var(--lit) }
 
 /* liner notes */
-#notes { display:grid; grid-template-columns:250px minmax(0,1fr); padding:0; max-width:none; height:100% }
+#notes { display:grid; grid-template-columns:306px minmax(0,1fr); padding:0; max-width:none; height:100% }
 #notes[hidden] { display:none }
-#sittings { overflow:auto; border-right:1px solid var(--seam); padding:14px 0; scrollbar-color:var(--seam) transparent }
-#sittings button { display:grid; grid-template-columns:34px 1fr; width:100%; padding:2px 12px; font-size:13px; color:var(--dim) }
-#sittings button:hover { color:var(--lit) }
-#sittings button[aria-current=true] { background:#2a2118; color:var(--gold) }
+#contents { overflow:auto; border-right:1px solid var(--seam); padding:18px 0 30px; scrollbar-color:var(--seam) transparent; font-size:13px }
+#contents h3 { color:var(--gold); padding:0 14px; margin:18px 0 4px } #contents h3:first-child { margin-top:0 }
+#contents h4 { margin:8px 0 0; padding:0 14px; font-weight:400; color:var(--lit) }
+#contents button { display:grid; grid-template-columns:7ch minmax(0,1fr); gap:0 8px; width:100%; padding:2px 14px 2px 22px; color:var(--ink) }
+#contents button.life { display:block } #contents button span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#contents small { font-size:inherit; color:var(--dim) }
+#contents button:hover { color:var(--lit); background:var(--stone) }
+#contents button[aria-current=true] { background:#2a2118; color:var(--gold) } #contents button[aria-current=true] small { color:inherit }
 #page { overflow:auto; padding:26px 34px 80px; scrollbar-color:var(--seam) transparent }
 #account { max-width:84ch }
-#account .head { display:grid; grid-template-columns:auto 1fr; gap:20px; align-items:start; margin:6px 0 4px }
+#account .head { display:grid; grid-template-columns:auto 1fr; gap:22px; align-items:center; margin:6px 0 22px }
+#account .head h2 { color:var(--lit); font-size:22px; line-height:1.25 } #account .head p { color:var(--gold) }
+.prose { max-width:70ch; margin:0 0 16px; line-height:1.65; text-wrap:pretty } .prose.rest { color:#a5a095 }
+.name { cursor:pointer; color:var(--lit); border-bottom:1px dotted var(--c,var(--dim)) } .name:hover { color:var(--c,var(--gold)); border-bottom-style:solid }
+.name.work { --c:var(--gold) } .name.beast,.name.foe { --c:var(--beast) } .name.grave { --c:var(--grave) } .name.life { --c:var(--key) }
+.lived { margin:22px 0; padding-left:20px; border-left:1px solid var(--ochre); max-width:74ch } .lived h3 { margin:0 0 6px!important; color:var(--lit)!important }
+.lived dl { display:grid; grid-template-columns:12ch minmax(0,1fr); gap:3px 14px; margin:0 } .lived dt { color:var(--dim) } .lived dd { margin:0 }
+.lived dt .name { color:inherit; --c:var(--seam) } .lived dt .name:hover { color:var(--gold) }
+.lived.whole { border:0; padding:0; font-size:15px } .lived.whole dl { gap:9px 18px }
+#account .yard { grid-template-columns:repeat(auto-fill,minmax(132px,1fr)); margin-top:8px }
+#account .links { display:flex; flex-wrap:wrap; gap:4px 20px; margin:6px 0 }
+.refs { font-size:13px; margin-top:12px; color:var(--dim); text-wrap:pretty }
 #account h3 { color:var(--gold); margin:26px 0 8px }
+@media (max-width:560px) { .lived dl { grid-template-columns:1fr } .lived dd { margin:0 0 6px 14px } }
 .entry { display:grid; grid-template-columns:22px 1fr; margin:0 0 7px }
 .entry.cont { margin-top:-5px; color:var(--dim) }
 .entry i { font-style:normal; color:var(--c) }
@@ -168,10 +185,30 @@ mark { background:var(--gold); color:#1a1206 }
   nav { flex-direction:row; position:sticky; top:0; z-index:5; border:0; border-bottom:1px solid var(--seam) } nav .crest,nav footer { display:none }
   nav button { width:auto; padding:9px 12px; white-space:nowrap } nav button[aria-current=page]::before { content:none }
   section,#page { padding:20px 16px 50px } #notes,#map { display:block; height:auto } #cemetery,#museum,#bestiary { display:flex; flex-direction:column-reverse; height:auto; padding:0 } #notes[hidden],#map[hidden],#cemetery[hidden],#museum[hidden],#bestiary[hidden] { display:none } .plinth { border:0; border-bottom:1px solid var(--seam) } .field { padding:20px 16px 50px }
-  #sittings { max-height:170px; border:0; border-bottom:1px solid var(--seam) } #stage { height:62vh } #levels { max-height:340px }
+  #contents { max-height:220px; border:0; border-bottom:1px solid var(--seam) } #stage { height:62vh } #levels { max-height:340px }
   .peak { display:block } #depths { display:grid; gap:10px; margin-top:12px } #depths button,#depths p { position:static; transform:none }
   #shaft { border:0; border-top:1px solid var(--seam) } #stage .aside { display:none }
 }
+/* the world: the mountain full screen, travelled hall by hall. Under the threshold, so the gate fades into it */
+#world { position:fixed; inset:0; z-index:25; background:var(--black); overflow:hidden }
+body:has(#world:not([hidden])) { overflow:hidden }
+#worldsheet { position:absolute; inset:0; display:block; cursor:pointer }
+#worldcard { position:absolute; left:clamp(16px,5vw,64px); bottom:clamp(20px,9vh,90px); max-width:min(380px,80vw); padding:18px 20px 16px; background:rgba(7,7,10,.8); border-left:2px solid var(--gold); opacity:0; transform:translateY(10px); transition:opacity .5s, transform .5s }
+#worldcard.on { opacity:1; transform:none }
+#worldcard small { display:block; color:var(--dim); letter-spacing:.14em; text-transform:uppercase; font-size:11px }
+#worldcard h3 { margin:6px 0 10px; color:var(--lit); font-size:20px; font-weight:600 }
+#worldcard p { margin:4px 0; color:var(--ink) }
+#worldcard button { display:block; margin-top:12px; color:var(--key); text-align:left }
+#worldrail { position:absolute; right:18px; top:50%; transform:translateY(-50%); list-style:none; margin:0; padding:0; display:grid; gap:6px; text-align:right }
+#worldrail button { color:var(--dim); background:rgba(7,7,10,.72); font-size:11px; padding:2px 8px; border-right:2px solid var(--c, #333) }
+#worldrail .death { --c:#6b2a22 } #worldrail .grave { --c:#2c6a5a } #worldrail .beast { --c:#4a3a8a }
+#worldrail [aria-current] { color:var(--lit); --c:var(--gold) }
+#worldlevel { position:absolute; left:clamp(16px,5vw,64px); top:clamp(40px,8vh,80px); margin:0; color:var(--lit); font-size:clamp(28px,5vw,56px); font-weight:600; text-shadow:0 0 18px #000 }
+#worldlevel small { display:block; font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim); font-weight:400 }
+#worldhint { position:absolute; left:50%; top:14px; transform:translateX(-50%); margin:0; color:var(--dim); font-size:11px; white-space:nowrap }
+#worldout { position:absolute; right:18px; top:12px; color:var(--dim); font-size:12px }
+@media (max-width:860px) { #worldhint { display:none } #worldrail { right:8px } }
+
 /* the threshold: the land flown over, the name, a torch; then the gate */
 #threshold { position:fixed; inset:0; z-index:30; background:var(--black); cursor:pointer; overflow:hidden; transition:opacity .7s ease }
 body:has(#threshold:not([hidden])) { overflow:hidden }
@@ -202,9 +239,9 @@ body:has(#threshold:not([hidden])) { overflow:hidden }
   </section>
 
   <section id="notes" hidden>
-    <div id="sittings" role="list" aria-label="Sittings"></div>
+    <div id="contents" role="group" aria-label="Seasons and lives"></div>
     <div id="page">
-      <div class="tools"><input type="search" id="search" placeholder="Search every sitting" aria-label="Search every sitting"><span id="families" class="tools" style="margin:0"></span></div>
+      <div class="tools"><input type="search" id="search" placeholder="Search every season" aria-label="Search every season"><span id="families" class="tools" style="margin:0"></span></div>
       <div id="account"></div>
     </div>
   </section>
@@ -248,6 +285,14 @@ body:has(#threshold:not([hidden])) { overflow:hidden }
   </section>
 </main>
 <div id="tip" role="status"></div>
+<div id="world" hidden role="region" aria-label="The fort, travelled hall by hall">
+  <canvas id="worldsheet" role="img" aria-label="The fort as a mountain cut open, seen from the hall the card names."></canvas>
+  <p id="worldlevel" aria-hidden="true"></p>
+  <p id="worldhint">scroll, or ↑ ↓, to travel · Esc for the pages</p>
+  <button class="link" id="worldout">Read it as pages ✕</button>
+  <ol id="worldrail" aria-label="The halls, from the top down"></ol>
+  <div id="worldcard" aria-live="polite"></div>
+</div>
 <div id="threshold" hidden>
   <canvas id="land" aria-hidden="true"></canvas>
   <canvas id="gate" aria-hidden="true"></canvas>
@@ -309,11 +354,11 @@ document.querySelector('nav').append(make('pre', 'crest', D.crests.fort.join('\n
   const b = make('button'), at = name.toLowerCase().indexOf(key); b.append(name.slice(0, at), make('b', '', name[at]), name.slice(at + 1)); b.setAttribute('aria-label', name); b.setAttribute('aria-keyshortcuts', key); b.dataset.id = id; b.onclick = () => go(id); return b; }),
   make('footer', '', `${D.described}. ${fmt(D.events)} events, read by the Bard.`));
 function go(id) { if (location.hash !== '#' + id) history.pushState(null, '', '#' + id); show(id); }
-function show(id) { if (!CHAPTERS.some(c => c[0] === id)) id = 'overview'; current = id; tip();
+function show(id) { const [chapter, leaf] = id.split(':'); id = CHAPTERS.some(c => c[0] === chapter) ? chapter : 'overview'; if (leaf) open_(leaf); current = id; tip();
   for (const [c] of CHAPTERS) $(c).hidden = c !== id;
   for (const b of document.querySelectorAll('nav button')) b.toggleAttribute('aria-current', b.dataset.id === id), b.dataset.id === id && b.setAttribute('aria-current', 'page');
   document.title = `${CHAPTERS.find(c => c[0] === id)[1]} — ${D.fort}`; shown[id]?.(); }
-addEventListener('popstate', () => show(location.hash.slice(1)));
+addEventListener('popstate', () => { if (location.hash === '#world') World.open(true); else { World.close(); show(location.hash.slice(1)); } });
 addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey || e.target.type === 'search') return; const c = CHAPTERS.find(c => c[2] === e.key); if (c) go(c[0]); });
 
 /* ---------- overview ---------- */
@@ -329,33 +374,82 @@ for (const [name, lines] of [['The ground', D.ground], ['The living', D.living],
     b.append(make('span', '', Array(Math.ceil(dwarf / per)).fill('X').join('\n')), make('small', '', q % 4 ? '·' : year));
     const said = `${SEASONS[q % 4]} ${year}`; b.setAttribute('aria-label', `${said}: ${dwarf} dwarves, ${other} others died`);
     b.onpointermove = e => tip(e, [said, `${dwarf} dwarves and ${other} others died`]); b.onpointerleave = () => tip();
-    b.onclick = e => { if (!tell(q)) tip(e, [said, 'No sitting tells of it.']); };
+    b.onclick = e => { if (!tell(q)) tip(e, [said, 'The notes have nothing from it.']); };
     $('yearplot').append(b); }); }
 
-/* ---------- liner notes ---------- */
-// A season can span sittings: open the one that tells most of its deaths.
-function tell(q) { const season = SEASONS[q % 4], year = P.years[0] + (q >> 2), told = D.notes.map(s => { const own = s.entries.filter(x => x[0] === season && x[1] === year); return own.length + 1e4 * own.filter(x => x[2] === 'death').length; }), n = told.indexOf(Math.max(...told));
-  if (!told[n]) return false; sitting = n; $('search').value = ''; go('notes'); account(`${season} ${year}`); return true; }
+/* ---------- liner notes ----------
+   A page is a season or a life, and has an address of its own: #notes:s457 is
+   a season by its quarter, #notes:l3 a life by its place. Python wrote every
+   sentence; this only sets them, and turns the names in them into links. */
 const FAMILY = { battle:['Battles', C.ochre], death:['Deaths', C.death], work:['Works', C.gold], mood:['Moods', '#c681d6'], people:['Arrivals', C.beast], hall:['Everything else', C.ink] };
 const GLYPH = { battle:'⚔', death:'X', work:'✦', mood:'~', people:'☺', hall:'·' };
-let sitting = D.notes.length - 1; const families = new Set(Object.keys(FAMILY));
-D.notes.forEach((s, n) => { const b = make('button'); b.append(make('span', '', s.number ?? '··'), make('span', '', s.span)); b.onclick = () => { sitting = n; $('search').value = ''; account(); }; $('sittings').append(b); });
+const titled = n => `${n.season} ${n.year}`, raised = t => t[0].toUpperCase() + t.slice(1), byTitle = new Map(D.notes.map(n => [titled(n), n])), byQ = new Map(D.notes.map(n => [n.q, n]));
+let leaf = D.notes.length ? 's' + D.notes.at(-1).q : '', detail = false; const families = new Set(Object.keys(FAMILY));
+function open_(to) { if (to[0] === 's' ? byQ.has(+to.slice(1)) : D.lives[+to.slice(1)]) { leaf = to; $('search').value = ''; } }
+function turn(to) { const at = '#notes:' + to; if (location.hash !== at) history.pushState(null, '', at); World.close(); show('notes:' + to); }
+// The season `q` counts from the first year of the map; the notes count from year 0.
+function tell(q) { const n = byQ.get(q + P.years[0] * 4); if (n) turn('s' + n.q); return !!n; }
+
+const NAMES = new Map(); for (const [name, kind, n] of D.names) NAMES.set(name, [...(NAMES.get(name) || []), { kind, n }]);
+const NAMED = NAMES.size ? new RegExp(`(?<!\\p{L})(?:${[...NAMES.keys()].map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?!\\p{L})`, 'gu') : /(?!)/g;
+const FOLLOW = { life:n => turn('l' + n), grave:n => { go('cemetery'); stand(D.graves[n]); }, work:n => { go('museum'); exhibit(D.works[n]); }, beast:n => { go('bestiary'); face(D.beasts[n]); },
+  foe:n => { hunted = D.nemesis.rows[n]; go('data'); [...$('charts').children].find(b => b.textContent.endsWith('Nemesis')).click(); setTimeout(() => $('foes').querySelector('[aria-expanded=true]')?.scrollIntoView({ block:'center' }), 60); } };
+const SAYS = { life:'Read this life', grave:'See the stone', work:'See it in the Museum', beast:'See it in the Bestiary', foe:'See whom it killed' };
+function link(text, kind, fn, title) { const a = make('span', 'name ' + kind, text); a.tabIndex = 0; a.setAttribute('role', 'link'); if (title) a.title = title; a.onclick = fn; a.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); fn(); } }; return a; }
+function linked(text, but) { const box = document.createDocumentFragment(); let at = 0;
+  for (const m of text.matchAll(NAMED)) { if (m[0] === but) continue; const to = NAMES.get(m[0])[0]; box.append(text.slice(at, m.index), link(m[0], to.kind, () => FOLLOW[to.kind](to.n), SAYS[to.kind])); at = m.index + m[0].length; }
+  box.append(text.slice(at)); return box; }
+// Everything with a shape that these sentences name, each once.
+const SOLID = { grave:n => ({ name:D.graves[n].name, build:() => carve(D.graves[n], 44), says:[D.graves[n].name.split(/ ["`]|, /)[0], 'the stone'] }), work:n => ({ name:D.works[n].name, build:() => mount(D.works[n], false), says:[D.works[n].title, D.works[n].noun.toLowerCase() || 'work'] }), beast:n => ({ name:D.beasts[n].name, build:() => pedestal(D.beasts[n], false), says:[D.beasts[n].title, D.beasts[n].species] }) };
+function named(texts) { const seen = new Map(); for (const t of texts) for (const [m] of t.matchAll(NAMED)) for (const to of NAMES.get(m)) if (SOLID[to.kind]) seen.set(to.kind + to.n, { ...SOLID[to.kind](to.n), go:() => FOLLOW[to.kind](to.n) }); return [...seen.values()]; }
+function display(box, texts, most = 10) { const things = named(texts).slice(0, most); if (!things.length) return; const yard = make('div', 'yard'); box.append(make('h3', 'rule', 'Named here'), yard); shelf(yard, things, () => null, t => t.build(), t => t.says, t => t.go()); for (const b of yard.children) b.removeAttribute('aria-pressed'); }
+const inLife = l => l.beats.map(b => b[1]), inSeason = n => [...n.paragraphs, n.aside];
+// Where the notes name a thing: its own life, the seasons, the lives of others.
+function refs(kind, n, q) { const own = [...NAMES].filter(([, to]) => to.some(t => t.kind === kind && t.n === n)).map(([name]) => name), says = t => [...t.matchAll(NAMED)].some(([m]) => own.includes(m));
+  const life = D.lives.findIndex(l => own.includes(l.who)), out = life < 0 ? [] : [['the life of ' + D.lives[life].who, 'l' + life]];
+  for (const s of D.notes) if (inSeason(s).some(says) || s.q === q) out.push([titled(s), 's' + s.q]);
+  D.lives.forEach((l, i) => { if (i !== life && inLife(l).some(says)) out.push(['the life of ' + l.who, 'l' + i]); });
+  if (!out.length) return ''; const p = make('p', 'refs', 'In the notes: '); out.slice(0, 8).forEach(([t, to], i) => p.append(i ? ' · ' : '', link(t, to[0] === 'l' ? 'life' : 'work', () => turn(to)))); return p; }
+
+{ const box = $('contents'), row = (to, cls, ...kids) => { const b = make('button', cls); b.append(...kids); b.dataset.to = to; b.onclick = () => turn(to); return b; }; let year = null;
+  box.append(make('h3', '', 'Seasons'));
+  for (const n of D.notes) { if (n.year !== year) box.append(make('h4', '', year = n.year)); const b = row('s' + n.q, '', make('span', '', n.season), make('small', '', n.gist)); b.title = n.gist; box.append(b); }
+  if (D.lives.length) box.append(make('h3', '', 'Lives'), ...D.lives.map((l, i) => [l, i]).sort((a, b) => a[0].who.localeCompare(b[0].who)).map(([l, i]) => row('l' + i, 'life', l.who, make('small', '', l.role && `, ${l.role}`)))); }
 $('families').append(...Object.entries(FAMILY).map(([k, [label, colour]]) => tick(label, true, colour, b => { families.has(k) ? families.delete(k) : families.add(k); b.set(families.has(k)); account(); })));
 $('search').oninput = () => account();
 function marked(text, query) { const box = document.createDocumentFragment(); let at = 0; const low = text.toLowerCase();
   for (let i; query && (i = low.indexOf(query, at)) >= 0; at = i + query.length) box.append(text.slice(at, i), make('mark', '', text.slice(i, i + query.length)));
   box.append(text.slice(at)); return box; }
-function account(jump) { const query = $('search').value.trim().toLowerCase(), box = $('account'), from = query ? D.notes : [D.notes[sitting]]; box.replaceChildren(); let found = 0;
-  for (const s of from) { const keep = s.entries.filter(x => families.has(x[2]) && (!query || x[3].toLowerCase().includes(query))); if (query && !keep.length) continue;
-    const head = make('div', 'head'), words = make('div'); if (!query) head.append(letters(keep[0]?.[0][0] ?? s.span[0], 5, RUBRIC)); else head.append('');
-    words.append(make('p', 'say', `${s.number ? 'Session ' + s.number : 'An unmarked stretch'}, ${s.span}`), make('p', 'aside', s.tally)); words.firstChild.style.margin = 0; head.append(words); box.append(head);
-    let last = ''; for (const [season, year, family, text] of keep) { if (found > 400) break; const when = `${season} ${year}`;
-      if (when !== last) { const h = make('h3', '', `── ${season[0].toUpperCase() + season.slice(1)}, year ${year} ──`); box.append(h); if (jump === when) { jump = null; requestAnimationFrame(() => h.scrollIntoView()); } last = when; }
-      const cont = /^\s/.test(text), row = make('div', 'entry' + (cont ? ' cont' : '')); row.style.setProperty('--c', FAMILY[family][1]); const body = make('pre'); body.append(marked(text.trim().replace(/^[⚔✦⚑◆✧]\s*/u, ''), query));
-      row.append(make('i', '', cont ? '' : GLYPH[family]), body); box.append(row); found++; } }
-  if (!found) box.append(make('p', 'aside', query ? `Nothing in ${D.notes.length} sittings mentions “${query}” under the kinds ticked above.` : 'Nothing of the kinds ticked above happened in this sitting.'));
-  [...$('sittings').children].forEach((b, n) => b.setAttribute('aria-current', !query && n === sitting)); if (!jump) $('page').scrollTop = 0; }
-shown.notes = () => { account(); $('sittings').children[sitting]?.scrollIntoView({ block:'nearest' }); };
+function heading(box, word, title, under) { const head = make('div', 'head'), words = make('div'), first = word.normalize('NFD')[0].toUpperCase(); head.append(U[first] ? letters(first, 6, RUBRIC) : ''); words.append(make('h2', '', title)); if (under) words.append(make('p', '', under)); head.append(words); box.append(head); }
+function lived(l, i, whole) { const d = make('div', 'lived' + (whole ? ' whole' : '')), list = make('dl'); if (!whole) { const h = make('h3'); h.append(link(l.who, 'life', () => turn('l' + i), SAYS.life), l.role && `, ${l.role}`); d.append(h); }
+  for (const [when, said] of l.beats) { const dt = make('dt'), dd = make('dd'), n = byTitle.get(when); dt.append(n && 's' + n.q !== leaf ? link(when, '', () => turn('s' + n.q), 'Read this season') : when); dd.append(linked(said, l.who)); list.append(dt, dd); }
+  d.append(list); return d; }
+function events(box, n, query) { let last = 0; for (const [family, text] of n.entries) { if (!families.has(family) || query && !text.toLowerCase().includes(query)) continue; if (++last > 400) break;
+    const cont = /^\s/.test(text), row = make('div', 'entry' + (cont ? ' cont' : '')), body = make('pre'); row.style.setProperty('--c', FAMILY[family][1]); body.append(marked(text.trim().replace(/^[⚔✦⚑◆✧]\s*/u, ''), query)); row.append(make('i', '', cont ? '' : GLYPH[family]), body); box.append(row); }
+  return last; }
+function season(box, n) { const k = D.notes.indexOf(n), links = make('div', 'links'), to = (label, fn) => { const b = make('button', 'link', label); b.onclick = fn; links.append(b); }, q = n.q - P.years[0] * 4;
+  heading(box, n.season, raised(titled(n)), detail ? n.tally : n.gist);
+  if (detail) { if (!events(box, n, '')) box.append(make('p', 'aside', 'Nothing of the kinds ticked above happened in this season.')); }
+  else { for (const t of n.paragraphs) { const p = make('p', 'prose'); p.append(linked(t)); box.append(p); } for (const i of n.lives) box.append(lived(D.lives[i], i));
+    if (n.aside) { if (n.paragraphs.length) box.append(make('h3', 'rule', 'Also this season')); const p = make('p', 'prose rest'); p.append(linked(n.aside)); box.append(p); }
+    if (n.undone) box.append(make('p', 'aside', 'Some of this was undone by a later reload; the list of every event marks which.'));
+    display(box, [...n.lives.flatMap(i => [D.lives[i].who, ...inLife(D.lives[i])]), ...inSeason(n)]);
+    const others = D.lives.map((l, i) => [l, i]).filter(([l, i]) => !n.lives.includes(i) && l.beats.some(b => b[0] === titled(n)));
+    if (others.length) { const p = make('p', 'refs', 'Lives that pass through here: '); others.forEach(([l, i], j) => p.append(j ? ' · ' : '', link(l.who, 'life', () => turn('l' + i)))); box.append(p); } }
+  box.append(make('h3', 'rule', ''));
+  to(detail ? 'Back to the notes' : `Every event of ${titled(n)}`, () => { detail = !detail; account(); }); to('Show it on the map', () => only(q, q));
+  if (K) to('Find it on the Chronicle', () => { moment = { q, crisis:null }; go('data'); $('charts').children[0].click(); $('charts').scrollIntoView(); });
+  if (k) to(`← ${titled(D.notes[k - 1])}`, () => turn('s' + D.notes[k - 1].q)); if (D.notes[k + 1]) to(`${titled(D.notes[k + 1])} →`, () => turn('s' + D.notes[k + 1].q)); box.append(links); }
+function account() { const query = $('search').value.trim().toLowerCase(), box = $('account'); box.replaceChildren(); $('families').hidden = !query && !(detail && leaf[0] === 's');
+  if (query) { let found = 0; const lives = D.lives.map((l, i) => [l, i]).filter(([l]) => l.who.toLowerCase().includes(query));
+    if (lives.length) { const p = make('p', 'prose', 'Lives: '); lives.forEach(([l, i], j) => p.append(j ? ' · ' : '', link(l.who, 'life', () => turn('l' + i)))); box.append(p); }
+    for (const n of D.notes) { if (found > 400) break; const h = make('h3'); h.append(link(raised(titled(n)), 'work', () => turn('s' + n.q))); box.append(h); const some = events(box, n, query); if (some) found += some; else h.remove(); }
+    if (!found) box.append(make('p', 'aside', `No event in ${D.notes.length} seasons mentions “${query}” under the kinds ticked above.`)); }
+  else if (!leaf) box.append(make('p', 'aside', 'The log holds no season to tell of yet.'));
+  else if (leaf[0] === 's') season(box, byQ.get(+leaf.slice(1)));
+  else { const i = +leaf.slice(1), l = D.lives[i]; heading(box, l.who, l.who, l.role); box.append(lived(l, i, true)); display(box, [l.who, ...inLife(l)]); }
+  for (const b of $('contents').querySelectorAll('button')) b.setAttribute('aria-current', !query && b.dataset.to === leaf); $('page').scrollTop = 0; }
+shown.notes = () => { account(); $('contents').querySelector('[aria-current=true]')?.scrollIntoView({ block:'nearest' }); if (leaf) document.title = `${leaf[0] === 's' ? raised(titled(byQ.get(+leaf.slice(1)))) : D.lives[+leaf.slice(1)].who} — ${D.fort}`; };
 
 /* ---------- a sheet of glyphs, which the map and the charts are both set on ---------- */
 class Sheet { constructor(canvas, cw, ch, size) { Object.assign(this, { canvas, cw, ch, size, ctx:canvas.getContext('2d') }); }
@@ -683,7 +777,7 @@ function hunt() { const N = D.nemesis, most = Math.max(...N.rows.filter(r => r.r
 function prey(r) { const box = make('div'), list = make('dl'), links = make('div', 'tools'), link = (label, fn) => { const b = make('button', 'link', label); b.onclick = fn; links.append(b); }, qs = Object.keys(r.seasons).map(Number);
   for (const [season, who] of r.victims) { const dd = make('dd'); dd.append(...who.map(w => make('div', '', w))); list.append(make('dt', '', season), dd); }
   if (K) link('Mark it on the Chronicle', () => { quarry = r; moment = { q:r.worst_q, crisis:null }; $('charts').children[0].click(); });
-  link('Read this in the notes', e => { if (!tell(r.worst_q)) tip(e, ['No sitting tells of it.']); });
+  link('Read this in the notes', e => { if (!tell(r.worst_q)) tip(e, ['The notes have nothing from it.']); });
   link('Show it on the map', () => only(Math.min(...qs), Math.max(...qs)));
   if (r.beast !== null) link('Open it in the Bestiary', () => { go('bestiary'); face(D.beasts[r.beast]); $('foe').scrollIntoView({ block:'nearest' }); });
   box.append(list, links); return box; }
@@ -717,7 +811,7 @@ function walk() { $('chartnote').textContent = 'Bars are how many lived here. Ch
   if (k) { const chain = make('dl'); for (const [day, said] of k.chain) chain.append(make('dt', '', `day ${day}`.replace('-', '−')), make('dd', '', said)); box.append(make('h3', '', `${K.crises.indexOf(k) + 1}. ${k.name}`), make('p', 'aside', k.span), make('p', 'say', k.tally), chain, ...k.facts.map(f => make('p', '', f)), ...k.around.map(f => make('p', 'aside', f))); }
   else box.append(make('p', 'say', c.says));
   const link = (label, fn) => { const b = make('button', 'link', label); b.onclick = fn; links.append(b); }, worst = k ? k.worst_q : K.seasons.filter(s => inside(c, s.q)).reduce((a, b) => b.lost > a.lost ? b : a).q;
-  link('Read this in the notes', e => { if (!tell(worst)) tip(e, ['No sitting tells of it.']); });
+  link('Read this in the notes', e => { if (!tell(worst)) tip(e, ['The notes have nothing from it.']); });
   link('Show it on the map', () => k ? only(k.q, k.last_q) : only(c.q, c.last_q));
   box.append(links); if (paper.w) rise(); }
 function settle(q, crisis) { moment = { q, crisis:crisis || null }; walk(); }
@@ -746,7 +840,7 @@ const RAMP = [...' .:-=+*#%@'], FLAME = [1, .56, .2], MEASURE = 25, REST = { yaw
 const INK = { gold:[.86,.65,.22], bone:[.95,.93,.87], worn:[.5,.49,.46] };
 
 function paint(ctx, t, cols, rows, unit, yaw, pitch, cw, ch, words) {
-  const cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch), mid = t.tall / 2, lamps = t.lamps || [], lit = lamps.filter(l => !l[3]?.skull && !l[3]?.eyes), air = t.air || [1,1,1];
+  const cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch), mid = t.tall / 2, [fx, fy] = t.at || [0, 0], lamps = t.lamps || [], lit = lamps.filter(l => !l[3]?.skull && !l[3]?.eyes), air = t.air || [1,1,1];
   // Into the thing's own frame, so the light stays put while the thing turns.
   const turn = (x, y, z) => { const b = y * cp + z * sp, c = -y * sp + z * cp; return [x * cy - c * sy, b, x * sy + c * cy]; };
   const [dx, dy, dz] = turn(0, 0, -1), [lx, ly, lz] = turn(-.36, .56, .75), cell = new Set(), held = t.bold && [], deep = t.bold && new Float32Array(cols * rows).fill(999);
@@ -754,7 +848,7 @@ function paint(ctx, t, cols, rows, unit, yaw, pitch, cw, ch, words) {
   const put = (c, r, char, fill, back) => { if (back) { ctx.fillStyle = back; ctx.fillRect(c * cw, r * ch, cw + .5, ch + .5); } if (char !== ' ') { ctx.fillStyle = fill; ctx.fillText(char, c * cw, r * ch + ch * .78); } };
   const warmth = (x, y, z, nx, ny, nz, k = 1) => { const w = [0, 0, 0]; for (const l of lit) { const p = l[0] - x, q = l[1] - y, s = l[2] - z, far = p * p + q * q + s * s; if (t.sky && far > 700) continue; const d = Math.sqrt(far) || 1, hue = l.hue || FLAME, v = k * max(0, (p * nx + q * ny + s * nz) / d * .8 + .2) / (1 + far / (t.sky ? 34 : 90)) * (l[3]?.hide ? 1.5 : l[3] ? .55 : 1); w[0] += v * hue[0]; w[1] += v * hue[1]; w[2] += v * hue[2]; } return w; };
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    const [ax, ay, az] = turn((c + .5 - cols / 2) * unit, (rows / 2 - r - .5) * 2 * unit, 70), ox = ax, oy = ay + mid, oz = az, s = march(ox, oy, oz, dx, dy, dz, 140);
+    const [ax, ay, az] = turn((c + .5 - cols / 2) * unit, (rows / 2 - r - .5) * 2 * unit, 70), ox = ax + fx, oy = ay + mid + fy, oz = az, s = march(ox, oy, oz, dx, dy, dz, 140);
     if (s < 0) { if (t.sky) { const g = t.sky(c * unit, r * unit, cols * unit, rows * unit); if (g) put(c, r, ...g); continue; } if (dy > -.02) continue; const k = -oy / dy, x = ox + dx * k, z = oz + dz * k, out = len(x / 33, z / 24), n = speck(round(x / unit), round(z / unit)); if (out > .75 + n * .3) continue;
       const dark = march(x, .3, z, lx, ly, lz, 60) >= 0, v = (dark ? .34 : .8) * (1.15 - out * .5);
       if (!t.flags) { put(c, r, n < .2 ? '"' : n < .42 ? ',' : n < .6 ? "'" : n < .78 ? '`' : n < .9 ? '.' : ' ', `rgb(${96 * v},${150 * v},${80 * v})`, dark ? '#0a0d0a' : null); continue; }
@@ -778,7 +872,7 @@ function paint(ctx, t, cols, rows, unit, yaw, pitch, cw, ch, words) {
     for (const [text, y, ink] of t.carving(words, cp)) { const half = text.length / 2, r = floor(rows / 2 - ((y - mid) * cp - front * cy * sp) / 2 / unit), centre = cols / 2 + front * sy / unit, from = round(centre - half * squeeze);
       for (let c = from; c < centre + half * squeeze; c++) { const char = text[floor((c - from) / squeeze)]; if (char && char !== ' ' && cell.has(c + r * cols)) put(c, r, char, `rgb(${INK[ink].map(q => v * q)})`); } } }
   const right = turn(1, 0, 0), up = turn(0, 1, 0);
-  return lamps.filter(l => !l[3]?.hide && march(l[0], l[1], l[2], -dx, -dy, -dz, 60) < 0).map(l => { const [x, y, z] = l; return [(cols / 2 + (x * right[0] + (y - mid) * right[1] + z * right[2]) / unit) * cw, (rows / 2 - (x * up[0] + (y - mid) * up[1] + z * up[2]) / 2 / unit) * ch, l]; }); }
+  return lamps.filter(l => !l[3]?.hide && march(l[0], l[1], l[2], -dx, -dy, -dz, 60) < 0).map(l => { const [x, y, z] = l; return [(cols / 2 + ((x - fx) * right[0] + (y - mid - fy) * right[1] + z * right[2]) / unit) * cw, (rows / 2 - ((x - fx) * up[0] + (y - mid - fy) * up[1] + z * up[2]) / 2 / unit) * ch, l]; }); }
 
 function slate(canvas, cols, rows, font) { const d = max(1, devicePixelRatio || 1), ctx = canvas.getContext('2d'); ctx.font = `${font}px ${css('type')}`; const cw = ctx.measureText('M').width, ch = cw * 2;
   canvas.style.width = cols * cw + 'px'; canvas.style.height = 'auto'; canvas.width = Math.ceil(cols * cw * d); canvas.height = Math.ceil(rows * ch * d); let flames = [], bare = null;
@@ -839,7 +933,7 @@ function carve(g, high) { const kind = KINDS[g.kind], base = g.office ? 9 : 4, t
       const n = kind.sign.length, top = tall - kind.crown + n * 2 - 2; return [...kind.sign.map((l, i) => [l, top - 2 * i, 'gold']), ...g.rows.map((l, i) => [l, tall - kind.crown - 5 - i * 2 / cp, 'bone'])]; } }; }
 let tomb = null;
 function stand(g, spin = true) { const t = carve(g, KINDS[g.kind].crown + 8 + g.rows.length * 2), place = P.graves.find(p => p.id === g.id); tomb = g;
-  const box = $('tomb'); box.replaceChildren(turntable(t, `The stone of ${g.name}.`, Math.ceil((t.tall + 20) / 2), spin), make('h3', '', g.name), make('p', 'dates', `${g.born ?? '?'} – ${g.died ?? '?'}`), make('div', 'unseen', g.stone.join('. ')), make('p', 'aside', g.ledger));
+  const box = $('tomb'); box.replaceChildren(turntable(t, `The stone of ${g.name}.`, Math.ceil((t.tall + 20) / 2), spin), make('h3', '', g.name), make('p', 'dates', `${g.born ?? '?'} – ${g.died ?? '?'}`), make('div', 'unseen', g.stone.join('. ')), make('p', 'aside', g.ledger), refs('grave', D.graves.indexOf(g), g.q));
   if (place) { const b = make('button', 'link', 'Find on the map'); b.onclick = () => { until = P.quarters - 1; go('map'); cam.pitch = .8; frame(place.at[2] - 3, place.at[2] + 3, 5, place.at); }; box.append(b); }
   box.append(make('small', '', HINT)); box.scrollTop = 0; press($('yard'), g); }
 const yard = keep => shelf($('yard'), D.graves.filter(keep), () => tomb, g => carve(g, 44), g => [g.name.split(/ ["`]|, /)[0], `${g.born ?? '?'} – ${g.died ?? '?'}`], stand);
@@ -943,7 +1037,7 @@ function mount(w, big) { const form = FORMS[w.form], rows = big ? wrap(w.title, 
       const eaten = mottle(x * .4 + z * .5 + seed, h * .33) * .8 + grain * .2 < min(.5, w.age * .026); return { tint:eaten && part !== 'gem' ? rot : part ? TINTS[part] : tint }; },
     carving(words, cp) { if (!words) return []; const top = foot - 5.5; return [...(w.studs ? [[Array(min(12, w.studs)).fill('◆').join(' '), top + .4, 'gold']] : []), ...rows.map((l, i) => [l, top - 2.4 - i * 2 / cp, 'bone'])]; } }; }
 let piece = null;
-function exhibit(w, spin = true) { piece = w; const t = mount(w, true), box = $('piece'); box.replaceChildren(turntable(t, `${w.name}.`, Math.ceil((t.tall + 14) / 2), spin), make('h3', '', w.name)); if (w.object) box.append(make('p', 'body', w.object)); for (const l of w.scenes) box.append(make('p', 'body', l)); if (w.ledger) box.append(make('p', 'aside', w.ledger)); box.append(make('small', '', HINT)); box.scrollTop = 0; press($('works'), w); }
+function exhibit(w, spin = true) { piece = w; const t = mount(w, true), box = $('piece'); box.replaceChildren(turntable(t, `${w.name}.`, Math.ceil((t.tall + 14) / 2), spin), make('h3', '', w.name)); if (w.object) box.append(make('p', 'body', w.object)); for (const l of w.scenes) box.append(make('p', 'body', l)); if (w.ledger) box.append(make('p', 'aside', w.ledger)); box.append(refs('work', D.works.indexOf(w), w.q)); box.append(make('small', '', HINT)); box.scrollTop = 0; press($('works'), w); }
 { const here = D.works.filter(w => w.here).length, n = D.works.length, veiled = D.works.filter(w => w.form === 'shroud').length; $('worksay').textContent = n ? `${n} ${n === 1 ? 'work has' : 'works have'} been seen in this fort. ${n === 1 ? (here ? 'It was made here.' : '') : `It was watched making ${here} of them.`}` : 'No artifact has been seen in this fort.';
   const hang = keep => shelf($('works'), D.works.filter(keep), () => piece, w => mount(w, false), w => [w.title, w.noun.toLowerCase() || 'work'], exhibit);
   if (n) { const some = (k, one, many) => k ? [k === 1 ? `1 ${one}` : `${k} ${many}`] : [];
@@ -1103,7 +1197,7 @@ let foe = null;
 function face(b, spin = true) { foe = b; const t = pedestal(b, true), box = $('foe'); box.replaceChildren(turntable(t, `${b.name}. ${b.description}`, Math.ceil((t.tall + 14) / 2), spin), make('h3', '', b.name));
   if (b.description) box.append(make('p', 'body', b.description)); for (const l of b.facts) box.append(make('p', 'aside', l)); if (b.fallen) box.append(make('p', 'aside', b.fallen));
   if (b.at) { const go2 = make('button', 'link', 'Find on the map'); go2.onclick = () => { until = P.quarters - 1; go('map'); cam.pitch = .8; frame(b.at[2] - 3, b.at[2] + 3, 5, b.at); }; box.append(go2); }
-  box.append(make('small', '', HINT)); box.scrollTop = 0; press($('lair'), b); }
+  box.append(refs('beast', D.beasts.indexOf(b)), make('small', '', HINT)); box.scrollTop = 0; press($('lair'), b); }
 { $('beastsay').textContent = D.beastsay; const of = k => D.beasts.filter(b => b.fate === k).length, n = D.beasts.length;
   const hang = keep => shelf($('lair'), D.beasts.filter(keep), () => foe, b => pedestal(b, false), b => [b.title, b.species], face);
   if (n) { const killers = D.beasts.filter(b => b.slain).length, kinds = D.beasts.filter(b => b.many).length, hid = D.beasts.filter(b => !b.words).length;
@@ -1186,6 +1280,89 @@ function massif() {
   if (!still) setInterval(() => canvas.offsetParent && !from && sheet.flicker(++beat), 130);
   shown.overview = () => { if (!beat) { beat = 1; show(); } }; }
 
+/* ---------- the world ----------
+   Phase 35. The Overview's mountain full screen, travelled on rails. The
+   camera stands at one station at a time: the gate, each hall top down, then
+   the whole of it. Between two it pulls back and comes in again, coarse, the
+   elevation counting beside it; arrived, it turns sharp and a card says what
+   the hall is and which chapter steps inside it. Every station is a hall
+   massif() already builds, so each fort gets its own route. All of it lives
+   in this one function: nothing in it can replace a page function. */
+const World = (() => {
+  const t = massif(), S = t.tall - 35, mid = t.tall / 2, rooms = [...t.rooms].reverse(), top = rooms[0], bottom = rooms.at(-1);
+  const gate = top ? max(-12, min(12, top.x + 4)) : 6, box = $('world'), canvas = $('worldsheet'), card = $('worldcard'), rail = $('worldrail'), level = $('worldlevel');
+  const OVER = { life:'Where they live', grave:'Where they lie', death:'Where they died', beast:'Where the beasts are' };
+  const map = r => () => { leave(); since = 0; until = P.quarters - 1; go('map'); cam.pitch = .8; frame(r.low - 3, r.high + 3, 1.5); };
+  const LEADS = { life:['The Map, at these levels', map], grave:['The Cemetery', () => () => { leave(); go('cemetery'); }], death:['The Map, at these levels', map], beast:['The Bestiary', () => () => { leave(); go('bestiary'); }] };
+  // The worst crisis stands at the hall where most of it died, if one does; what
+  // was made stands where most of the living is done, and says it is a guess.
+  const worst = K && [...K.crises].sort((a, b) => b.lost - a.lost)[0], fell = worst && busiest(P.deaths.filter(d => d.dwarf && d.q >= worst.q && d.q <= worst.last_q), d => d.at[2]);
+  const grave_ = worst && fell !== null && rooms.find(r => fell >= r.low && fell <= r.high), living = rooms.filter(r => r.kind === 'life').sort((a, b) => b.count - a.count)[0], made = D.works.filter(w => w.here).length;
+  const near = (r, side) => ({ at:[r.x + side * r.w * .4, r.y + r.h / 2 - mid], span:max(r.w * 1.1, r.h * 1.7), yaw:side * .42, pitch:.05, z:r.high });
+  const beside = r => [...(r === grave_ ? [{ ...near(r, 1), kind:'death', label:'worst', over:'The worst of it', name:worst.name, says:[worst.span, worst.tally], lead:[`${SEASONS[worst.worst_q % 4]} ${P.years[0] + (worst.worst_q >> 2)}, in the Liner notes`, () => { leave(); tell(worst.worst_q); }] }] : []),
+    ...(r === living && D.works.length ? [{ ...near(r, -1), kind:'life', label:'works', over:'What they made', name:`${D.works.length} ${D.works.length === 1 ? 'work' : 'works'} of art`, says:[made ? `${made} of them made here.` : 'None of them made here.', 'The log does not say where they are kept.'], lead:['The Museum', () => { leave(); go('museum'); }] }] : [])];
+  const crises = (D.scenes || []).find(s => s.kind === 'crises');
+  const stations = [
+    { kind:'gate', label:'gate', over:'The way in', name:D.fort, says:[D.headline], at:[gate, S + 6 - mid], span:60, yaw:.32, pitch:.12, z:top ? top.high : null, onward:true },
+    ...rooms.flatMap((r, i) => [{ kind:r.kind, label:r.name.split(',')[0], over:OVER[r.kind], name:r.name, says:r.says, at:[r.x, r.y + r.h / 2 - mid], span:max(2 * r.w + 14, r.h * 2.6), yaw:i % 2 ? -.28 : .28, pitch:.08, z:r.high, room:r,
+      lead:[LEADS[r.kind][0], LEADS[r.kind][1](r)] }, ...beside(r)]),
+    { kind:'whole', label:'all', over:top ? `${rooms.length} ${rooms.length === 1 ? 'hall' : 'halls'}, ${top.high - bottom.low + 1} levels` : 'The fort', name:'The whole of it', says:crises ? [crises.says.join('. ') + '.'] : [], at:[0, 0], span:0, yaw:.15, pitch:.12, z:null,
+      lead:['The Data chapter, told in scenes', () => { leave(); go('data'); }] } ];
+
+  // About 112 columns whatever the screen: a picture costs its cells, so a
+  // bigger screen gets bigger letters, not more of them.
+  let sheet = null, cols = 0, rows = 0, cw = 0;
+  const fit = () => { const probe = canvas.getContext('2d'), font = max(10, innerWidth / 112 / .6); probe.font = `${font}px ${css('type')}`; cw = probe.measureText('M').width; cols = floor(innerWidth / cw); rows = floor(innerHeight / (cw * 2)); sheet = slate(canvas, cols, rows, font); };
+  // The card takes the lower left, so the hall is framed in the rest: above it
+  // on a tall screen, right of it on a wide one.
+  const tall = () => innerHeight > innerWidth * 1.1;
+  const view = s => { const k = tall() ? .68 : 1, unit = s.span ? max(s.span / (cols * (tall() ? 1 : .7)), s.span * .45 / (rows * k)) : (t.tall + 12) / (2 * rows * k);
+    return { x:s.at[0] - (tall() ? 0 : cols * .14 * unit), y:s.at[1] - (tall() ? rows * .3 * unit : 0), unit, yaw:s.yaw, pitch:s.pitch, z:s.z }; };
+  const draw = (v, coarse) => { t.at = [v.x, v.y]; sheet.show(t, v.unit, v.yaw, v.pitch, true, coarse); t.at = null; };
+  const depth = (a, b, e) => { if (a.z === null || b.z === null) { level.textContent = ''; return; } level.replaceChildren(make('small', '', LEVEL), el(round(a.z + (b.z - a.z) * e))); };
+
+  let here = 0, eye = null, gliding = 0, moving = false, flick = 0, wheel = 0;
+  const ease = k => k < .5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2;
+  const say = s => { card.className = ''; card.replaceChildren(); if (!s) return;
+    card.append(make('small', '', s.over), make('h3', '', s.name), ...s.says.filter(Boolean).map(l => make('p', '', l)));
+    if (s.lead) { const b = make('button', 'link', `Step inside: ${s.lead[0]} →`); b.onclick = s.lead[1]; card.append(b); }
+    if (s.onward && stations.length > 2) { const b = make('button', 'link', 'Go down ↓'); b.onclick = () => move(here + 1); card.append(b); }
+    requestAnimationFrame(() => card.className = 'on'); };
+  const mark = () => rail.querySelectorAll('button').forEach((b, i) => b.toggleAttribute('aria-current', i === here));
+  const glide = to => { cancelAnimationFrame(gliding); const from = { ...eye }, goal = view(stations[to]), t0 = performance.now(), long = still ? 0 : 1500; say(null);
+    const step = now => { const k = long ? min(1, (now - t0) / long) : 1, e = ease(k), lift = sin(PI * e) * .45;
+      // Out and back in: mid-flight the camera pulls away, so the eye keeps its bearings.
+      eye = { x:from.x + (goal.x - from.x) * e, y:from.y + (goal.y - from.y) * e, unit:(from.unit + (goal.unit - from.unit) * e) * (1 + lift), yaw:from.yaw + (goal.yaw - from.yaw) * e, pitch:from.pitch + (goal.pitch - from.pitch) * e, z:goal.z };
+      depth(from, goal, e);
+      if (k < 1) { moving = true; draw(eye, 3); gliding = requestAnimationFrame(step); }
+      // Arrived: a half-fine picture first, so the fine one never holds the last frame up.
+      else { draw(eye, 2); gliding = requestAnimationFrame(() => { moving = false; draw(eye, 1); say(stations[to]); }); } };
+    gliding = requestAnimationFrame(step); };
+  const move = to => { to = max(0, min(stations.length - 1, to)); if (to === here) return; here = to; mark(); glide(to); };
+
+  stations.forEach((s, i) => { const li = make('li', s.kind), b = make('button', '', s.label); b.title = s.name; b.onclick = () => move(i); li.append(b); rail.append(li); });
+  const leave = () => { box.hidden = true; cancelAnimationFrame(gliding); clearInterval(flick); };
+  function open(from) { if (!box.hidden) return; if (location.hash !== '#world') history[from ? 'replaceState' : 'pushState'](null, '', '#world'); box.hidden = false; document.title = `${D.fort}, travelled`;
+    fit(); eye = view(stations[here]); draw(eye, 1); depth(eye, eye, 1); mark(); say(stations[here]); canvas.focus({ preventScroll:true });
+    clearInterval(flick); if (!still) flick = setInterval(() => moving || box.hidden || sheet.flicker(floor(performance.now() / 130)), 130); }
+  // Leaving by Esc or the button lands on the chapter that was open, the Overview if none.
+  const close = () => { if (box.hidden) return; leave(); if (location.hash === '#world') go(current || 'overview'); };
+
+  box.addEventListener('wheel', e => { e.preventDefault(); const now = performance.now(); if (now - wheel < 900 || !e.deltaY) return; wheel = now; move(here + Math.sign(e.deltaY)); }, { passive:false });
+  addEventListener('keydown', e => { if (box.hidden || e.ctrlKey || e.metaKey || e.altKey) return; const k = { ArrowDown:1, ArrowRight:1, PageDown:1, ' ':1, ArrowUp:-1, ArrowLeft:-1, PageUp:-1 }[e.key];
+    if (k) { e.preventDefault(); e.stopImmediatePropagation(); move(here + k); } else if (e.key === 'Escape') { e.stopImmediatePropagation(); close(); }
+    // A chapter's letter leaves the world for that chapter.
+    else if (CHAPTERS.some(c => c[2] === e.key)) leave(); }, true);
+  let down = null;
+  canvas.onpointerdown = e => down = [e.clientX, e.clientY];
+  canvas.onclick = e => { if (!down || len(e.clientX - down[0], e.clientY - down[1]) > 6) return; const v = eye, x = v.x + (e.clientX / cw - cols / 2) * v.unit, y = mid + v.y + (rows / 2 - e.clientY / (cw * 2)) * 2 * v.unit;
+    const i = stations.findIndex(s => s.room && y > s.room.y && y < s.room.y + s.room.h && abs(x - s.room.x) < s.room.w); if (i >= 0) move(i); };
+  addEventListener('resize', () => { if (!box.hidden) { fit(); eye = view(stations[here]); draw(eye, 1); } });
+  $('worldout').onclick = close;
+  { const b = make('button', 'world', 'The fort, travelled'); b.setAttribute('aria-keyshortcuts', 'w'); b.onclick = () => open(); document.querySelector('nav .crest').after(b);
+    addEventListener('keydown', e => { if (e.key === 'w' && box.hidden && !e.ctrlKey && !e.metaKey && !e.altKey && e.target.type !== 'search' && $('threshold').hidden) open(); }); }
+  return { open, close, stations }; })();
+
 /* ---------- the threshold ----------
    The first thing the page shows when it is opened without a chapter: the
    fort's own kind of country flown over at night, its name, and a torch. Only
@@ -1193,7 +1370,7 @@ function massif() {
    and surfaces out of its glyphs. Going in, the bard turns toward two lights
    on a far ridge, and the land gives way to the gate of the fort, kept by two
    carved dwarves, its name cut in the lintel. The camera goes through it into
-   the chapter the address names, the Overview if none. It is shown on every
+   the chapter the address names, the world (phase 35) if none. It is shown on every
    load, a reload too. Any key or click on the way skips to the end. */
 { const box = $('threshold'), land = D.land, B = land?.biome || '', FONT = 13;
   const KIND = /conifer|taiga/.test(B) ? 'conifer' : /glacier|tundra|mountain/.test(B) ? 'snow' : /desert|badland|rocky|sand/.test(B) ? 'desert' : /forest|jungle|swamp|marsh|mangrove/.test(B) ? 'broad' : 'grass';
@@ -1313,7 +1490,7 @@ function massif() {
     if (!sheet) { const c0 = Math.ceil(innerWidth / cw) + 2, r0 = Math.ceil(innerHeight / (cw * 2)) + 2; sheet = slate(gate, c0, r0, FONT); U0 = max(76 / c0, 56 / r0); M0 = G - 1.5 + r0 * U0; frame(U0, 1, M0); gate.classList.add('on'); clearInterval(guttering); guttering = setInterval(() => sheet.flicker(floor(performance.now() / 130)), 130); }
     if (k < 900) return; const z = min(1, (k - 900) / 1900), e = z < .5 ? 4 * z * z * z : 1 - (-2 * z + 2) ** 3 / 2;
     const on = min(1, e * 1.5); clearInterval(guttering); frame(U0 * Math.pow(.035, e), 2, M0 + (G + 12 - M0) * on * on * (3 - 2 * on)); if (z >= 1) inside(); }
-  function inside() { if (!flying) return; flying = false; clearInterval(guttering); if (!location.hash) history.replaceState(null, '', '#overview'); box.classList.add('gone'); $('enter').blur(); setTimeout(() => { box.hidden = true; }, 700); }
+  function inside() { if (!flying) return; flying = false; clearInterval(guttering); if (!location.hash || location.hash === '#world') World.open(true); box.classList.add('gone'); $('enter').blur(); setTimeout(() => { box.hidden = true; }, 700); }
   function enter() { if (!flying) return; if (dive || still) return inside(); dive = performance.now(); box.classList.add('going'); }
   function soar(now) { if (!flying) return; const dt = min(.1, (now - before) / 1000); before = now;
     if (dive && now - dive > 1300) down(now);

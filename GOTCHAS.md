@@ -5,6 +5,34 @@ would otherwise get silently rediscovered (or missed) later. Newest first.
 Check here before writing new DFHack calls or touching the ingestion
 pipeline; add an entry here immediately whenever a new one turns up.
 
+- **A `report_id` is not unique per fort, only per playthrough.** Load an older
+  save and DF deals the same ids out again to different announcements. Across
+  the Dangledmines files 259 ids repeat and all 259 carry different text, so
+  `_drop_repeat_events` was dropping 277 real events as repeats. It compares
+  the text too now, and `_separate_report_ids` gives each file's reports their
+  own numbers, or `report_attribution` credits one save's blows to the
+  fighters of another (1,313 of them here). Fixed in phase 36a.
+
+- **`unit_id` is dealt out again after a reload too.** 10758 was a troglodyte
+  in one save and a cook in the next, so an id alone does not say a creature
+  died twice, or that a "dead" one is alive. Compare the race as well.
+
+- **A fortress entity id does not tell two copies of one world apart.** Embark
+  from two copies of a save and both forts can get the same id under the same
+  world name. Grouping on world and id alone then merges them, and the reload
+  detector marks one of them abandoned. Python goes by the fort's name as well
+  (phase 36a). Same name, same id and same world name still cannot be told
+  apart; that needs the record in the save that phase 36b proposes.
+
+- **At `SC_WORLD_LOADED` the fort has no name yet.** `fortress_site` is not
+  readable until the map is loaded, so a log opened there is named for the
+  world. `SC_MAP_LOADED` is the later event (Core.cpp:1569-1571).
+
+- **`dfhack.timeout` in ticks dies with the world.** Every timer but `'frames'`
+  is cancelled on unload and cannot be queued while no world is loaded (Lua
+  API.rst:3621). A loop started once at script load does not come back; ours
+  does only because `onMapLoad.init` runs the script again.
+
 - **A killer can die before its victim.** DF logs a death when it happens, and
   a wound can take days to kill, so the one who dealt it may already be dead: a
   real olm woman died 57 ticks before the mechanic she had killed. Looking for
@@ -1311,3 +1339,45 @@ reached the console. Give block-local helpers names no other part of the
 page uses, or write them as `const name = () => ...`.
 `tests/test_codex.py::test_no_two_parts_of_the_page_declare_the_same_function`
 fails on any repeat.
+
+## A death can be logged years after it happened
+
+`unit_death` fires when DFHack notices, which for a missing dwarf can be years
+on. Dangledmines logged two in 114 whose `death_year` said 112 and 113. The
+event's own year is when it was *found*. Compare `death_year` before telling a
+death as this season's, count none whose year is before the log's first
+(`_tag_earlier_deaths` in `analysis/ingest.py` marks them), and allow the first weeks of spring, where a winter
+death reported on time also carries the year before (`analysis/seasons.py`).
+
+## DF does not capitalise accented initials
+
+Names come as "îton Uzolmeb" beside "Kol Ax". `str.capitalize` on the
+whole name would flatten the surname; raise the first letter only, at display
+time, because joins between events compare the name as logged
+(`bard/notes.py`, `_spelled`).
+
+## `onMapLoad.init` runs after your own load handler, in the same update
+
+DFHack calls the Lua `onStateChange` handlers first and the init files right
+after (`library/Core.cpp`, `onStateChange` then `handleLoadAndUnloadScripts`).
+A script that is both in `onMapLoad.init` and listening for `SC_MAP_LOADED`
+starts twice per load. `fortress-logger.lua` waits one frame in the handler
+and gives way if the script has been run again meanwhile.
+
+## What DFHack keeps in a save is written when the game saves
+
+`dfhack.persistent.saveSiteData` changes memory only. It reaches the disk in
+the same update a manual save, autosave or quit-save is asked for
+(`library/Core.cpp:1536`). So quitting without saving loses it, which is what
+the logger relies on to know what was never saved.
+
+## DFHack's `lua53.dll` can be used from Python
+
+`hack/lua53.dll` is built as C++, so its functions have mangled names
+(`?luaL_newstate@@YAPEAUlua_State@@XZ`) and a plain `ctypes` lookup finds
+nothing. With the mangled names it works: see `tests/luahost.py`.
+
+## Game time only runs forward within one sitting
+
+Loading another save always reloads the map, so dates inside one file can be
+compared, and dates across files cannot, unless `parent_session` links them.

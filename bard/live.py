@@ -24,6 +24,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from analysis.logfiles import session_files
+
 
 # How often to look. Not faster, and the reason is in curate.py rather than
 # in any performance number: a battle line is grouped with
@@ -151,7 +153,7 @@ def status_line(state, now=None):
     if state.mode == "idle":
         when = _since(state.last_write, time.time() if now is None else now)
         return f"○ IDLE  nothing written since {when} · {state.events:,} events"
-    return (f"● LIVE  following the latest sitting · {state.events:,} events"
+    return (f"● LIVE  following the latest season · {state.events:,} events"
             f" · updated {_ago(state.age_seconds)}")
 
 
@@ -175,7 +177,7 @@ def fingerprint(directory):
         return (0, 0.0)
     total = 0
     newest = 0.0
-    for path in directory.glob("session_*.jsonl"):
+    for path in session_files(directory):
         try:
             stat = path.stat()
         except OSError:

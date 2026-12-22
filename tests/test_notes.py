@@ -1,0 +1,238 @@
+"""The liner notes: one story to a season, and nothing the log cannot back.
+
+Every rule here was a wrong sentence on a real page first: a dwarf mourned two
+years late, a peasant who killed "three" in one line and "four" in the next, a
+mood in progress told as one that came to nothing.
+"""
+
+import asyncio
+
+import pandas as pd
+import pytest
+from textual.widgets import ListView
+
+from analysis.seasons import build_seasons, season_slices
+from bard import curate, notes
+from bard.app import BardApp
+from tests.test_app_loading import settle
+from tests.test_chronicle import TICKS_PER_QUARTER, _log, day, event
+
+SPRING, SUMMER, AUTUMN, WINTER = (n * TICKS_PER_QUARTER for n in range(4))
+GRISH = 'Grish Skullbane "Doom the Red", Goblin Lasher'
+
+
+def dies(tick, unit, name, race="dwarf", killer=None, by=None, cause="STRUCK_DOWN",
+         **extra):
+    return event(tick, "unit_death", unit_id=unit, name=name, race_name=race,
+                 killer_unit_id=killer, killer_race_name=by, cause=cause, **extra)
+
+
+def said(tick, kind, text):
+    return event(tick, kind, text=text)
+
+
+def seasons(*events):
+    rows = sorted(events, key=lambda e: e["absolute_tick"])
+    return build_seasons(pd.DataFrame(rows))
+
+
+def told(*events, season=0, width=None):
+    return notes.render(seasons(*events)[season], width)
+
+
+# -- the dead ----------------------------------------------------------
+
+def _fight():
+    return [
+        said(day(1), "conflict_conversation",
+             "Goblin Lasher: I was released from confinement.  Such a relief!"),
+        dies(day(1) + 10, 90, "Goblin Lasher", "goblin", 1, "dwarf"),
+        dies(day(1) + 20, 91, "Goblin Lasher", "goblin", 1, "dwarf"),
+        dies(day(1) + 30, 1, "Urist Bo, Peasant", killer=50, by="goblin", cause="BLEED"),
+        dies(day(1) + 40, 2, "Kol Ax, Miner", killer=50, by="goblin"),
+        dies(day(1) + 50, 3, "Id Oz, Cook", killer=50, by="goblin"),
+        # Of a wound Urist gave it, after Urist was dead.
+        dies(day(1) + 60, 92, "Goblin Lasher", "goblin", 1, "dwarf"),
+        dies(day(2), 50, GRISH, "goblin", 7, "dwarf")]
+
+
+def test_a_killing_is_told_as_one_story():
+    page = notes.compose(seasons(*_fight())[0])
+    assert page["gist"] == "three dead in one fight"
+    assert page["paragraphs"] == [
+        "“I was released from confinement,” said a goblin lasher. "
+        "Grish Doom the Red killed three dwarves. "
+        "Urist Bo, a peasant, killed two goblins and then bled to death. "
+        "The dwarves killed four goblins in all. "
+        "Kol Ax and Id Oz died as well. "
+        "Grish Doom the Red was killed by a dwarf."]
+
+
+def test_two_counts_of_one_dwarfs_kills_never_disagree():
+    """The foe that outlived Urist is in the total, not credited beside him."""
+    assert "three of them" not in told(*_fight())
+
+
+def test_a_death_the_log_cannot_explain_says_so():
+    assert "Urist Bo, a miner, died, and the log does not say how." in told(
+        dies(day(1), 1, "Urist Bo, Miner", cause="unknown"))
+
+
+def test_a_death_from_before_the_log_is_not_mourned_in_the_season_it_was_reported():
+    page = told(dies(day(40), 1, "Urist Bo, Miner", death_year=98),
+                dies(day(41), 2, "Kol Ax, Cook", death_year=100))
+    assert "the death of Kol Ax" in page
+    assert "Urist Bo was found to have died in 98." in page
+
+
+def test_a_winter_death_reported_in_early_spring_is_a_death_of_spring():
+    assert "the death of Urist Bo" in told(
+        dies(day(3), 1, "Urist Bo, Miner", death_year=99))
+
+
+# -- moods -------------------------------------------------------------
+
+FEY = "Urist Bo, Miner is taken by a fey mood!"
+
+
+def test_a_mood_still_going_on_has_not_come_to_nothing():
+    assert "Nothing they made" not in told(said(day(1), "strange_mood", FEY))
+
+
+def test_a_mood_with_nothing_to_show_is_said_once_the_season_is_over():
+    assert "Nothing they made is in the log." in told(
+        said(day(1), "strange_mood", FEY), said(SUMMER, "season_summer", "Summer."))
+
+
+def test_a_mood_is_followed_into_the_season_its_work_was_finished():
+    page = told(said(day(1), "strange_mood", FEY),
+                said(SUMMER, "made_artifact", "Urist Bo, Miner has created Rath, "
+                     "a olivine mug!  He offers it to The Hall."), season=1)
+    assert "the making of Rath" in page
+    assert "Urist Bo, a miner, in a mood since spring 100, made Rath, an olivine mug." in page
+
+
+# -- lives -------------------------------------------------------------
+
+def _haunting():
+    return [said(day(1), "stressed_citizen", "Urist Bo, Miner has slipped into depression..."),
+            said(SUMMER + 5, "conflict_conversation", "Urist Bo, Miner: I must withdraw!"),
+            said(SUMMER + 6, "conflict_conversation",
+                 "Urist Bo, Miner: I've been injured badly.  I will not lose hope."),
+            dies(SUMMER + 9, 1, 'Urist Bo "Oddthe", Miner', killer=50, by="goblin"),
+            said(WINTER, "possessed_tantrum", "Kol Ax, Cook is throwing a tantrum, "
+                 "possessed by Urist Bo, Ghostly Miner!")]
+
+
+def test_a_life_is_told_across_seasons_at_its_turning_point():
+    spring, summer, _autumn, winter = seasons(*_haunting())
+    assert not spring["lives"] and not winter["lives"]
+    (life,) = notes.compose(summer)["lives"]
+    assert (life["who"], life["role"]) == ("Urist Bo", "miner")
+    assert life["beats"] == [
+        ("spring 100", "slipped into depression"),
+        ("summer 100", "“I've been injured badly. I will not lose hope.”"),
+        ("", "was struck down by a goblin"),
+        ("winter 100", "came back as a ghost, and possessed Kol Ax")]
+
+
+def test_a_haunting_remembers_when_the_ghost_died():
+    assert ("The ghost of Urist Bo, dead since summer 100, possessed Kol Ax."
+            in told(*_haunting(), season=3))
+
+
+def test_two_dwarves_of_one_name_get_no_shared_life():
+    """Announcements carry no id, so half the story would be the other's."""
+    other = dies(AUTUMN, 2, 'Urist Bo "Mudbeard", Cook')
+    assert not any(s["lives"] for s in seasons(*_haunting(), other))
+
+
+def test_a_story_that_fits_in_one_season_is_told_there_and_not_as_a_life():
+    events = [said(day(1), "stressed_citizen", "Urist Bo, Miner has slipped into depression..."),
+              said(day(2), "possessed_tantrum", "Urist Bo, Miner is throwing a tantrum, "
+                   "possessed by Kol Ax, Ghostly Cook!"),
+              dies(day(2) + 5, 1, "Urist Bo, Miner", killer=50, by="goblin")]
+    assert not seasons(*events)[0]["lives"]
+
+
+def test_a_life_without_room_in_its_season_still_has_a_page():
+    names = ("Urist Bo", "Kol Ax", "Id Oz", "Rith Em", "Zon Ul", "Lor Ib")
+    events = []
+    for n, who in enumerate(names):
+        events += [said(day(1 + n), "stressed_citizen", f"{who}, Miner has slipped into depression..."),
+                   said(day(9 + n), "possessed_tantrum", f"{who}, Miner is throwing a tantrum, "
+                        "possessed by Ast Ur, Ghostly Cook!"),
+                   dies(SUMMER + n, n, f"{who}, Miner", killer=50, by="goblin")]
+    built = seasons(*events)
+    told = [life["who"] for season in built for life in season["lives"]]
+    paged = [life["who"] for season in built for life in notes.lives(season)]
+    assert set(names) - set(told), "nobody was crowded out"
+    assert sorted(set(paged) & set(names)) == sorted(names)
+    assert len(paged) == len(set(paged))
+
+
+# -- beasts ------------------------------------------------------------
+
+def test_two_beasts_that_killed_each_other_are_one_sentence():
+    omot, kulur = "Omot Ax \"Waves\", Forgotten Beast", "Kulur Bo \"The Ash\", Forgotten Beast"
+    page = told(
+        event(day(1), "unit_arrival", unit_id=1, name=omot, race_name="forgotten beast"),
+        event(day(1), "unit_arrival", unit_id=2, name=kulur, race_name="forgotten beast"),
+        dies(day(2), 1, omot, "forgotten beast", 2, "forgotten beast"),
+        dies(day(2), 2, kulur, "forgotten beast", 1, "forgotten beast"))
+    assert page.count("killed each other") == 1
+    assert "was killed by" not in page and "the Ash" in page
+
+
+# -- the page ----------------------------------------------------------
+
+def test_a_name_df_left_in_lower_case_is_written_with_a_capital():
+    page = told(dies(day(1), 1, "îton Bo, Miner"), dies(day(2), 2, "Kol Ax, Cook"))
+    assert "Îton Bo" in page and "îton" not in page
+
+
+@pytest.mark.parametrize("width", [30, 60, 200])
+def test_no_line_is_wider_than_it_was_given(width):
+    lines = told(*_fight(), *_haunting(), width=width).split("\n")
+    assert max(map(len, lines)) <= min(width, notes.WIDTH)
+
+
+def test_a_season_with_nothing_in_it_says_so():
+    assert "a quiet season" in told(said(day(1), "season_spring", "Spring."))
+
+
+def test_every_event_is_in_exactly_one_season():
+    events = pd.DataFrame(_haunting())
+    slices = season_slices(events)
+    assert sum(len(s["events"]) for s in slices) == len(events)
+    assert [(s["season"], s["year"]) for s in slices] == [
+        ("spring", 100), ("summer", 100), ("winter", 100)]
+
+
+def test_the_full_log_never_says_died_of_trap():
+    trolls = [dies(day(1) + n, 90 + n, "Troglodyte", "troglodyte", cause="TRAP")
+              for n in range(4)]
+    (line,) = [e.text for e in curate.curate(pd.DataFrame(trolls)) if "troglodyte" in e.text]
+    assert "of trap" not in line and line.startswith("4 troglodytes were ")
+
+
+# -- in the app --------------------------------------------------------
+
+def test_d_swaps_the_notes_for_every_event_and_back(tmp_path):
+    async def run():
+        app = BardApp(_log(tmp_path))
+        async with app.run_test(size=(110, 34)) as pilot:
+            await settle(app, pilot)
+            app.query_one("#sessions", ListView).index = 2
+            pages = []
+            for key in ("", "d", "d"):
+                if key:
+                    await pilot.press(key)
+                await pilot.pause()
+                await pilot.pause()
+                pages.append((app.current_text, app._current_stem))
+            return pages
+    notes_page, full, again = asyncio.run(run())
+    assert notes_page == again != full
+    assert full[0].startswith("Every event of autumn 100")
+    assert full[1] == notes_page[1] + "_full-log"

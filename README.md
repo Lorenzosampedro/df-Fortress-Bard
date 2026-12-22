@@ -76,7 +76,7 @@ cemetery:
   interpretation. That logic lives in Python, so it can be revised against
   forts already recorded rather than requiring a replay.
 - A new log file starts each time a world is loaded, named
-  `logs/raw/session_<fort-name-or-timestamp>.jsonl`.
+  `logs/raw/`, one file per sitting.
 - `analysis/` (`ingest.py`, `schema.py`) loads one or many session files into
   pandas dataframes, with per-event-type parsing into typed sub-dataframes.
 - `bard/` sits on top of `analysis/`, never the reverse — `analysis/` stays
@@ -123,6 +123,7 @@ Restart DFHack, load a fort, and play. Events append automatically.
 pip install -r requirements.txt
 
 python -m bard                  # newest log, full terminal UI
+python -m bard --notes          # print the liner notes, season by season
 python -m bard --text           # print the curated account, no UI
 python -m bard --fort           # the State of the fort view
 ```

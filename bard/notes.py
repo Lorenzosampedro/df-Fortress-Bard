@@ -1,0 +1,728 @@
+"""The liner notes: what a season was about, in sentences.
+
+A season has one LEAD, the thing it will be remembered for; then the LIVES
+whose turning point it holds, each told across every season the log saw them
+in; then one paragraph for the rest. What happened comes from
+`analysis.seasons`; nothing here works it out.
+
+It says in what order things happened and never why. When the log does not
+know, it says that rather than a guess. The full log (`curate.py`) keeps every
+event these pages leave out.
+"""
+
+import re
+import textwrap
+
+from analysis.beasts import own_name
+from analysis.chronicle import plain
+from analysis.seasons import SEASONS, TICKS_PER_DAY, quarter
+from bard import phrasing
+from bard.bestiary import short_name, species
+from bard.curate import CAUSE_PHRASES, UNREMEMBERED_MARKER
+
+WIDTH = 72
+# Past this many a list of the dead is a register, and the Cemetery has one.
+MOST_NAMED = 6
+# Sentences in the closing paragraph; the season's routine is not worth more.
+MOST_ASIDES = 6
+# A killing this quick reads as one fight.
+ONE_FIGHT_DAYS = 2
+
+_NUMBERS = ("no", "one", "two", "three", "four", "five", "six", "seven",
+            "eight", "nine", "ten")
+
+
+def number(n):
+    return _NUMBERS[n] if n < len(_NUMBERS) else f"{n:,}"
+
+
+# Posts one dwarf holds at a time, so "the broker" and not "a broker".
+_ONLY_ONE = re.compile(r"chief medical|militia commander|broker|bookkeeper|manager"
+                       r"|mayor|sheriff|expedition leader|captain of the guard"
+                       r"|hammerer|baron|count|duke|king|queen|champion")
+
+
+def _a(noun):
+    return f"{phrasing.article(noun)} {noun}"
+
+
+def _cap(words):
+    return words[:1].upper() + words[1:]
+
+
+def _when(q):
+    return f"{SEASONS[q % 4]} {q // 4}"
+
+
+def _plural(season, race, n=2):
+    return race if n == 1 else (season["plurals"].get(race)
+                                or phrasing.pluralize(race))
+
+
+def _some(season, race, n):
+    """"an olm man", "four olm men"."""
+    return _a(race) if n == 1 else f"{number(n)} {_plural(season, race)}"
+
+
+def _tally(season, pairs):
+    return phrasing.join([_some(season, race, n) for race, n in pairs])
+
+
+def _person(name, role):
+    """"Domas Athelmuzish, a peasant," -- the comma closes the aside."""
+    if not role:
+        return name
+    role = role.lower()
+    return f"{name}, {'the ' + role if _ONLY_ONE.search(role) else _a(role)},"
+
+
+def called(name):
+    """"Kulur the Ashen Heart", for a creature DF named "The Ashen Heart"."""
+    return short_name(name).replace(" The ", " the ")
+
+
+def _individual(name):
+    """A creature by DF's name for it: "Dolek, a giantess," or "an olm man"."""
+    if own_name(name):
+        kind = name.rsplit(", ", 1)[1].lower()
+        return f"{called(name)}, {_a(kind)},"
+    return _a(name.lower())
+
+
+def _closed(words):
+    """An aside's closing comma goes when the sentence ends on it."""
+    return words.rstrip(",") + "."
+
+
+# -- the dead ----------------------------------------------------------
+
+def _dying(death):
+    """How one of them died, as a verb: "bled to death"."""
+    if death["found"]:
+        return f"was found dead, {death['found']}"
+    return CAUSE_PHRASES.get(death["cause"])
+
+
+def _by_hand(season, death):
+    """Who killed them, after a verb, or ""."""
+    if not death["killer_race"]:
+        return ""
+    known = next((k for k in season["killers"]
+                  if k["unit_id"] == death["killer_id"] and own_name(k["name"])), None)
+    return ("by " + (f"the {death['killer_race']} {called(known['name'])}" if known
+                     else _a(death["killer_race"])))
+
+
+def _death(season, death):
+    """"was struck down by an olm man"; never a cause the log did not give."""
+    how, by = _dying(death), _by_hand(season, death)
+    if not how:
+        return f"was killed {by}" if by else "died, and the log does not say how"
+    if not by:
+        return how
+    return f"{how} {by}" if how.startswith("was ") else f"{how}, killed {by}"
+
+
+def _killing(season):
+    """The lead of a season that lost several of the fort's own."""
+    dead, killers = season["deaths"], season["killers"]
+    said, total = [], len(dead)
+
+    for words in season["alarms"][:1]:
+        said.append(f"The call went up: “{words}”")
+    if season["freed"]:
+        said.append("“I was released from confinement,” said "
+                    + _closed(phrasing.join([
+                        _individual(label) for label in sorted(
+                            season["freed"], key=own_name_last)])))
+    top = killers[0] if killers else None
+    beast = next((b for b in season["beasts"]
+                  if top and b["unit_id"] == top["unit_id"]), None)
+    if beast and beast["came_now"]:
+        said.append(_arrival(beast))
+
+    races = {}
+    for killer in killers:
+        races[killer["race"]] = races.get(killer["race"], 0) + killer["kills"]
+    if races:
+        race, n = max(races.items(), key=lambda pair: pair[1])
+        known = top["race"] == race and own_name(top["name"])
+        fort = _plural(season, season["race"])
+        whole = (f"{number(n)} {_plural(season, season['race'], n)}" if n == total
+                 else f"{number(n)} of the {number(total)} {fort} who died")
+        if known and top["kills"] == n:
+            said.append(f"{'It' if beast and beast['came_now'] else called(top['name'])}"
+                        f" killed {whole}.")
+        else:
+            line = f"The {_plural(season, race)} killed {whole}"
+            if known and top["kills"] > 1:
+                line += f", {called(top['name'])} {number(top['kills'])} of them"
+            said.append(line + ".")
+        said += _resistance(season, race, beast)
+
+    named = [d for d in dead if not (d["killed"] and _stood(d))]
+    if len(named) <= MOST_NAMED:
+        if named:
+            said.append(_cap(phrasing.join([d["who"] for d in named]))
+                        + (" died." if len(named) == total else " died as well."))
+    else:
+        said.append(f"{_cap(_person(dead[0]['who'], dead[0]['role']))} was the "
+                    f"first to die, and {_closed(_last(dead[-1]))}")
+
+    said += _reckoning(season, top)
+    return " ".join(said)
+
+
+def own_name_last(label):
+    """Sorts the nameless first, so an aside's comma lands at the end."""
+    return own_name(label) is not None, label
+
+
+def _last(death):
+    return _person(death["who"], death["role"]) + " the last"
+
+
+def _stood(death):
+    return sum(n for _race, n in death["killed"]) > 1
+
+
+def _resistance(season, race, beast):
+    """What it cost whoever did it."""
+    said = []
+    for death in season["deaths"]:
+        if death["killed"] and _stood(death):
+            slain = _tally(season, death["killed"])
+            how = _dying(death)
+            said.append((sum(n for _r, n in death["killed"]), death["who"],
+                         f"{_person(death['who'], death['role'])} killed {slain} "
+                         + (f"and then {how}." if how else "before dying.")))
+    said.sort(key=lambda row: -row[0])
+    # In a siege everybody who fell took some with them; two are enough.
+    lines = [_cap(line) for _n, _who, line in said[:2]]
+    paid = season["foes"].get(race)
+    if paid and paid["total"] > max(1, sum(n for n, _who, _line in said)):
+        line = (f"The {_plural(season, season['race'])} killed "
+                f"{_some(season, race, paid['total'])} in all")
+        best, n = paid["best"][0]
+        # Not of somebody just mentioned: a foe can die of a wound after the
+        # dwarf who dealt it, and the two counts would seem to disagree.
+        if own_name(best) and n > 1 and plain(best) not in [w for _n, w, _l in said]:
+            line += f", {plain(best)} {number(n)} of them"
+        lines.append(line + ".")
+    return lines
+
+
+def _reckoning(season, top):
+    """How it ended: the killer's own end, who else fell, the heads left."""
+    said, crisis = [], season["crisis"]
+    # The worst of them, when it was most of the killing, and any other
+    # captive that spoke: how each of those ended.
+    for beast in season["beasts"]:
+        worst = top and beast["unit_id"] == top["unit_id"] \
+            and top["kills"] * 2 >= len(season["deaths"])
+        spoke = any(own_name(label) and called(label) == called(beast["name"])
+                    for label in season["freed"])
+        if worst and beast["died"] and not beast["died_now"]:
+            said.append(_beast_end(beast)[:-1]
+                        + f" in {beast['died']['season']} {beast['died']['year']}.")
+        elif beast["died_now"] and (worst or spoke):
+            said.append(_beast_end(beast))
+    # A named killer too slight to be one of the fort's beasts still has an end.
+    if (top and own_name(top["name"]) and top["died"] is not None
+            and top["kills"] * 2 >= len(season["deaths"])
+            and top["unit_id"] not in [b["unit_id"] for b in season["beasts"]]):
+        by = top["by"]
+        by = by if not by or own_name(by) else _a(by)
+        when = "" if quarter(top["died"]) == season["q"] else f" in {_when(quarter(top['died']))}"
+        said.append(f"{called(top['name'])} "
+                    + (f"was killed by {by}" if by else "died") + when + ".")
+    if crisis and quarter(crisis["start"]) == quarter(crisis["end"]) == season["q"] \
+            and crisis["before"] and crisis["after"] is not None:
+        said.append(f"The fort had numbered {crisis['before']}; "
+                    f"{crisis['after']} were left.")
+    return said
+
+
+def _few_deaths(season):
+    """The lead of a season with one or two of the fort's own dead."""
+    said = []
+    for death in season["deaths"]:
+        who = _cap(_person(death["who"], death["role"]))
+        killed = (f" had killed {_tally(season, death['killed'])} and"
+                  if death["killed"] else "")
+        said.append(f"{who}{killed} {_death(season, death)}.")
+        if death["words"]:
+            said.append(f"“{death['words']}”")
+    return " ".join(said)
+
+
+# -- the beasts --------------------------------------------------------
+
+def _look(beast):
+    """DF's first sentence about it: "a towering humanoid composed of water"."""
+    first = beast["description"].split(".")[0].strip()
+    return first[:1].lower() + first[1:] if first.startswith(("A ", "An ")) else ""
+
+
+def _arrival(beast):
+    kind, look = species(beast), _look(beast)
+    return (f"The {kind} {called(beast['name'])} came"
+            + (f", {look}." if look else "."))
+
+
+def _beast_end(beast):
+    died = beast["died"]
+    name, by = called(beast["name"]), ""
+    if own_name(died["killer"]):
+        by = plain(died["killer"])
+        role = died["killer"].rsplit(", ", 1)[1].lower().removeprefix("ghostly ")
+        if beast["race_name"] != died["killer_race"]:
+            by = _person(by if died["killer_race"] == "dwarf"
+                         else called(died["killer"]), role).rstrip(",")
+        else:
+            by = called(died["killer"])
+    elif died["killer_race"]:
+        by = _a(died["killer_race"])
+    return f"{name} was killed by {by}." if by else f"{name} died."
+
+
+def _beasts(season):
+    """Who came, then what each did to the others and to the wildlife."""
+    said, told, met = [], set(), set()
+    rows = sorted(season["beasts"], key=lambda b: -len(b["rivals"]))
+    for beast in rows:
+        if beast["came_now"]:
+            said.append(_arrival(beast))
+            met.add(beast["name"])
+    killed = {beast["name"]: beast["rivals"] for beast in rows}
+    # Rivals last, so that nobody hunts on after being killed.
+    for beast in reversed(rows):
+        rivals = [r for r in beast["rivals"] if r not in told]
+        each_other = next((r for r in rivals if beast["name"] in killed.get(r, ())), None)
+        if each_other:
+            said.append(f"{called(beast['name'])} and {called(each_other)} "
+                        "killed each other.")
+            told.update((beast["name"], each_other))
+            met.update((beast["name"], each_other))
+            rivals.remove(each_other)
+        told.update(rivals)
+        slain = [(race, n) for race, n in beast["slain"] if race != season["race"]]
+        deeds = []
+        if rivals:
+            names = phrasing.join([called(r) for r in rivals])
+            same = all(r.lower().endswith(species(beast)) for r in rivals)
+            deeds.append(f"{number(len(rivals))} of its own kind, {names}," if same
+                         else names)
+        if slain:
+            deeds.append(_tally(season, slain))
+        if deeds:
+            name = called(beast["name"])
+            if beast["name"] not in met:
+                name = f"The {species(beast)} {name}"
+                met.add(beast["name"])
+            said.append(f"{name} killed {_closed(phrasing.join(deeds))}")
+    return said + [_beast_end(beast) for beast in rows
+                   if beast["died_now"] and beast["name"] not in told]
+
+
+# -- moods, griefs, ghosts ---------------------------------------------
+
+_MOOD = {"has been possessed": "was possessed by a mood",
+         "withdraws from society": "withdrew from society",
+         "begins to stalk and brood": "began to stalk and brood"}
+
+
+def _took(how):
+    return _MOOD.get(how) or how.replace("is taken", "was taken")
+
+
+def _thing(what):
+    """"a llama bone helm"; DF writes "a garnierite mechanisms"."""
+    return what if what.endswith("s") and not what.endswith("ss") else _a(what)
+
+
+def _made(mood):
+    english = f", {mood['english']}" if mood.get("english") else ""
+    return f"made {mood['item']}{english}, {_thing(mood['what'])}"
+
+
+def _mood(season, mood):
+    """One strange mood, as far as this season has got with it."""
+    who = _cap(_person(mood["who"], mood["role"]))
+    here = mood["began"] is not None and quarter(mood["began"]) == season["q"]
+    if mood["made"] is None:
+        said = f"{who} {_took(mood['how'])}."
+        died = season["died_at"].get(mood["who"])
+        if died is not None and died > mood["began"]:
+            return said + (" The log shows nothing made, and a death in "
+                           f"{_when(quarter(died))}.")
+        # A mood still going on has not come to nothing yet.
+        return said if season["latest"] else said + " Nothing they made is in the log."
+    if quarter(mood["made"]) != season["q"]:
+        return f"{who} {_took(mood['how'])}."
+    since = "" if here or mood["began"] is None else (
+        f", in a mood since {_when(quarter(mood['began']))},")
+    if here:
+        return f"{who} {_took(mood['how'])} and {_made(mood)}."
+    return f"{who.rstrip(',') if since else who}{since} {_made(mood)}."
+
+
+def _griefs(season):
+    """Tantrums, possessions and what was broken, one dwarf to a sentence."""
+    said, by = [], {}
+    for beat in season["beats"]:
+        if beat["kind"] in ("tantrum", "possessed", "wrecked"):
+            by.setdefault(beat["who"], []).append(beat)
+    for who, beats in by.items():
+        fits = sum(beat["kind"] == "tantrum" for beat in beats)
+        deeds = []
+        if fits:
+            deeds.append("threw a tantrum" if fits == 1
+                         else f"threw {number(fits)} tantrums")
+        broke = [b for b in beats if b["kind"] == "wrecked"]
+        if broke:
+            deeds.append(phrasing.join([
+                f"{b['verb']} {_a(b['what'].lower())}" for b in broke]))
+        if deeds:
+            said.append(f"{_cap(_person(who, beats[0]['role']))} {phrasing.join(deeds)}.")
+        for beat in beats:
+            if beat["kind"] == "possessed":
+                said.append(f"The ghost of {beat['ghost']}{_since(season, beat)} "
+                            f"possessed {who}.")
+    return said
+
+
+def _since(season, beat):
+    """", dead since summer 117," when the log saw the ghost's death."""
+    died = season["died_at"].get(beat["ghost"])
+    return (f", dead since {_when(quarter(died))}," if died is not None
+            and quarter(died) != season["q"] and died < beat["tick"] else "")
+
+
+def _ghosts(season):
+    said, rested = [], []
+    for beat in season["beats"]:
+        kind, ghost = beat["kind"], beat.get("ghost")
+        if kind == "rested":
+            rested.append(ghost)
+        elif kind == "howled":
+            said.append(f"The ghost of {ghost} howled through the fortress.")
+        elif kind == "followed":
+            said.append(f"The ghost of {ghost} followed {beat['who']}.")
+        elif kind == "battered":
+            said.append(f"The ghost of {ghost} battered {beat['who']}.")
+        elif kind == "haunted":
+            said.append(f"The ghost of {ghost} toppled {_a(beat['what'].lower())}.")
+    if rested:
+        ghosts = "ghost" if len(rested) == 1 else "ghosts"
+        verb = "was" if len(rested) == 1 else "were"
+        said.append(f"The {ghosts} of {phrasing.join(rested)} {verb} put to rest.")
+    return list(dict.fromkeys(said))
+
+
+def _sorrows(season):
+    """Depression, by name while there are few of them."""
+    low = list(dict.fromkeys(b["who"] for b in season["beats"]
+                             if b["kind"] in ("depression", "oblivious")))
+    if not low:
+        return []
+    who = phrasing.join(low) if len(low) <= 3 else f"{_cap(number(len(low)))} dwarves"
+    if len(low) > 3 and season["race"] != "dwarf":
+        who = f"{_cap(number(len(low)))} {_plural(season, season['race'])}"
+    return [f"{who} {'was' if len(low) == 1 else 'were'} close to breaking."]
+
+
+# -- the rest ----------------------------------------------------------
+
+def _deeds(season):
+    """Things named, titles won, the caravan: the season's smaller news."""
+    said, counts = [], season["counts"]
+    named = {}
+    for beat in season["beats"]:
+        if beat["kind"] == "named":
+            named.setdefault(beat["who"], []).append(
+                f"{_a(beat['what'])} {beat['item']}")
+    said += [f"{who} named {phrasing.join(what)}." for who, what in named.items()]
+    if season["masters"]:
+        (first, n), *others = season["masters"]
+        said.append(phrasing.join([
+            f"{first} made " + ("a masterpiece" if n == 1
+                                else f"{number(n)} masterpieces"),
+            *(f"{who} {number(n)}" for who, n in others)]) + ".")
+    if season["migrants"] > 1:
+        said.append(f"{_cap(number(season['migrants']))} migrants joined.")
+    elif season["migrants"]:
+        said.append("One migrant joined.")
+    if season["ores"]:
+        said.append(f"The miners struck {phrasing.join(list(dict.fromkeys(season['ores'])))}.")
+    for beat in season["beats"]:
+        if beat["kind"] == "office":
+            office = beat["role"].split(" of ")[0]
+            said.append(f"{beat['who']} was {beat['how']} {office}.")
+    for who, year in season["learned"]:
+        said.append(f"{who} was found to have died in {year}.")
+    if counts.get("caravan_arrival"):
+        said.append("A caravan came.")
+    if counts.get("cave_collapse"):
+        said.append("A section of the cavern collapsed."
+                    if counts["cave_collapse"] == 1 else
+                    f"The cavern collapsed in {number(counts['cave_collapse'])} places.")
+    if counts.get("agreement_satisfied"):
+        said.append("A guildhall agreement was kept.")
+    return said
+
+
+def _routine(season):
+    said, counts = [], season["counts"]
+    if counts.get("new_mandate"):
+        said.append("a mandate was given" if counts["new_mandate"] == 1
+                    else f"{number(counts['new_mandate'])} mandates were given")
+    elif counts.get("mandate_ends"):
+        said.append("a mandate ended")
+    if season["animals"]:
+        n = season["animals"]
+        said.append("an animal died" if n == 1 else f"{number(n)} animals died")
+    if season["drilled"]:
+        said.append("the drills went on")
+    return [_cap(phrasing.join(said)) + "."] if said else []
+
+
+# -- lives -------------------------------------------------------------
+
+def _beat(season, beat, times):
+    """One line of a life. `times` is how often this kind of thing happened."""
+    kind = beat["kind"]
+    again = f", the first of {number(times)}" if times > 1 else ""
+    if beat.get("as_ghost"):
+        return {
+            "possessed": f"possessed {beat.get('who')}",
+            "howled": "howled through the fortress",
+            "followed": f"followed {beat.get('who')}",
+            "battered": f"battered {beat.get('who')}",
+            "haunted": f"toppled {_a(beat.get('what', '').lower())}",
+            "rested": "was put to rest"}[kind]
+    if kind == "died":
+        return _death(season, beat)
+    if kind == "mood":
+        return _took(beat["how"])
+    if kind == "made":
+        return _made(beat)
+    if kind == "killed":
+        return f"killed {_tally(season, beat['slain'])}"
+    if kind == "wrecked":
+        return f"{beat['verb']} {_a(beat['what'].lower())}"
+    if kind == "possessed":
+        return ("threw a tantrum, possessed by the ghost of "
+                + (beat["ghost"] + _since(season, beat)).rstrip(","))
+    return {"depression": "slipped into depression",
+            "oblivious": "stumbled around obliviously",
+            "tantrum": f"threw a tantrum{again}",
+            "named": f"named {_a(beat.get('what', ''))} {beat.get('item')}",
+            "attached": f"grew attached to {_a(beat.get('what', ''))}"}[kind]
+
+
+def _life(season, life):
+    """[(when or "", line)]: each kind of thing once, where it first happened,
+    save for what a ghost does, which is never the same twice."""
+    times, told, lines, ghost = {}, set(), [], False
+    for beat in life["beats"]:
+        times[beat["kind"]] = times.get(beat["kind"], 0) + 1
+    at = None
+    for beat in life["beats"]:
+        said = _beat(season, beat, times[beat["kind"]])
+        key = said if beat.get("as_ghost") or beat["kind"] in (
+            "killed", "named", "made", "mood") else beat["kind"]
+        if key in told or (key == "depression" and "oblivious" in told) or (
+                key == "oblivious" and "depression" in told):
+            continue
+        told.add(key)
+        if beat.get("as_ghost") and not ghost:
+            ghost = True
+            said = ("came back as a ghost, and " + said if beat["kind"] != "rested"
+                    else "came back as a ghost, and was put to rest")
+        when = _when(quarter(beat["tick"]))
+        if beat["kind"] == "died" and beat["words"]:
+            lines.append((when if when != at else "", f"“{beat['words']}”"))
+            at = when
+        lines.append((when if when != at else "", said))
+        at = when
+    return lines
+
+
+# -- the page ----------------------------------------------------------
+
+def _gist(season):
+    """The few words beside the season's name."""
+    dead, kind = season["deaths"], _lead_kind(season)
+    if kind == "killing":
+        days = (dead[-1]["tick"] - dead[0]["tick"]) // TICKS_PER_DAY + 1
+        n = f"{number(len(dead))} dead"
+        return f"{n} in one fight" if days <= ONE_FIGHT_DAYS else (
+            f"{n} in {phrasing.days(days)}" if days < 28 else n)
+    if kind == "deaths":
+        return f"the death of {dead[0]['who']}" if len(dead) == 1 else (
+            f"the deaths of {phrasing.join([d['who'] for d in dead])}")
+    if kind == "beasts":
+        rows = season["beasts"]
+        rival = next((b for b in rows if b["rivals"]), None)
+        if rival:
+            return "beast against beast"
+        slain = next((b for b in rows if b["died_now"]), None)
+        if slain:
+            return f"the end of {called(slain['name'])}"
+        return f"the coming of {called(next(b for b in rows if b['came_now'])['name'])}"
+    if kind == "mood":
+        mood = next(m for m in season["moods"] if m["made"] is not None
+                    and quarter(m["made"]) == season["q"])
+        return f"the making of {mood['item']}"
+    if kind == "griefs":
+        return "a season of tantrums" if len(_griefs(season)) > 1 else "a tantrum"
+    if kind == "moods":
+        return "a strange mood" if len(season["moods"]) == 1 else "strange moods"
+    return "a quiet season"
+
+
+def _lead_kind(season):
+    """What the season will be remembered for."""
+    if len(season["deaths"]) > 2:
+        return "killing"
+    if season["deaths"]:
+        return "deaths"
+    if any(b["came_now"] or b["died_now"] or b["rivals"] for b in season["beasts"]):
+        return "beasts"
+    if any(b["kind"] in ("tantrum", "possessed") for b in season["beats"]):
+        return "griefs"
+    if any(m["made"] is not None and quarter(m["made"]) == season["q"]
+           for m in season["moods"]):
+        return "mood"
+    return "moods" if season["moods"] else "quiet"
+
+
+def compose(season):
+    """{title, gist, paragraphs, lives, aside, undone}: the page as parts, so
+    the terminal and the Engraving say the same thing."""
+    kind = _lead_kind(season)
+    # What a life below tells is not told again in the closing paragraph.
+    owners = {life["who"] for life in season["lives"]}
+    rest = {**season,
+            "moods": [m for m in season["moods"] if m["who"] not in owners],
+            "beats": [b for b in season["beats"]
+                      if (b.get("who") not in owners or b["kind"] == "office")
+                      and b.get("ghost") not in owners]}
+    parts = {"beasts": _beasts(season),
+             "griefs": _griefs(season if kind == "griefs" else rest),
+             "mood": [_mood(rest, mood) for mood in rest["moods"]]}
+    parts["moods"] = parts["mood"]
+    if kind == "killing":
+        lead = _killing(season)
+        # The beasts inside the killing were told there.
+        in_it = {k["unit_id"] for k in season["killers"]}
+        parts["beasts"] = _beasts({**season, "beasts": [
+            b for b in season["beasts"] if b["unit_id"] not in in_it
+            and _beast_end_safe(b) not in lead]})
+    elif kind == "deaths":
+        lead = _few_deaths(season)
+    elif kind == "quiet":
+        lead = ""
+    else:
+        lead = " ".join(parts[kind])
+        parts["beasts" if kind == "beasts" else kind] = []
+        if kind in ("mood", "moods"):
+            parts["mood"] = parts["moods"] = []
+    asides = (parts["beasts"] + parts["mood"] + _ghosts(rest)
+              + parts["griefs"] + _sorrows(rest) + _deeds(rest))
+    asides = asides[:MOST_ASIDES] + _routine(season)
+    paragraphs = [lead] if lead else []
+    paragraphs += [f"✎ “{note}”" for note in season["notes"]]
+    if not paragraphs and not asides:
+        paragraphs = ["The log holds nothing worth a line."]
+    page = {
+        "title": f"{_cap(season['season'])} {season['year']}", "gist": _gist(season),
+        "paragraphs": paragraphs,
+        "lives": [_page_of(season, life) for life in season["lives"]],
+        "aside": " ".join(asides), "undone": season["undone"]}
+    return _spelled(page, _lowered(season))
+
+
+def reader_name(name):
+    """A dwarf's name as these pages write it, from DF's full one."""
+    who = plain(name)
+    return _spelled(who, [who] if _cap(who) != who else [])
+
+
+def _page_of(season, life):
+    return {"who": life["who"], "role": life["role"].lower() if life["role"] else "",
+            "beats": _life(season, life)}
+
+
+def lives(season):
+    """The pages of every life with its turning point in this season, those
+    `compose` had no room for among them."""
+    return [_spelled(_page_of(season, life), _lowered(season))
+            for life in season["lives"] + season["crowded_out"]]
+
+
+def _lowered(season):
+    """Names DF left uncapitalised: it only raises plain A to Z, so "îton"."""
+    told = season["lives"] + season["crowded_out"]
+    names = {*season["died_at"], *(life["who"] for life in told),
+             *(who for who, _n in season["masters"])}
+    for row in (*season["beats"], *season["moods"]):
+        names.update(row.get(key) for key in ("who", "ghost"))
+    for life in told:
+        for beat in life["beats"]:
+            names.update(beat.get(key) for key in ("who", "ghost"))
+    return sorted((name for name in names if name and _cap(name) != name), key=len,
+                  reverse=True)
+
+
+def _spelled(part, lowered):
+    """Every name in a page as a reader would write it."""
+    if isinstance(part, str):
+        for name in lowered:
+            part = part.replace(name, _cap(name))
+        # DF quotes a nickname standing in for a first name: `Asmel' Vathez.
+        return re.sub(r"`([^`']+)'", r"\1", part)
+    if isinstance(part, dict):
+        return {key: _spelled(value, lowered) for key, value in part.items()}
+    if isinstance(part, (list, tuple)):
+        return type(part)(_spelled(value, lowered) for value in part)
+    return part
+
+
+def _beast_end_safe(beast):
+    return _beast_end(beast) if beast["died_now"] else "\0"
+
+
+def render(season, width=None, heading=True):
+    """The page as text. With a `width` it is wrapped and the gist set to the
+    right; without one each paragraph is a line, for copying and prompts."""
+    page = compose(season)
+    width = max(width, 24) if width else None
+
+    def flow(words, indent="  ", hang=None):
+        if not width:
+            return [indent + words]
+        return textwrap.wrap(words, min(width, WIDTH), initial_indent=indent,
+                             subsequent_indent=hang or indent,
+                             break_on_hyphens=False)
+
+    measure = min(width, WIDTH) if width else 0
+    room = measure - len(page["title"]) - len(page["gist"]) - 2
+    out = ([f"  {page['title']}{' ' * room}{page['gist']}"] if room > 1 else
+           [f"  {page['title']} — {page['gist']}"] if not width else
+           [f"  {page['title']}", *flow(page["gist"])]) if heading else []
+    for paragraph in page["paragraphs"]:
+        out += ["", *flow(paragraph)]
+    for life in page["lives"]:
+        out += ["", "  " + life["who"] + (f", {life['role']}" if life["role"] else "")]
+        for when, line in life["beats"]:
+            out += flow(line, f"    {when:<12} ", " " * 17)
+    if page["aside"]:
+        alone = not (page["paragraphs"] or page["lives"])
+        out += ["", *flow(page["aside"] if alone else
+                          "Also this season: " + page["aside"])]
+    if page["undone"]:
+        out += ["", *flow(f"{UNREMEMBERED_MARKER} Some of this was undone by a later "
+                          "reload; the full log marks which.")]
+    return "\n".join(out if heading else out[1:])

@@ -29,7 +29,9 @@ def slab(building_id, tick=500, season="autumn", year=425, **payload):
 
 
 def death(tick=100, season="winter", **payload):
-    return ev(tick, "unit_death", payload, season=season)
+    # Logged in the year it happened, unless a test says otherwise.
+    year = payload.pop("logged", payload.get("death_year", 425))
+    return ev(tick, "unit_death", payload, year=year, season=season)
 
 
 def cemetery(*rows):
@@ -230,6 +232,23 @@ def test_a_stone_with_no_text_still_renders_a_grave():
     assert "⚰ Urist, Miner" in text
     assert "❝" not in text
     assert "drowned" in text
+
+
+def test_a_late_report_does_not_lend_the_death_its_season():
+    """Found in spring 101, dead since 100: "spring 100" would be made up."""
+    text = render(
+        death(unit_id=5, hist_figure_id=1, name="Urist, Miner", race_name="dwarf",
+              cause="DROWN", death_year=100, logged=101, season="spring"),
+        slab(1, topic_hf_id=1, topic_name="Urist, Miner"))
+    assert "year 100" in text and "spring 100" not in text
+
+
+def test_two_stones_for_one_dwarf_remember_one_death():
+    result = cemetery(
+        ev(1, "unit_arrival", {"unit_id": 5, "race_name": "dwarf", "is_citizen": True}),
+        death(unit_id=5, hist_figure_id=1, name="Urist, Miner", race_name="dwarf"),
+        slab(1, topic_hf_id=1), slab(2, topic_hf_id=1))
+    assert (result["race_deaths"], result["remembered"], result["doubled"]) == (1, 1, 1)
 
 
 def test_the_ledger_line_dates_a_death_by_season():

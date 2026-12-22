@@ -1,7 +1,7 @@
 """Every Lua block keyword has its `end`.
 
-**There is no Lua interpreter on this machine** (CLAUDE.md), so nothing parses
-`fortress-logger.lua` until DFHack loads it — and a syntax error there is not
+`test_lua_runs.py` parses the scripts in DFHack's own Lua, but only where
+DFHack is installed. Elsewhere this is the only guard, and a syntax error is not
 a degraded feature, it is **zero capture for the whole session**. That is the
 one genuinely bad outcome in this project: a lost afternoon of play cannot be
 regenerated, and the failure shows up as a line in the DFHack console that a

@@ -49,6 +49,7 @@ MODULES = {
     "art": SCRIPT_DIR / "fortress_logger_art.lua",
     "terrain": SCRIPT_DIR / "fortress_logger_terrain.lua",
     "census": SCRIPT_DIR / "fortress_logger_census.lua",
+    "lives": SCRIPT_DIR / "fortress_logger_lives.lua",
 }
 
 
@@ -96,11 +97,16 @@ def test_every_module_is_actually_loaded(name):
 def test_every_module_call_resolves_to_a_real_export():
     """The check this file exists for."""
     src = strip_lua(ENTRY.read_text(encoding="utf-8"))
-    exports = {name: globals_of(path) for name, path in MODULES.items()}
+    # Functions, and the values a module declares at its top level.
+    exports = {name: globals_of(path) | set(re.findall(
+                   r"^([A-Za-z_]\w*)\s*=", strip_lua(path.read_text(
+                       encoding="utf-8")), re.M))
+               for name, path in MODULES.items()}
 
+    # With or without a "(": most captures are handed to `safely` by name.
     missing = []
     calls = re.findall(
-        r"(?<![\w.])(" + "|".join(MODULES) + r")\.([A-Za-z_]\w*)\s*\(", src)
+        r"(?<![\w.])(" + "|".join(MODULES) + r")\.([a-z_]\w*)\b", src)
     for module, member in calls:
         if member not in exports[module]:
             missing.append(f"{module}.{member}()")

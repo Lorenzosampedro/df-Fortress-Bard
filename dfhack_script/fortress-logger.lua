@@ -23,6 +23,14 @@ local common = reqscript('fortress_logger_common')
 local art = reqscript('fortress_logger_art')
 local terrain = reqscript('fortress_logger_terrain')
 local census = reqscript('fortress_logger_census')
+local lives = reqscript('fortress_logger_lives')
+
+-- Close whatever a previous run of this script left open. Its log handle is a
+-- local of THAT run, so nothing below could reach it, and the sitting would
+-- end with no session_ended. Globals survive a re-run; locals do not.
+if fortress_logger_stop then
+    pcall(fortress_logger_stop)
+end
 
 -- Stamped into every session_started. Bump on any change to what a payload
 -- contains, so a reader can tell which build wrote a given sitting rather
@@ -40,7 +48,12 @@ local census = reqscript('fortress_logger_census')
 -- cannot be converted to the elevations DF's own UI shows, so every level in
 -- the Depths section was labelled with a raw map index -- correct data under
 -- a number the player has never seen. See the note at survey_terrain.
-LOGGER_VERSION = 17
+-- 18: one file per sitting, signed into the save (fort_uid, session_id,
+-- parent_session), and the DF and DFHack versions. New events logger_check,
+-- capture_failed, citizen_life, death_record, fort_wealth and writing.
+-- unit_death and unit_arrival gained x/y/z; unit_death gained weapon and
+-- last_attacker_unit_id.
+LOGGER_VERSION = 18
 
 -- ============================================================
 -- Envelope
@@ -52,13 +65,52 @@ LOGGER_VERSION = 17
 local log_file = nil
 
 local function write_event(event_type, payload)
-    if not log_file then
+    -- No payload means the capture failed, and `safely` has said so.
+    if not log_file or not payload then
         return
     end
 
     local line = common.encode_event(event_type, payload)
     log_file:write(line .. '\n')
     log_file:flush()
+end
+
+-- Captures that have raised in this sitting, each reported once.
+local broken_captures = {}
+
+-- Run one capture so that its failure costs that capture and nothing else.
+--
+-- DF moves fields between versions, and reading a field a struct does not
+-- have RAISES. Unguarded, one moved field in the autopsy lost the whole
+-- death. Now it loses the autopsy, says so once in the console, and leaves
+-- capture_failed in the log so a missing field is never mistaken for a
+-- quiet fort.
+local function safely(capture, fn, ...)
+    local result = table.pack(pcall(fn, ...))
+    if result[1] then
+        return table.unpack(result, 2, result.n)
+    end
+    if not broken_captures[capture] then
+        broken_captures[capture] = true
+        local message = tostring(result[2])
+        dfhack.printerr(('fortress-logger: %s is OFF until fixed: %s')
+                        :format(capture, message))
+        write_event('capture_failed', {capture = capture, error = message})
+    end
+    return nil
+end
+
+-- Add what `fn` finds to `payload`, or nothing if it fails.
+local function gather(payload, capture, fn, ...)
+    for key, value in pairs(safely(capture, fn, ...) or {}) do
+        payload[key] = value
+    end
+end
+
+-- Where a unit is. Source: Lua API.rst:1736, returns x, y, z or nil.
+local function place_of(unit)
+    local x, y, z = dfhack.units.getPosition(unit)
+    return {x = x, y = y, z = z}
 end
 
 -- ============================================================
@@ -163,6 +215,18 @@ local level_reported = false
 -- "nothing" agrees with every hypothesis of absence).
 local sweep_reported = false
 
+-- Phase 39. What each citizen's citizen_life events have already said:
+--   life_told[unit_id] = {family = signature, bonds = ..., dreams = ...,
+--                         memories = {[key] = true}}
+local life_told = {}
+-- Which seventh of the citizens the next daily sweep reads.
+local life_day = 0
+-- How far the world's history and its writings had got at the last look.
+-- nil means "not looked yet": the first look only takes the measure, because
+-- neither list says what in it is new.
+local history_read = nil
+local writings_read = nil
+
 local function check_population_change()
     local population = #dfhack.units.getCitizens()
     if population ~= last_population then
@@ -178,13 +242,11 @@ end
 -- Session log file handling
 -- ============================================================
 
--- session_started/session_ended: the same fort's log file can span
--- multiple separate play sessions (load, play, quit, reload...), since
--- start_new_session_log() opens the file in APPEND mode keyed only by
--- the save's world-folder name -- without an explicit marker, there'd be
--- no way to tell where one sitting ends and the next begins within that
--- one file. Needed so Phase 5's Bard can scope "this session" instead of
--- guessing from the first/last event in the whole fort's history.
+-- One file per sitting, since logger version 18. Each is named for the fort
+-- and the moment it began, and says in its first line which sitting its save
+-- came from. Before, every sitting of a fort was appended to one file, which
+-- could never be compressed and mixed the sittings of two forts that shared a
+-- name.
 --
 -- Forward-declared as locals first (Lua idiom for functions that
 -- reference each other before both are defined) -- start_new_session_log
@@ -213,6 +275,10 @@ local sweep_memorial_slabs
 local survey_terrain
 local take_citizen_census
 local flush_level_activity
+-- Phase 39's three, on the same timer.
+local sweep_lives
+local sweep_history
+local sweep_writings
 
 -- What the save folder looked like the last time we looked at it.
 -- `path` is cached because dfhack.getSavePath() returns nil once the world
@@ -227,16 +293,14 @@ function start_new_session_log()
     -- manually mid-session).
     stop_session_log()
 
-    -- Named for the FORT, not the save folder. Naming it for the folder
-    -- (what this used to do) forked a new log on every save-as and every
-    -- autosave, splitting one fort across six files in a real case -- which
-    -- breaks the timeline, the fort-wide analysis, and the
-    -- report_attribution join. See common.fort_identity for the details and
-    -- the sources.
+    -- Named for the FORT, not the save folder, which changes on every
+    -- save-as and autosave. See common.fort_identity.
     local identity = common.fort_identity()
-    local name = common.fort_log_key(identity)
+    local session_id = common.new_id()
+    local path = ('%s/session_%s_%s_%s.jsonl'):format(
+        common.LOG_DIR, common.fort_log_key(identity),
+        os.date('%Y%m%d-%H%M%S'), session_id:sub(-8))
 
-    local path = common.LOG_DIR .. '/session_' .. name .. '.jsonl'
     log_file = io.open(path, 'a')
     if not log_file then
         dfhack.printerr('fortress-logger: could not open log file at ' .. path)
@@ -246,26 +310,22 @@ function start_new_session_log()
         -- this session is actually writing to, rather than an
         -- independently recomputed (and possibly drifted) guess.
         common.current_log_path = path
-        -- The identity goes INTO the log, not just into its name. A
-        -- filename can be renamed, and files written before this change
-        -- are named for a save folder -- so the only durable way for Python
-        -- to know which fort a session belongs to is for the session to say
-        -- so itself. This is what lets sessions be grouped by fort rather
-        -- than by whatever the file happens to be called.
-        -- Which build of this script wrote the sitting that follows.
-        --
-        -- Added after getting the same question wrong three times: a log
-        -- file appends every sitting a fort has ever had, so it mixes
-        -- script versions, and "does this log contain field X" cannot
-        -- distinguish "the code is broken" from "the code did not exist
-        -- yet". Both previous answers were heuristics -- sniffing for a
-        -- key that a given phase started emitting -- and each worked until
-        -- the next phase added a field that could legitimately be absent.
-        -- `damaged_parts` is exactly that: nil when nothing was damaged.
-        --
-        -- A version stamp settles the whole class structurally instead of
-        -- one field at a time. Bump it whenever a change to this script
-        -- alters what a payload contains.
+        broken_captures = {}
+        -- The identity goes INTO the log, not just into its name: a file can
+        -- be renamed. The save is signed only once there is a file to name in
+        -- it, or the next sitting would claim a parent nobody can read.
+        identity.session_id = session_id
+        local fort_uid, parent, kept = common.sign_save(session_id)
+        identity.fort_uid = fort_uid
+        identity.parent_session = parent
+        identity.record_kept = kept
+        identity.wall_time = os.time()
+        -- Sources: Lua API.rst:910 and :914. Which game and which DFHack, so
+        -- a capture that stops working can be dated to an update.
+        identity.df_version = safely('version', dfhack.getDFVersion)
+        identity.dfhack_version = safely('version', dfhack.getDFHackVersion)
+        -- Which build of this script wrote the sitting: "does this log hold
+        -- field X" cannot tell broken code from code that did not exist yet.
         identity.logger_version = LOGGER_VERSION
         write_event('session_started', identity)
         -- Reset so a stale count from a previous fort (if DFHack has
@@ -297,11 +357,13 @@ function start_new_session_log()
         terrain_surveyed = false
         level_seen, level_sample_count, level_sample_ms = {}, 0, 0
         level_reported = false
+        life_told, life_day = {}, 0
+        history_read, writings_read = nil, nil
         -- Baseline the save watch against the world we just loaded, so the
         -- next change to the save folder reads as a NEW save rather than as
         -- the one this session was loaded from.
         save_watch.path, save_watch.stamp = nil, nil
-        check_world_saved('session_start')
+        safely('saves', check_world_saved, 'session_start')
     end
 end
 
@@ -311,20 +373,16 @@ function stop_session_log()
         -- session almost never ends on a flush boundary, so without this
         -- every sitting silently discards up to a day of sightings -- and
         -- the last day of a fort's life is the one most likely to be
-        -- interesting. pcall because a raise here would skip the
+        -- interesting. Guarded because a raise here would skip the
         -- session_ended marker below, and a lost marker breaks
         -- split_sessions for the whole file, not just this census.
-        local flush_ok, flush_err = pcall(flush_level_activity, 'session_end')
-        if not flush_ok then
-            dfhack.printerr('fortress-logger: final level flush failed: '
-                            .. tostring(flush_err))
-        end
+        safely('levels', flush_level_activity, 'session_end')
         -- Before session_ended, because DF writes the save and THEN unloads
         -- -- so at this point a save-and-quit is already on disk. There is
         -- no earlier hook available: SC_BEGIN_UNLOAD exists in DFHack's C++
         -- enum but is deliberately not exposed to Lua (library/lua/
         -- dfhack.lua defines codes 0-5, 7 and 8, skipping 6).
-        check_world_saved('session_end')
+        safely('saves', check_world_saved, 'session_end')
         write_event('session_ended', {})
         log_file:close()
         log_file = nil
@@ -343,12 +401,7 @@ end
 -- DFHack/scripts/agitation-rebalance.lua, which uses frequency 5.
 eventful.enableEvent(eventful.eventType.UNIT_NEW_ACTIVE, 5)
 
-eventful.onUnitNewActive.fortress_logger = function(unit_id)
-    local unit = df.unit.find(unit_id)
-    if not unit then
-        return
-    end
-
+local function arrival_payload(unit)
     -- Species/caste flavor text (the raw file's DESCRIPTION token, e.g.
     -- "This gigantic reptilian is often mistaken for a wingless dragon...").
     -- Source: df.creature.xml -- `description` is a field on `caste_raw`
@@ -375,8 +428,8 @@ eventful.onUnitNewActive.fortress_logger = function(unit_id)
     -- birth_time are top-level unit fields; flags1.merchant/diplomat and
     -- flags2.visitor/visitor_uninvited/resident are documented bitfield
     -- flags on unit_flags1/unit_flags2.
-    write_event('unit_arrival', {
-        unit_id = unit_id,
+    return {
+        unit_id = unit.id,
         name = dfhack.units.getReadableName(unit),
         race = unit.race,
         race_name = common.race_name_of(unit.race),
@@ -404,9 +457,19 @@ eventful.onUnitNewActive.fortress_logger = function(unit_id)
         -- is what actually separates dwarves from livestock.
         is_citizen = dfhack.units.isCitizen(unit),
         is_animal = dfhack.units.isAnimal(unit),
-    })
+    }
+end
 
-    check_population_change()
+eventful.onUnitNewActive.fortress_logger = function(unit_id)
+    local unit = df.unit.find(unit_id)
+    if not unit then
+        return
+    end
+    local payload = {unit_id = unit_id}
+    gather(payload, 'arrival', arrival_payload, unit)
+    gather(payload, 'place', place_of, unit)
+    write_event('unit_arrival', payload)
+    safely('population', check_population_change)
 end
 
 -- ============================================================
@@ -681,85 +744,36 @@ local function schedule_report_snapshot(generation)
         if fortress_logger_snapshot_generation ~= generation then
             return
         end
-        take_report_snapshot()
+        safely('attribution', take_report_snapshot)
         -- Rides the existing once-per-in-game-day timer rather than adding
         -- one: a save is not a thing that needs sub-day resolution, and the
         -- unload path catches the final save exactly.
-        check_world_saved('periodic')
-        -- Same timer again, for the artifact-scene retry (phase 11).
-        --
-        -- pcall, unlike its two neighbours, because this one walks DF
-        -- structures that have already surprised us twice -- and a raise
-        -- here would kill the timer loop itself, taking combat attribution
-        -- and save-watching down with it. A scene is worth less than the
-        -- capture it would silence: this is the `fortress_entity` lesson,
-        -- where one bad field lookup in metadata stopped the logger writing
-        -- anything for a day of play.
+        safely('saves', check_world_saved, 'periodic')
+
+        -- The sweeps, each guarded: a raise here would end the timer loop,
+        -- and with it attribution and save-watching.
         --
         -- Timed against the frame budget. dfhack.getTickCount() returns ms
-        -- (docs/dev/Lua API.rst:957) and is the same instrument
-        -- probe-report-units used to bench the snapshot at 5.17 ms/day.
-        --
-        -- Threshold-printed, not always-printed: this fires once per in-game
-        -- day forever, and a line every 12 seconds of real time would be
-        -- scrollback noise that trains you to ignore the console -- which is
-        -- where the sweep's `pcall` failure would appear.
-        --
-        -- Expect one slow sweep and then near-zero. The FIRST sweep of a
-        -- session resolves every scene it can reach (44 on the first real
-        -- run) and every sweep after it skips them, so first-sweep and
-        -- steady-state are different measurements and only the second is
-        -- what you live with.
+        -- (docs/dev/Lua API.rst:957). Threshold-printed, not always-printed:
+        -- a line every 12 seconds of real time trains you to ignore the
+        -- console, which is where a failure would appear. Expect one slow
+        -- first sweep, which reads every scene it can reach, then near-zero.
         local started = dfhack.getTickCount()
-        local art_ok, artifacts, scenes = pcall(sweep_artifact_images)
-        -- The cemetery census (phase 13), on this same timer and behind its
-        -- own pcall for the same reason -- a raise in either must not take
-        -- down the other, nor the combat attribution and save-watching that
-        -- share this loop.
-        local slab_ok, slabs, memorials = pcall(sweep_memorial_slabs)
-        -- Phase 16, both behind their own pcall for the same reason: a raise
-        -- in one census must not take down the others, nor the combat
-        -- attribution and save-watching that share this loop.
-        --
-        -- The terrain survey is once per session and returns 0 without
-        -- writing anything once done, so calling it every day costs one
-        -- boolean test. It is NOT run at session start: a world being loaded
-        -- and its map being populated are different moments, and a survey
-        -- that runs too early would write an empty answer the
-        -- once-per-session guard then makes permanent.
-        local terrain_ok, regions = true, 0
+        local artifacts, scenes = safely('artifact scenes', sweep_artifact_images)
+        local slabs, memorials = safely('memorials', sweep_memorial_slabs)
+        -- The terrain survey is once per session. It is NOT run at session
+        -- start: a survey that runs before the map is populated would write
+        -- an empty answer the once-per-session guard then makes permanent.
+        local regions = 0
         if not terrain_surveyed then
-            terrain_ok, regions = pcall(survey_terrain)
+            regions = safely('terrain', survey_terrain)
         end
-        local census_ok, censused = pcall(take_citizen_census)
+        local censused = safely('census', take_citizen_census)
+        safely('lives', sweep_lives)
+        safely('death records', sweep_history)
+        safely('writings', sweep_writings)
+        write_event('fort_wealth', safely('wealth', lives.wealth_payload))
         local elapsed = dfhack.getTickCount() - started
-
-        -- Each failure is reported on its own and then zeroed, so one broken
-        -- sweep cannot suppress the other's numbers or feed an error STRING
-        -- into the %d below. (The previous shape chained these as
-        -- if/elseif, which silently skipped the timing line whenever the
-        -- sweep failed -- fine with one sweep, wrong with two.)
-        if not art_ok then
-            -- `artifacts` holds the error message when pcall failed.
-            dfhack.printerr('fortress-logger: artifact image sweep failed: '
-                            .. tostring(artifacts))
-            artifacts, scenes = 0, 0
-        end
-        if not slab_ok then
-            dfhack.printerr('fortress-logger: memorial slab sweep failed: '
-                            .. tostring(slabs))
-            slabs, memorials = 0, 0
-        end
-        if not terrain_ok then
-            dfhack.printerr('fortress-logger: terrain survey failed: '
-                            .. tostring(regions))
-            regions = 0
-        end
-        if not census_ok then
-            dfhack.printerr('fortress-logger: citizen census failed: '
-                            .. tostring(censused))
-            censused = 0
-        end
 
         if not sweep_reported then
             -- One line per session, whatever the numbers. This is the FIRST
@@ -971,30 +985,8 @@ local function autopsy_of(unit)
     return autopsy
 end
 
-eventful.onUnitDeath.fortress_logger = function(unit_id)
-    local unit = df.unit.find(unit_id)
-    if not unit then
-        return
-    end
-
-    -- Flush this unit's combat log BEFORE anything else, while it is still
-    -- reachable. The periodic snapshot only walks world.units.active, so a
-    -- unit that dies and leaves the map between snapshots would take its
-    -- unwritten tail with it -- and those are exactly the units in the
-    -- fights worth attributing. Costs one unit's worth of work, not the
-    -- whole map's, so it is effectively free.
-    --
-    -- Note the probe measured zero snapshot misses, but only over sparring,
-    -- where nothing dies. That made the measurement necessary but not
-    -- sufficient, so this is deliberate insurance against the case the
-    -- probe could not exercise rather than a response to an observed loss.
-    --
-    -- include_history=true because a unit can die before it was ever
-    -- baselined -- an invader that arrives and is killed between two
-    -- snapshots. Baselining it here would record a length nobody reads
-    -- again and silently discard everything it did. See flush_unit_reports.
-    flush_unit_reports(unit, true)
-
+-- Who died, and what the game says of it.
+local function death_payload(unit)
     -- unit.counters.death_cause (enum death_type; -1 means no specific
     -- cause was recorded) and unit.counters.death_id (-> df.incident,
     -- for event_year/criminal) are resolved HERE rather than deferred to
@@ -1057,8 +1049,8 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
             and 'unit_counter' or 'incident'
     end
 
-    write_event('unit_death', {
-        unit_id = unit_id,
+    return {
+        unit_id = unit.id,
         -- The id the WORLD knows this creature by, as opposed to the id this
         -- map does. Source: df.unit.xml:3002 -- `hist_figure_id`, an int32_t
         -- with ref-target='historical_figure', declared at top level inside
@@ -1110,15 +1102,103 @@ eventful.onUnitDeath.fortress_logger = function(unit_id)
         -- Logged to find out empirically whether it separates butchery from
         -- death by wounds; nothing depends on it yet.
         was_killed = unit.flags2.killed,
-        autopsy = autopsy_of(unit),
         -- Same reasoning as unit_arrival: lets the analysis layer separate
         -- "a dwarf died" from "a vulture died", which matters a lot for
         -- survival curves (see analysis/ingest.py build_survival_table).
         is_citizen = dfhack.units.isCitizen(unit),
         is_animal = dfhack.units.isAnimal(unit),
-    })
+    }
+end
 
-    check_population_change()
+-- The weapon, and who struck last, off the body itself.
+--
+-- Unlike the world's record of the death (sweep_history) this exists for
+-- everything that dies, historical figure or not. Sources: unit.last_hit,
+-- df.unit.xml:2735; unit.relationship_ids, :2731, indexed by
+-- unit_relationship_type.LastAttacker (:1577), which DF itself calls SLAYER.
+local function blow_payload(unit)
+    local attacker = unit.relationship_ids[df.unit_relationship_type.LastAttacker]
+    return {
+        weapon = lives.weapon_of(unit.last_hit),
+        last_attacker_unit_id = attacker ~= -1 and attacker or nil,
+    }
+end
+
+-- Write whatever is new about one dwarf's family, friends, dreams and
+-- memories. Nothing new, nothing written.
+local function record_life(unit)
+    local told = life_told[unit.id]
+    if not told then
+        told = {memories = {}}
+        life_told[unit.id] = told
+    end
+    local payload, news = {}, false
+    local function part(name, found, signature)
+        if found and signature ~= (told[name] or '') then
+            told[name] = signature
+            payload[name] = found
+            news = true
+        end
+    end
+    local hf = df.historical_figure.find(unit.hist_figure_id)
+    if hf then
+        part('family', safely('family', lives.family_of, hf))
+        part('bonds', safely('bonds', lives.bonds_of, hf))
+    end
+    if unit.status.current_soul then
+        part('dreams', safely('dreams', lives.dreams_of, unit))
+        local memories = safely('memories', lives.memories_of, unit,
+                                told.memories)
+        if memories and #memories > 0 then
+            payload.memories = memories
+            news = true
+        end
+    end
+    if news then
+        payload.unit_id = unit.id
+        payload.hist_figure_id = hf and hf.id or nil
+        payload.name = dfhack.units.getReadableName(unit)
+        write_event('citizen_life', payload)
+    end
+end
+
+eventful.onUnitDeath.fortress_logger = function(unit_id)
+    local unit = df.unit.find(unit_id)
+    if not unit then
+        return
+    end
+
+    -- Flush this unit's combat log BEFORE anything else, while it is still
+    -- reachable. The periodic snapshot only walks world.units.active, so a
+    -- unit that dies and leaves the map between snapshots would take its
+    -- unwritten tail with it -- and those are exactly the units in the
+    -- fights worth attributing. Costs one unit's worth of work, not the
+    -- whole map's, so it is effectively free.
+    --
+    -- Note the probe measured zero snapshot misses, but only over sparring,
+    -- where nothing dies. That made the measurement necessary but not
+    -- sufficient, so this is deliberate insurance against the case the
+    -- probe could not exercise rather than a response to an observed loss.
+    --
+    -- include_history=true because a unit can die before it was ever
+    -- baselined -- an invader that arrives and is killed between two
+    -- snapshots. Baselining it here would record a length nobody reads
+    -- again and silently discard everything it did. See flush_unit_reports.
+    safely('attribution', flush_unit_reports, unit, true)
+
+    -- Each part on its own, so the death is written whatever else is broken.
+    local payload = {unit_id = unit_id}
+    gather(payload, 'death', death_payload, unit)
+    gather(payload, 'place', place_of, unit)
+    gather(payload, 'weapon', blow_payload, unit)
+    payload.autopsy = safely('autopsy', autopsy_of, unit)
+    write_event('unit_death', payload)
+
+    -- Their turn in the weekly round may be days off, and it will not come.
+    if payload.is_citizen then
+        safely('lives', record_life, unit)
+    end
+    safely('population', check_population_change)
 end
 
 -- ============================================================
@@ -1406,6 +1486,45 @@ function take_citizen_census()
     return population
 end
 
+-- A seventh of the citizens each day, so everybody is read once a week.
+--
+-- Family and friendship move over seasons, and reading a dwarf's whole
+-- acquaintance is the dearest thing this script does. By unit id rather than
+-- by place in the list, which shifts whenever somebody dies.
+function sweep_lives()
+    life_day = life_day + 1
+    for _, unit in ipairs(dfhack.units.getCitizens(false, true)) do
+        if unit.id % 7 == life_day % 7 then
+            record_life(unit)
+        end
+    end
+end
+
+-- Deaths the world has entered in its history since the last look.
+--
+-- A sweep rather than a lookup in onUnitDeath, because nothing says DF has
+-- filed the event by then. Source: world.history.events,
+-- df.history_event.xml:154.
+function sweep_history()
+    local events = df.global.world.history.events
+    local read = history_read or #events
+    history_read = #events
+    for index = read, #events - 1 do
+        write_event('death_record', lives.death_record_of(events[index]))
+    end
+end
+
+-- Books, poems and songs finished here since the last look.
+-- Source: world.written_contents.all, df.world.xml:545.
+function sweep_writings()
+    local writings = df.global.world.written_contents.all
+    local read = writings_read or #writings
+    writings_read = #writings
+    for index = read, #writings - 1 do
+        write_event('writing', lives.writing_of(writings[index]))
+    end
+end
+
 -- One sighting pass, accumulated into level_seen.
 --
 -- The pass itself is in fortress_logger_census.lua; the accumulator and the
@@ -1488,14 +1607,7 @@ local function schedule_level_sample(generation)
             return
         end
 
-        -- pcall for the reason the artifact sweep documents: a raise here
-        -- would kill the timer loop, and this loop is now the only thing
-        -- that flushes level_activity.
-        local ok, err = pcall(sample_levels)
-        if not ok then
-            dfhack.printerr('fortress-logger: level sample failed: '
-                            .. tostring(err))
-        end
+        safely('levels', sample_levels)
 
         if level_sample_count >= LEVEL_SAMPLES_PER_FLUSH then
             -- Both captured BEFORE the flush, which resets them. Reporting
@@ -1504,10 +1616,8 @@ local function schedule_level_sample(generation)
             -- those differ exactly when a pass raised.
             local passes = level_sample_count
             local per_sample = level_sample_ms / passes
-            local flush_ok, levels = pcall(flush_level_activity, 'daily')
-            if not flush_ok then
-                dfhack.printerr('fortress-logger: level flush failed: '
-                                .. tostring(levels))
+            local levels = safely('levels', flush_level_activity, 'daily')
+            if not levels then
                 -- Clear it anyway, or a payload that cannot be encoded
                 -- fails identically forever and the census silently dies.
                 level_seen, level_sample_count, level_sample_ms = {}, 0, 0
@@ -1526,16 +1636,7 @@ local function schedule_level_sample(generation)
     end)
 end
 
-eventful.onItemCreated.fortress_logger = function(item_id)
-    local item = df.item.find(item_id)
-    if not item then
-        return
-    end
-
-    if not item.flags.artifact then
-        return
-    end
-
+local function artifact_payload(item)
     -- dfhack.items.getReadableDescription(item): "a string generally fit
     -- to usefully describe the item to the player" -- Lua API.rst line
     -- ~2199.
@@ -1576,8 +1677,8 @@ eventful.onItemCreated.fortress_logger = function(item_id)
         material = matinfo:toString()
     end
 
-    write_event('artifact_creation', {
-        item_id = item_id,
+    return {
+        item_id = item.id,
         item_type = df.item_type[item:getType()],
         item_subtype = item:getSubtype(),
         creator_hf_id = item:getMaker(),
@@ -1587,7 +1688,18 @@ eventful.onItemCreated.fortress_logger = function(item_id)
         material = material,
         art_description = art.art_description_of(item),
         improvements = art.improvements_of(item),
-    })
+    }
+end
+
+eventful.onItemCreated.fortress_logger = function(item_id)
+    local item = df.item.find(item_id)
+    if not item or not item.flags.artifact then
+        return
+    end
+
+    local payload = {item_id = item_id}
+    gather(payload, 'artifact', artifact_payload, item)
+    write_event('artifact_creation', payload)
 
     -- ------------------------------------------------------------
     -- Artifact image (the engraved/decorated scene, if any) -- a
@@ -1668,7 +1780,8 @@ eventful.onItemCreated.fortress_logger = function(item_id)
     -- captured fine) and still emitted no artifact_image line, with no way
     -- to tell which step had failed. Now the event is always written when
     -- the improvement is present, and carries WHY it could not be resolved.
-    for _, payload in ipairs(art.artifact_image_payloads(item, 'immediate')) do
+    for _, payload in ipairs(safely('artifact scenes', art.artifact_image_payloads,
+                                    item, 'immediate') or {}) do
         write_event('artifact_image', payload)
         if payload.resolved then
             local seen = artifact_image_seen[item_id] or {}
@@ -1741,12 +1854,7 @@ eventful.enableEvent(eventful.eventType.REPORT, 1)
 --   trade:     CARAVAN_ARRIVAL, DIPLOMAT_ARRIVAL, TRADE_DIPLOMAT_ARRIVAL
 --   flavor:    BIRTH_CITIZEN, MASTERPIECE_CONSTRUCTION
 
-eventful.onReport.fortress_logger = function(report_id)
-    local report = df.report.find(report_id)
-    if not report then
-        return
-    end
-
+local function report_payload(report)
     -- No filtering: every category is written, and schema.py turns
     -- `report_type` into an event_type. There is deliberately no early
     -- return here any more -- see the note above the handler.
@@ -1757,14 +1865,21 @@ eventful.onReport.fortress_logger = function(report_id)
     -- Python then can't name or group.
     local report_type = df.announcement_type[report.type] or report.type
 
-    write_event('report', {
-        report_id = report_id,
+    return {
+        report_id = report.id,
         report_type = report_type,
         text = report.text,
         pos_x = report.pos.x,
         pos_y = report.pos.y,
         pos_z = report.pos.z,
-    })
+    }
+end
+
+eventful.onReport.fortress_logger = function(report_id)
+    local report = df.report.find(report_id)
+    if report then
+        write_event('report', safely('report', report_payload, report))
+    end
 end
 
 -- ============================================================
@@ -1798,62 +1913,124 @@ eventful.onInvasion.fortress_logger = function(invasion_id)
         return
     end
 
-    write_event('invasion', {
-        invasion_id = invasion_id,
-        civ_id = invasion.civ_id,
-        size = invasion.size,
-        is_siege = invasion.flags.siege,
-        mission = df.mission_type[invasion.mission],
-    })
+    write_event('invasion', safely('invasion', function()
+        return {
+            invasion_id = invasion_id,
+            civ_id = invasion.civ_id,
+            size = invasion.size,
+            is_siege = invasion.flags.siege,
+            mission = df.mission_type[invasion.mission],
+        }
+    end))
 end
 
 -- ============================================================
--- New session on world load
+-- Starting and stopping with the fort
 -- ============================================================
 
--- Source: docs/dev/Lua API.rst (~lines 3653-3762) -- dfhack.onStateChange
--- registers a handler receiving SC_* codes (available in the core
--- context, as here); SC_WORLD_LOADED/SC_WORLD_UNLOADED are among the
--- documented codes. A new world/fort load should start a fresh session
--- file, matching this project's one-file-per-session design.
-dfhack.onStateChange.fortress_logger = function(code)
-    if code == SC_WORLD_LOADED then
-        start_new_session_log()
-        -- Must follow start_new_session_log(), which clears report_log_seen
-        -- for the new world. Called from here rather than from inside that
-        -- function because flush_unit_reports is defined further down the
-        -- file -- calling it from up there would compile to a global lookup
-        -- and silently do nothing. Same hazard the session-log functions
-        -- document, and the same one report_log_seen's declaration avoids.
-        baseline_all_units()
-    elseif code == SC_WORLD_UNLOADED then
-        stop_session_log()
+-- Try every capture once on whatever the fort has, and say which are off.
+--
+-- A field that moved in an update otherwise shows up as a kind of event that
+-- quietly never comes. A capture with nothing to try it on is listed as
+-- untested, which is not the same as working.
+local function self_check()
+    local world = df.global.world
+    local unit = dfhack.units.getCitizens(false, true)[1]
+    local hf = unit and df.historical_figure.find(unit.hist_figure_id)
+    local soul = unit and unit.status.current_soul
+    local artifact = #world.artifacts.all > 0 and world.artifacts.all[0].item
+    local reports = world.status.reports
+    local events, writings = world.history.events, world.written_contents.all
+    local working, untested, broken = {}, {}, {}
+
+    local function try(capture, sample, fn, ...)
+        if not sample then
+            untested[#untested + 1] = capture
+            return
+        end
+        safely(capture, fn, ...)
+        local list = broken_captures[capture] and broken or working
+        list[#list + 1] = capture
+    end
+    try('arrival', unit, arrival_payload, unit)
+    try('death', unit, death_payload, unit)
+    try('place', unit, place_of, unit)
+    try('weapon', unit, blow_payload, unit)
+    try('autopsy', unit, autopsy_of, unit)
+    try('family', hf, lives.family_of, hf)
+    try('bonds', hf, lives.bonds_of, hf)
+    try('dreams', soul, lives.dreams_of, unit)
+    -- A table of its own, or the check would count as having told them.
+    try('memories', soul, lives.memories_of, unit, {})
+    try('census', unit, census.citizen_census_payload)
+    try('levels', unit, census.sample_into, {})
+    try('wealth', true, lives.wealth_payload)
+    try('report', #reports > 0, report_payload, #reports > 0 and reports[0])
+    try('artifact', artifact, artifact_payload, artifact)
+    try('death records', #events > 0, lives.death_record_of,
+        #events > 0 and events[#events - 1])
+    try('writings', #writings > 0, lives.writing_of,
+        #writings > 0 and writings[#writings - 1])
+
+    write_event('logger_check', {
+        working = working, untested = untested, broken = broken})
+    if #broken > 0 then
+        dfhack.printerr('fortress-logger: OFF until fixed: '
+                        .. table.concat(broken, ', '))
+    else
+        dfhack.println(('fortress-logger: all %d captures work'):format(#working)
+                       .. (#untested > 0 and ('; nothing yet to try '
+                           .. table.concat(untested, ', ') .. ' on') or ''))
     end
 end
 
--- If a fort is already loaded when this script is (re)run -- the normal
--- case when enabling it manually from the DFHack console mid-session --
--- SC_WORLD_LOADED already fired before the handler above was attached
--- and won't fire again, so log_file would stay nil forever. Catch that
--- case explicitly. Source: dfhack.isWorldLoaded(), docs/dev/Lua API.rst
--- ("Checks if the world is loaded."); the "no events triggered
--- immediately after loading" caveat for late listeners is documented
--- directly above the EventManager events list in the same file.
-if dfhack.isWorldLoaded() then
+-- Open a log for the fort on screen, if there is one.
+--
+-- Fortress mode only: adventurers and legends load worlds too.
+-- Source: Lua API.rst:965 isMapLoaded, :2356 isFortressMode.
+local function begin_session()
+    if not dfhack.isMapLoaded() or not dfhack.world.isFortressMode() then
+        return
+    end
     start_new_session_log()
-    baseline_all_units()
+    if not log_file then
+        return
+    end
+    safely('attribution', baseline_all_units)
+    -- Take the measure of both lists now, not a day in.
+    safely('death records', sweep_history)
+    safely('writings', sweep_writings)
+    -- One generation for both loops, so one bump retires both. Started here
+    -- because timers in ticks die with the world (Lua API.rst:3621).
+    fortress_logger_snapshot_generation =
+        (fortress_logger_snapshot_generation or 0) + 1
+    schedule_report_snapshot(fortress_logger_snapshot_generation)
+    schedule_level_sample(fortress_logger_snapshot_generation)
+    safely('self check', self_check)
 end
 
--- Start the combat-attribution snapshot loop. Bumping the generation first
--- retires any timer still pending from a previous run of this script, so
--- re-running it mid-session doesn't leave two loops writing events.
-fortress_logger_snapshot_generation = (fortress_logger_snapshot_generation or 0) + 1
-schedule_report_snapshot(fortress_logger_snapshot_generation)
--- Phase 16's level sampler, on the same generation so one bump retires both
--- loops. Started here rather than from start_new_session_log for the same
--- reason the snapshot loop is: the timer is a property of this script
--- running, not of a fort being loaded, and sample_levels no-ops while there
--- is no session log open.
-schedule_level_sample(fortress_logger_snapshot_generation)
+-- Source: Lua API.rst:3640 onStateChange, :3744 the codes. SC_MAP_LOADED and
+-- not SC_WORLD_LOADED, because the fort has no name until the map is in.
+--
+-- One frame late on purpose. onMapLoad.init re-runs this whole script right
+-- after this event (Core.cpp: onStateChange, then handleLoadAndUnloadScripts),
+-- and that run opens a log itself. Starting here at once would open two files
+-- for one sitting. The re-run bumps the generation, which calls this off.
+dfhack.onStateChange.fortress_logger = function(code)
+    if code == SC_MAP_LOADED then
+        local generation = fortress_logger_snapshot_generation
+        dfhack.timeout(1, 'frames', function()
+            if fortress_logger_snapshot_generation == generation then
+                begin_session()
+            end
+        end)
+    elseif code == SC_MAP_UNLOADED or code == SC_WORLD_UNLOADED then
+        stop_session_log()
+    end
+end
+fortress_logger_stop = stop_session_log
 
-print('fortress-logger: loaded (unit_arrival + unit_death + artifact_creation + fort reports (moods/combat/tantrums/nobility/trade) + invasion + combat attribution + terrain/citizen/level census active)')
+-- The map is already up when onMapLoad.init or the console runs this.
+begin_session()
+
+print('fortress-logger: loaded, version ' .. LOGGER_VERSION)

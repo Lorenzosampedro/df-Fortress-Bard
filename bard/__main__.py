@@ -50,6 +50,10 @@ def main(argv=None):
         help="with --text, which session to render (default: -1, the latest)",
     )
     parser.add_argument(
+        "--notes", action="store_true",
+        help="print the liner notes of every season, as the UI tells them",
+    )
+    parser.add_argument(
         "--fort", action="store_true",
         help="print the State of the fort view (the overview, the depths, "
              "the cemetery and the museum) instead of the session's liner "
@@ -76,6 +80,10 @@ def main(argv=None):
         _force_utf8_stdout()
         return _print_fort_state(log_path, args.unremembered)
 
+    if args.notes:
+        _force_utf8_stdout()
+        return _print_notes(log_path, args.unremembered)
+
     if args.text:
         _force_utf8_stdout()
         return _print_text(log_path, args.session, args.prompt,
@@ -86,7 +94,7 @@ def main(argv=None):
 
 
 def _source_for(log_path):
-    """The fort `log_path` belongs to, as `(label, files)`.
+    """The fort `log_path` belongs to, as `(label, source)`.
 
     A path names a FILE; every view here wants a FORT. Those differ because
     a fort's history is routinely spread over several logs -- the logger used
@@ -99,13 +107,14 @@ def _source_for(log_path):
     the whole fort in one view and a single arbitrary file in the other.
     """
     from analysis.ingest import describe_source, list_log_sources
+    from analysis.logfiles import log_stem
     from pathlib import Path
 
     log_path = Path(log_path)
     for source in list_log_sources(log_path.parent):
         if any(Path(f) == log_path for f in source["files"]):
-            return describe_source(source), source["files"]
-    return log_path.stem, [log_path]
+            return describe_source(source), source
+    return log_stem(log_path), {"files": [log_path]}
 
 
 def _print_fort_state(log_path, unremembered=False):
@@ -128,13 +137,29 @@ def _print_fort_state(log_path, unremembered=False):
     from analysis.beasts import build_bestiary
     from bard import fort_state
 
-    label, files = _source_for(log_path)
-    timeline = load_timeline(files, include_abandoned=unremembered)
+    label, source = _source_for(log_path)
+    timeline = load_timeline(source, include_abandoned=unremembered)
     cemetery = build_cemetery(timeline)
     museum = build_museum(timeline)
     print(fort_state.render(cemetery, label, museum,
                             build_overview(timeline), build_depths(timeline),
                             build_bestiary(timeline)))
+    return 0
+
+
+def _print_notes(log_path, unremembered=False):
+    """The liner notes of the whole fort, oldest season first."""
+    from analysis.ingest import load_timeline
+    from analysis.seasons import build_seasons
+    from bard import notes
+
+    label, source = _source_for(log_path)
+    seasons = build_seasons(load_timeline(source, include_abandoned=unremembered))
+    if not seasons:
+        print(f"No events found in {label}.", file=sys.stderr)
+        return 1
+    print(f"{label}\n")
+    print("\n\n\n".join(notes.render(season, notes.WIDTH) for season in seasons))
     return 0
 
 
@@ -152,8 +177,8 @@ def _print_text(log_path, session_index, wrap_in_prompt, unremembered=False):
     # default picker happened to hand it -- on a real 8-file fort, an old
     # `session_region4.jsonl` -- while `--fort` on the same command line
     # showed the fort. Same fort, same invocation, two different answers.
-    label, files = _source_for(log_path)
-    timeline = load_timeline(files, include_abandoned=unremembered)
+    label, source = _source_for(log_path)
+    timeline = load_timeline(source, include_abandoned=unremembered)
     sessions = split_sessions(timeline)
     # Whole-fort indexes, not per-session -- see curate.curate() for why
     # a session-scoped index drops most of the joins the log contains.

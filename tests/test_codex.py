@@ -16,9 +16,10 @@ import pytest
 from analysis import ingest
 from analysis.beasts import build_bestiary
 from analysis.places import build_places
+from analysis.seasons import build_seasons, season_slices
 from bard import app as app_module
-from bard import charts, codex, curate
-from bard.app import BardApp, load_timeline_sessions
+from bard import charts, codex, curate, notes
+from bard.app import BardApp
 from tests.test_app_switching import write_fort
 
 
@@ -28,7 +29,8 @@ def _known(tmp_path, **fort):
     read = ingest.load_fort(source["files"])
     timeline, frames = read["timeline"], read["dataframes"]
     return {
-        "source": source, "sessions": load_timeline_sessions(timeline),
+        "source": source, "pages": season_slices(timeline),
+        "seasons": {s["q"]: s for s in build_seasons(timeline)},
         "events": len(timeline), "dataframes": frames,
         "survival": ingest.build_survival_table(
             frames.get("arrivals"), frames.get("deaths")),
@@ -52,15 +54,68 @@ def _data(page):
 def test_the_page_says_what_the_app_says(tmp_path):
     known = _known(tmp_path)
     data = _data(codex.page(codex.build_codex(**known)))
-    (session,) = known["sessions"]
+    page = known["pages"][0]
+    season = notes.compose(known["seasons"][page["q"]])
     told = [entry.text for entry in curate.curate(
-        session["events"], *known["indexes"].values())]
-    assert [entry[3] for entry in data["notes"][0]["entries"]] == told
+        page["events"], *known["indexes"].values())]
+    assert [text for _family, text in data["notes"][0]["entries"]] == told
+    assert data["notes"][0]["paragraphs"] == season["paragraphs"]
+    assert data["notes"][0]["gist"] == season["gist"]
     assert sum(sum(season) for season in data["seasons"]) == 3
     assert data["events"] == known["events"]
     assert len(data["charts"]) == sum(
         1 for chart in charts.build_all(
             known["dataframes"], known["survival"]).values() if chart)
+
+
+def _links(graves=(), units=(), lives=(), works=()):
+    """What `_names` links, as {name: [kind, ...]}."""
+    found = {}
+    for name, kind, _n in codex._names(
+            [{"who": who} for who in lives],
+            [{"name": name, "born": born, "died": 100, "known": known}
+             for name, born, known in graves],
+            [{"name": name} for name in works], {"beasts": []}, None,
+            dict(enumerate(units))):
+        found.setdefault(name, []).append(kind)
+    return found
+
+
+def test_a_name_leads_to_its_life_first_and_its_stone_too():
+    bo = 'Urist Bo "Oddthe", Miner'
+    assert _links([(bo, 50, True)], [bo], ["Urist Bo"]) == {"Urist Bo": ["life", "grave"]}
+
+
+def test_a_name_two_dwarves_answer_to_is_no_link():
+    one, other = 'Urist Bo "Oddthe", Miner', 'Urist Bo "Mudbeard", Cook'
+    assert _links([(one, 50, True)], [one, other]) == {}
+    assert _links([(one, 50, True), (other, 60, True)]) == {}
+
+
+def test_a_second_stone_for_one_dwarf_does_not_cost_the_link():
+    bo = 'Urist Bo "Oddthe", Miner'
+    assert _links([(bo, 50, True), (bo, 50, True)], [bo], ["Urist Bo"]) == {
+        "Urist Bo": ["life", "grave"]}
+
+
+def test_an_old_stone_is_not_linked_to_somebody_living_with_the_name():
+    bo = "Urist Bo, Miner"
+    assert _links([(bo, 5, False)], [bo]) == {}
+    assert _links([(bo, 5, False)]) == {"Urist Bo": ["grave"]}
+
+
+def test_a_work_is_linked_by_the_word_the_notes_use():
+    assert _links(works=["Eshomumer, Silentblush (Shield)"]) == {"Eshomumer": ["work"]}
+    # A sock named for a dwarf: which one is meant is not ours to say.
+    assert _links([("Urist Bo, Miner", 50, True)], works=["Urist Bo, Hero (Sock)"]) == {}
+
+
+def test_every_link_on_the_page_leads_somewhere(tmp_path):
+    data = codex.build_codex(**_known(tmp_path))
+    held = {"life": data["lives"], "grave": data["graves"],
+            "work": data["works"], "beast": data["beasts"]}
+    assert all(n < len(held[kind]) for _name, kind, n in data["names"] if kind in held)
+    assert all(n < len(data["lives"]) for note in data["notes"] for n in note["lives"])
 
 
 def test_a_death_is_counted_in_its_own_season():
@@ -205,3 +260,16 @@ def test_the_mountain_keeps_the_weightiest_halls_in_order_of_depth():
 
 def test_a_log_without_places_leaves_the_rock_closed():
     assert codex._halls(_places()) == []
+
+
+def test_the_world_leads_only_to_chapters_the_page_has_and_its_key_is_free():
+    # Phase 35: a station's "Step inside" that names a chapter the page does
+    # not have would land on the Overview without a word.
+    page = codex.TEMPLATE.read_text(encoding="utf-8")
+    world = page[page.index("const World = (() => {"):page.index("/* ---------- the threshold ----------")]
+    chapters = re.search(r"const CHAPTERS = (\[\[.*?\]\]);", page).group(1)
+    ids = set(re.findall(r"\['(\w+)','", chapters))
+    keys = set(re.findall(r"','(\w)'\]", chapters))
+    led = set(re.findall(r"go\('(\w+)'\)", world))
+    assert led and led <= ids, led - ids
+    assert "w" not in keys

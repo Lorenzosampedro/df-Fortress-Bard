@@ -122,6 +122,10 @@ death it commemorates. Note it **cannot be backfilled**: resolving a unit to
 its histfig needs the running game, so a death logged without it is
 unjoinable for good.
 
+Since logger 18 also `x`/`y`/`z`, `last_attacker_unit_id`, and `weapon`
+(`type`, `name`, `material`, and `shot_from` for a bow), read off the body, so
+animals have them too. `unit_arrival` has `x`/`y`/`z` as well.
+
 **`is_citizen` is always `false` here, and that is DF's answer, not a bug.**
 `dfhack.units.isCitizen()` asks whether a unit is a *living* member of the
 fort, and by the time the death hook fires it isn't — 624 of 624 real logged
@@ -529,12 +533,42 @@ moment it was written, so it sorts into the account alongside everything
 else. The Bard never aggregates, counts or filters notes the way it does
 combat and casualties — a note arrives already curated.
 
-**`session_started`** / **`session_ended`** (from `fortress-logger.lua`'s
-own `SC_WORLD_LOADED`/`SC_WORLD_UNLOADED` handling). A single fort's log
-file spans multiple separate play sessions (it's opened in append mode),
-so these mark where one sitting ends and the next begins within that same
-file — needed for the Bard to scope "this session" rather than a fort's
-entire history.
+**`citizen_life`** (daily sweep, a seventh of the citizens each day; and at
+death) — who they are tied to and what they carry. Holds only the parts that
+changed since the last one: `family` (`type`, e.g. `SPOUSE`, `MOTHER`,
+`DEITY`), `bonds` (friends and enemies, with DF's own `love` from -100 to 100;
+acquaintances are left out), `dreams` (`type`, `accomplished`) and `memories`
+(long-term and core ones, each told once, with the `emotion`, the `thought`
+that caused it and its date). People are `hf` ids with a name.
+
+**`death_record`** (daily sweep) — the world's own record of a death at this
+site: `victim_hf`, `slayer_hf`, `slayer_name`, `cause`, `weapon`. Joins to
+`unit_death` on `hist_figure_id`. Only historical figures get one.
+
+**`fort_wealth`** (daily) — the eleven figures behind the wealth screen, as DF
+last worked them out.
+
+**`writing`** (daily sweep) — a book, poem or song by a citizen, finished since
+the sitting began.
+
+**`logger_check`** (at load) — which captures work on this fort, which are
+`broken`, and which had nothing to be tried on (`untested`).
+
+**`capture_failed`** — a capture raised, usually because a DF update moved a
+field. Written once per capture and sitting; the rest goes on.
+
+None of these six is told by the Bard yet, and their fields are unverified
+until a playtest.
+
+**`session_started`** / **`session_ended`** — one sitting, which since logger
+18 is also one file. Older files hold every sitting of a fort in a row.
+
+Since logger 18 `session_started` also says which save it came from. The
+logger keeps `fort_uid` and `session_id` inside the save, so the next load
+finds the `parent_session` it goes on from, and the date it starts at is where
+that parent was cut: anything later in it was never saved. `record_kept` is
+false if DFHack would not store them. `wall_time`, `df_version`,
+`dfhack_version` and `logger_version` say when, and by what, it was written.
 
 `session_started` also carries the fort's **identity**, so a log says
 which fort it belongs to rather than relying on its filename: `fort_name`,

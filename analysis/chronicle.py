@@ -41,7 +41,7 @@ HERALDS = ("megabeast_arrival", "werebeast_arrival", "invasion", "ambush",
 TANTRUMS = ("tantrum", "citizen_tantrum", "possessed_tantrum")
 BREAKING = ("stressed_citizen", "citizen_lost_to_stress")
 
-def _plain(name):
+def plain(name):
     """A name as DF's announcements write it: no nickname, no profession."""
     own = own_name(name) or text(name)
     return re.sub(r'\s*"[^"]*"', "", own).strip()
@@ -191,7 +191,7 @@ def build_chronicle(events):
         until = runs[index + 1][0]["tick"] - 1 if index + 1 < len(runs) else ended
         killers = killers_of(run, losses["names"], losses["ends"])
         # Named in a stress report within the year before they died.
-        fallen = {_plain(death["name"]): death["tick"] for death in run}
+        fallen = {plain(death["name"]): death["tick"] for death in run}
         broken = {who for tick, kind, payload in griefs if kind in BREAKING
                   for who in [text(payload.get("text")).split(",")[0]]
                   if who in fallen and 0 <= fallen[who] - tick <= TICKS_PER_YEAR}

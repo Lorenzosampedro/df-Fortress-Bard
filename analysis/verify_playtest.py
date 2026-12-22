@@ -24,10 +24,11 @@ otherwise is how "verified" quietly comes to mean "didn't crash":
 Exit code is non-zero only for FAIL. SKIP is honest, not broken.
 """
 
-import glob
 import json
 import os
 import sys
+
+from analysis.logfiles import open_log, session_files
 
 PASS, FAIL, SKIP = "PASS", "FAIL", "SKIP"
 
@@ -38,6 +39,31 @@ def _decode(raw):
         return raw.decode("utf-8")
     except UnicodeDecodeError:
         return raw.decode("cp437")
+
+
+def fort_rows(path):
+    """Every row of the fort `path` belongs to.
+
+    Since logger 18 each sitting has a file of its own, so a claim about the
+    fort needs its siblings: the files whose first line carries the same
+    fort_uid. Older logs hold the whole fort in one file.
+    """
+    def uid_of(name):
+        try:
+            with open_log(name) as handle:
+                first = json.loads(_decode(handle.readline()))
+            return (first.get("payload") or {}).get("fort_uid")
+        except (OSError, EOFError, ValueError, AttributeError):
+            return None
+
+    uid = uid_of(path)
+    if not uid:
+        return load(path, whole_file=True)[0]
+    rows = []
+    for name in _logs_in(os.path.dirname(path) or "."):
+        if uid_of(name) == uid:
+            rows += load(name, whole_file=True)[0]
+    return rows
 
 
 def load(path, whole_file=False):
@@ -59,7 +85,7 @@ def load(path, whole_file=False):
     Returns (rows, clean_utf8, scope) where scope describes what was read.
     """
     raw_lines, rows_all = [], []
-    with open(path, "rb") as handle:
+    with open_log(path) as handle:
         for raw in handle:
             raw = raw.strip()
             if not raw:
@@ -142,7 +168,7 @@ def vintage(rows):
                 "phase10": version >= 10, "phase11": version >= 11,
                 "phase12": version >= 12, "phase13": version >= 13,
                 "phase15": version >= 15, "phase16": version >= 16,
-                "phase17": version >= 17,
+                "phase17": version >= 17, "logger18": version >= 18,
                 "version": version}
 
     deaths = of_type(rows, "unit_death")
@@ -164,6 +190,7 @@ def vintage(rows):
     return {"phase8": phase8, "phase9": phase9, "phase10": False,
             "phase11": False, "phase12": False, "phase13": False,
             "phase15": False, "phase16": False, "phase17": False,
+            "logger18": False,
             "version": None}
 
 
@@ -1184,6 +1211,141 @@ def check_module_split(rows, ctx):
     return PASS, f"all timed modules reported ({counts}); {art}"
 
 
+# ------------------------------------------------------------------
+# Logger 18: phases 36b, 39 and 40.
+# ------------------------------------------------------------------
+
+def _too_old(ctx):
+    return _stale(ctx.get("logger18"), "logger 18")
+
+
+def check_captures_work(rows, ctx):
+    """The logger's own check, and anything that broke later."""
+    stale = _too_old(ctx)
+    if stale:
+        return stale
+    failed = of_type(rows, "capture_failed")
+    if failed:
+        return FAIL, "; ".join(f"{p.get('capture')}: {p.get('error')}"
+                               for p in failed)
+    checked = of_type(rows, "logger_check")
+    if not checked:
+        return FAIL, "no logger_check: the script stopped while starting up"
+    untested = checked[-1].get("untested") or []
+    if untested:
+        return PASS, (f"{len(checked[-1]['working'])} work; nothing to try "
+                      + ", ".join(untested) + " on at load")
+    return PASS, f"all {len(checked[-1]['working'])} work"
+
+
+def check_save_is_signed(rows, ctx):
+    stale = _too_old(ctx)
+    if stale:
+        return stale
+    started = of_type(rows, "session_started")[-1]
+    if not started.get("record_kept"):
+        return FAIL, "DFHack would not keep the record in the save"
+    if started.get("parent_session"):
+        return PASS, f"goes on from sitting {started['parent_session']}"
+    return SKIP, ("first signed sitting of this save: save, quit, load it again "
+                  "and re-run this")
+
+
+def check_the_parent_is_here(rows, ctx):
+    """The record followed the save, and names a sitting we hold."""
+    stale = _too_old(ctx)
+    if stale:
+        return stale
+    started = of_type(ctx["all_rows"], "session_started")
+    here = {p.get("session_id") for p in started}
+    parents = [p["parent_session"] for p in started if p.get("parent_session")]
+    if not parents:
+        return SKIP, "no sitting goes on from another yet: load the save again"
+    missing = [p for p in parents if p not in here]
+    if missing:
+        return SKIP, (f"{len(missing)} parent(s) not among this fort's logs: "
+                      "moved or deleted files, or a save from another machine")
+    return PASS, f"all {len(parents)} parents found"
+
+
+def check_deaths_have_places(rows, ctx):
+    stale = _too_old(ctx)
+    if stale:
+        return stale
+    deaths = of_type(rows, "unit_death")
+    if not deaths:
+        return SKIP, "nothing died"
+    placed = [p for p in deaths if p.get("z") is not None]
+    if not placed:
+        return FAIL, (f"none of {len(deaths)} deaths has a place: getPosition "
+                      "does not answer inside onUnitDeath")
+    return PASS, f"{len(placed)} of {len(deaths)} deaths have a place"
+
+
+def check_weapons(rows, ctx):
+    stale = _too_old(ctx)
+    if stale:
+        return stale
+    armed = [p["weapon"] for p in of_type(rows, "unit_death")
+             + of_type(rows, "death_record") if isinstance(p.get("weapon"), dict)]
+    if not armed:
+        return SKIP, "no death by a weapon: have a soldier kill something"
+    names = sorted({w.get("name") or w.get("type") or "?" for w in armed})
+    return PASS, f"{len(armed)}, among them " + ", ".join(names[:4])
+
+
+def check_death_records(rows, ctx):
+    stale = _too_old(ctx)
+    if stale:
+        return stale
+    records = of_type(rows, "death_record")
+    if not records:
+        return SKIP, "the world filed no death here: a citizen has to die"
+    figures = {p.get("hist_figure_id") for p in of_type(rows, "unit_death")}
+    joined = [p for p in records if p.get("victim_hf") in figures]
+    if not joined:
+        # Somebody else's death at the site is no evidence against. Records
+        # coming in while none of our own dead is among them is.
+        if any(p.get("is_citizen") for p in of_type(rows, "unit_death")):
+            return FAIL, (f"{len(records)} records and dead citizens, but no "
+                          "record is of a death in this log")
+        return SKIP, f"{len(records)} records, none of a death in this log"
+    named = [p for p in joined if p.get("slayer_name")]
+    return PASS, f"{len(joined)} joined to a death, {len(named)} name the slayer"
+
+
+def check_lives(rows, ctx):
+    stale = _too_old(ctx)
+    if stale:
+        return stale
+    days = len(of_type(rows, "citizen_census"))
+    lives = of_type(rows, "citizen_life")
+    if not lives:
+        if days >= 7:
+            return FAIL, f"{days} days and not one citizen_life"
+        return SKIP, "everyone is read once a week: play seven days"
+    parts = {part: sum(1 for p in lives if p.get(part))
+             for part in ("family", "bonds", "dreams", "memories")}
+    found = ", ".join(f"{part} x{n}" for part, n in parts.items())
+    if days >= 7 and not all(parts.values()):
+        return SKIP, (f"{found}: a zero may be true of a young fort; look at "
+                      "one dwarf's own page in the game and compare")
+    return PASS, found
+
+
+def check_wealth(rows, ctx):
+    stale = _too_old(ctx)
+    if stale:
+        return stale
+    totals = [p.get("total") for p in of_type(rows, "fort_wealth")]
+    if not totals:
+        return SKIP, "no day has passed"
+    if not any(totals):
+        return SKIP, "total is 0: DF has not counted yet, or this is not it"
+    return PASS, (f"{totals[-1]:,} at the last count: compare with the wealth "
+                  "on the game's own screen")
+
+
 CHECKS = [
     ("Lua script ran at all",            check_script_ran),
     ("Phase 8 — UTF-8 on write",         check_utf8),
@@ -1210,11 +1372,23 @@ CHECKS = [
     ("Phase 16 — sampling is cheap",      check_level_sampling_is_cheap),
     ("Phase 17 — levels carry elevations", check_elevation_offset),
     ("Phase 18 — split modules reported", check_module_split),
+    ("Logger 18 — every capture works",   check_captures_work),
+    ("Logger 18 — the save is signed",    check_save_is_signed),
+    ("Logger 18 — parents are found",     check_the_parent_is_here),
+    ("Logger 18 — deaths have places",    check_deaths_have_places),
+    ("Logger 18 — weapons are named",     check_weapons),
+    ("Logger 18 — the world's records",   check_death_records),
+    ("Logger 18 — lives",                 check_lives),
+    ("Logger 18 — wealth",                check_wealth),
 ]
 
 
+def _logs_in(directory):
+    return [str(path) for path in session_files(directory)]
+
+
 def newest_log(directory="logs/raw"):
-    found = glob.glob(os.path.join(directory, "*.jsonl"))
+    found = _logs_in(directory)
     return max(found, key=os.path.getmtime) if found else None
 
 
@@ -1256,7 +1430,7 @@ def main(argv=None):
     # they commemorate are spread over the fort's whole history. Those checks
     # read `all_rows`; everything else stays scoped to the last session, which
     # is what makes "does the code that just ran work" answerable at all.
-    ctx["all_rows"] = rows if whole_file else load(path, whole_file=True)[0]
+    ctx["all_rows"] = rows if whole_file else fort_rows(path)
     if ctx.get("version"):
         era = f"logger_version {ctx['version']}"
     elif ctx["phase9"] is True:

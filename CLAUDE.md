@@ -13,7 +13,7 @@ DFHack-based Dwarf Fortress session journal logger. Captures broad fort events
   If you can't point to a source, flag it as unverified rather than writing it.
 - Reference docs: https://docs.dfhack.org/en/stable/docs/Lua%20API.html
   and plugin-specific pages (e.g. eventful.lua in DFHack source).
-- Pinned DFHack version: 53.15-r2 — API details can shift
+- Pinned DFHack version: 53.15-r2 (installed here: 53.17-r1) — API details can shift
   between releases, so check the docs version-selector matches.
 - New/unverified API calls should be isolated (one function per test) so
   they can be tried in the in-game :lua console before being committed to
@@ -46,9 +46,11 @@ DFHack-based Dwarf Fortress session journal logger. Captures broad fort events
   output, not adding another unit test — that is how the NaN-truthiness bug
   (91 of 550 deaths misfiled, nothing raised) was found. Prefer one real
   render over three more assertions.
-- **Lua changes cannot be verified here** — there is no Lua interpreter on
-  this machine, so nothing parses `fortress-logger.lua` until DF loads it.
-  When a change touches the Lua, add its check to `VERIFY.md` and a matching
+- **Lua changes can be run here, but not verified.** `tests/test_lua_runs.py`
+  runs the scripts in DFHack's own `lua53.dll` against a fake game, which
+  proves they parse and flow, not that DF's structs hold what the fake says.
+  When a change touches the Lua, add it to those tests, its check to
+  `VERIFY.md` and a matching
   assertion to `analysis/verify_playtest.py` in the same pass. A phase that
   ships without one becomes an unverifiable claim nobody remembers to test;
   three of them had accumulated before that file existed.
@@ -97,7 +99,7 @@ one is here because doing it the other way had already cost something.
   their own tests. When a second module wants a private, look for the module
   that should exist instead.
 - **When you cannot run it, encode the design rule as an executable check.**
-  There is no Lua interpreter here, so "no module owns mutable state" is
+  Nothing at run time would show it, so "no module owns mutable state" is
   enforced by `tests/test_lua_modules.py`, not by a comment nobody re-reads.
   A rule that lives only in prose is a rule the next edit will break while
   looking perfectly innocent in review.
@@ -120,8 +122,8 @@ one is here because doing it the other way had already cost something.
    `eventful` plugin's `EventManager`, and appends one JSON line per event to
    the current session's log file. It is intentionally "dumb": no filtering,
    scoring, or interpretation — that logic belongs in Python.
-2. A new log file starts each time a new world/fort is loaded
-   (`SC_WORLD_LOADED`), named `logs/raw/session_<fort-name-or-timestamp>.jsonl`.
+2. A new log file starts each time a fort is loaded (`SC_MAP_LOADED`,
+   fortress mode only), and names the sitting its save came from.
 3. `analysis/ingest.py` loads one or many session JSONL files into pandas
    dataframes; `analysis/schema.py` defines/validates event types and parses
    the common envelope into typed, event-specific sub-dataframes (e.g. a
@@ -151,15 +153,16 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
 ### Repo layout
 - `dfhack_script/` — `fortress-logger.lua` (continuous event capture, and
   the owner of all session state), `fortress_logger_common.lua` (shared
-  config/helpers, loaded via `reqscript`), the three stateless subsystem
+  config/helpers, loaded via `reqscript`), the four stateless subsystem
   modules `fortress_logger_art.lua` / `fortress_logger_terrain.lua` /
-  `fortress_logger_census.lua` (see GOTCHAS.md on why they hold no state), `gui/bard.lua` (the player-run Bard trigger command),
+  `fortress_logger_census.lua` / `fortress_logger_lives.lua` (see GOTCHAS.md on why they hold no state), `gui/bard.lua` (the player-run Bard trigger command),
   `gui/bard-note.lua` (player-written `player_note` events), and
   `dump-creature-raws.lua` (one-shot race id → name dump, for logs written
   before `race_name` was logged inline).
   The whole folder is installed into a DFHack install's script path
   (symlinked, copied, or registered in `script-paths.txt` — see README).
-- `logs/raw/` — one `.jsonl` per fort session; gitignored except `.gitkeep`.
+- `tools/` — `compress_logs.py`, the only thing that may replace a log.
+- `logs/raw/` — one `.jsonl` (or `.jsonl.gz`) per sitting; gitignored except `.gitkeep`.
 - `README.md` — the GitHub landing page: pitch, sample output, quickstart,
   and a map of `docs/`. Deliberately short. The detail it used to hold now
   lives in `docs/`, split by audience question: `events.md` (every event type
@@ -184,7 +187,9 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
 - `analysis/` — Python ingestion (`ingest.py`), schema/validation
   (`schema.py`), where things happened (`places.py`), the creatures of
   renown (`beasts.py`), the fort by season and its crises (`chronicle.py`),
-  who killed whom (`nemesis.py`), whose dead they are (`losses.py`, shared by
+  which sittings are true (`lineage.py`), finding and opening logs
+  (`logfiles.py`), DFHack updates (`check_dfhack.py`),
+  who killed whom (`nemesis.py`), what each season held (`seasons.py`), whose dead they are (`losses.py`, shared by
   both), and notebooks.
   Presentation-agnostic.
 - `tests/` — pytest suite (`pytest` from the repo root). Covers the bugs
@@ -204,7 +209,7 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
 - `bard/` — The Bard, a standalone `textual` terminal app
   (`python -m bard`): `curate.py` (mode a, the curated event log),
   `charts.py` (mode b, chart data), `prompt.py` (the bundled LLM prompt
-  template), `fort_map.py` (the 3D map), `chronicle.py` (the
+  template), `notes.py` (the liner notes, a page per season), `fort_map.py` (the 3D map), `chronicle.py` (the
   Chronicle's words, shared with the Engraving, and its widget), `nemesis.py` (the
   same for the killers), `bestiary.py` (the words
   about a beast, shared by the tab and the Engraving), `bodies.py` (which of 16

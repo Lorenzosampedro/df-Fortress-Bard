@@ -98,7 +98,13 @@ SCOPING_EVENTS = ("session_started", "session_ended", "bard_requested")
 # being counted that way (it was skipped for lack of a formatter, which is a
 # different thing from being excluded on purpose) and is corrected here.
 DATA_EVENTS = ("report_attribution", "memorial_slab", "fort_terrain",
-               "citizen_census", "level_activity")
+               "citizen_census", "level_activity",
+               # Logger 18. The logger on itself, then the fort's state again.
+               "logger_check", "capture_failed", "citizen_life",
+               "death_record", "fort_wealth",
+               # One a game may see in a year, and a story when it comes; it
+               # waits here until a real one shows what DF calls a title.
+               "writing")
 
 # Stress warnings recur for the same unhappy dwarf, so they're collapsed
 # into runs rather than printed one per warning. A week, because stress
@@ -201,7 +207,7 @@ def _fmt_report_text(payload):
 # through to the generic "died of x" below reads better than repeating
 # DFHack's stopgap. The handful of enum values its table doesn't reach at all
 # (LEAPT_FROM_HEIGHT, DROWN_SELF, EXECUTION_GENERIC) fall through the same way.
-_CAUSE_PHRASES = {
+CAUSE_PHRASES = {
     "OLD_AGE": "died of old age",
     "HUNGER": "starved to death",
     "THIRST": "died of dehydration",
@@ -476,7 +482,7 @@ def _fmt_unit_death(payload):
     # _present, not plain truthiness: a NaN cause off a dataframe row is
     # truthy and stringifies to "nan", which reads out as "died of nan".
     raw_cause = payload.get("cause") if schema._present(payload.get("cause")) else None
-    phrase = _CAUSE_PHRASES.get(str(raw_cause).upper()) if raw_cause else None
+    phrase = CAUSE_PHRASES.get(str(raw_cause).upper()) if raw_cause else None
     if phrase:
         line = f"{phrasing.who(payload)} {phrase}"
     else:
@@ -1541,8 +1547,14 @@ def _aggregate_combat(rows, death_ticks, attribution=None, unit_names=None):
 
         # Placed at the battle's first blow, so it introduces the fight
         # rather than trailing it. Counts every blow, quoted ones included.
+        # A fight nobody filed and nobody died near is not called one: in
+        # old logs those are nearly all soldiers hitting each other.
+        unfiled = (all(_blow_category(b, attribution) is None for b in fighting)
+                   and not _killing_blows(fighting, death_ticks))
         entries.append(Entry(
             first["absolute_tick"], first["year"], first["season"],
+            f"⚔ Blows were traded — {total}, and the log does not say "
+            "whether in training." if unfiled else
             f"⚔ Fighting broke out — {total} "
             f"{'blow' if total == 1 else 'blows'} struck.",
             "combat",
@@ -1699,7 +1711,13 @@ def _aggregate_deaths(rows, unit_names=None):
                 # thing twice: being struck down IS being slain by someone.
                 # With a killer named, the combat causes add nothing.
                 if cause and not (killer and cause in _CAUSES_IMPLIED_BY_A_KILLER):
-                    text += f" of {cause}"
+                    # The same words one death gets: "died of trap" was what
+                    # DF's enum said, not what anybody would.
+                    how = CAUSE_PHRASES.get(
+                        _shared_value(group, lambda p: p.get("cause")))
+                    text = (f"{count} {phrasing.race_plural(first['payload'])} "
+                            + re.sub(r"^was ", "were ", how) if how
+                            else text + f" of {cause}")
                 if killer:
                     text += f", slain by {killer}"
                 text += "."

@@ -30,11 +30,14 @@ import pytest
 from bard.app import BardApp, ChartPanel
 
 
-def write_fort(directory, name, entity_id, deaths, race="dwarf"):
-    """A log with enough shape for the Data tab to have something to draw."""
+def write_fort(directory, name, entity_id, deaths, race="dwarf", fort=None):
+    """A log with enough shape for the Data tab to have something to draw.
+
+    `name` is the file's, and the fort's unless `fort` says otherwise.
+    """
     lines = [{"tick": 1, "year": 100, "season": "spring",
               "event_type": "session_started",
-              "payload": {"world_name": "W", "fort_name": name,
+              "payload": {"world_name": "W", "fort_name": fort or name,
                           "fort_entity_id": entity_id}}]
     for i in range(deaths):
         lines.append({

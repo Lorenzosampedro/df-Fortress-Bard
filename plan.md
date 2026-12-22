@@ -526,6 +526,8 @@ clone has no log to open, because `logs/raw` is gitignored.
 
 ### Phase 22 — Positions at the source (Lua, needs a playtest)
 
+**The places are built** (logger 18). The 16x16 blocks are not.
+
 `x`/`y`/`z` on `unit_death` and `unit_arrival`, and citizen presence per 16x16
 block beside each level. Gives real movement heatmaps and exact places for
 every death, hunger included. `dfhack.units.getPosition` is already cited in
@@ -607,6 +609,9 @@ it upward for worse, so a rising line reads backwards. The axis is the mood.
 
 ### Phase 32 — Wealth, in total and per dwarf (Lua, needs a playtest)
 
+**The daily figures are built** (logger 18, without `population`, which the
+census beside it has). The chart is not.
+
 **Question it answers:** is the fort getting richer, or only bigger?
 
 **What the log will hold**, beside the daily census. INVENTED figures:
@@ -673,40 +678,57 @@ biome, vegetation, savagery, evil), the mountain you enter is the one
 
 ### Phase 34b — The Reckoning: SHIPPED 2026-12-17, see `IMPLEMENTED.md`.
 
-### Phase 35 — The fort as a world you steer (FEASIBILITY, not a proposal yet)
+### Phase 35 — The world: SHIPPED 2026-12-17, see `IMPLEMENTED.md`.
 
-The mingshendu idea, translated: the Overview's mountain becomes a place the
-camera moves through. Each hall, the cemetery, the museum and the bestiary is
-a station with a short card and **Step inside**, which opens the chapter that
-exists today.
+Still open from its sample, for a phase of their own if wanted:
+- The museum and the worst crisis as stations of their own, at the level
+  where most of it happened.
+- One line from the Chronicle on a hall's card (the killing ground: "the
+  olm men in autumn 113 took 40 of 59"), by matching crises to halls by level.
 
-**Why it is feasible:**
-- The renderer exists. `paint()` raymarches distance functions into character
-  cells, and `massif()` already builds a different mountain for every fort
-  from `D.halls`: rooms, shafts, lamps, trees, graves, skulls, eyes. Procedural
-  per fort is already true; nothing is made by hand per fort.
-- The camera already turns, and the mountain already knows which hall is under
-  the pointer (`hall(e)`), which is most of "click a station".
+**Order:** nothing queued; the two open items above, the wealth event in the logger, or the new scenes' sentences in the Bard.
 
-**Why it is hard:**
-- *Speed.* `paint()` runs on the CPU, one ray per cell, up to 64 steps each.
-  The massif at 106 columns is fine still and already drops to half
-  resolution while dragged. Full screen and moving every frame is roughly five
-  to ten times that work.
-- *Data.* The log holds levels, counts and halls, not the fort tile by tile.
-  Any world is an interpretation, as today's mountain is. Phase 22 (positions
-  in the log) is what would bring it closer to the real fort.
+---
 
-**Three ways in, cheapest first:**
+## Phases 36 to 40 — Audit of 2026-12-22 (all built; logger 18 waits for a playtest)
 
-| | what it is | cost | risk |
-|---|---|---|---|
-| A | **On rails.** The camera glides between fixed stations (gate, each hall, top to bottom), coarse while moving, fine when it stops. Arrows or a click move it. | small: one camera path over `massif()` | low |
-| B | **Free orbit.** Drag to circle the mountain, wheel to go up and down the shaft. | medium | frame rate on slow machines |
-| C | **WebGL.** The same distance functions in a shader, the ASCII made per cell on the GPU. Smooth free flight. | large: every SDF rewritten in GLSL, a second renderer to keep in step | a big surface nothing here can test |
+Measured on `logs/raw`, on DFHack source at 53.15-r2 and 53.18-r1, and on the
+saved Engraving in a browser. 785 tests pass; none of the faults below fails one.
 
-**Recommendation:** A, after 33. It gives the mingshendu feel (a world,
-stations, "step inside") without a second renderer, and it can grow into B.
-C only if A proves the idea and the frame rate is what holds it back.
+### Phase 36 — One fort, one history
 
-**Order:** the decision on 35, stopping for review after each.
+**Question it answers:** can two forts, or two saves of one fort, ever be told
+as one?
+
+Today they can:
+
+| Fault | Evidence |
+|---|---|
+| Two forts from copies of one world share an entity id, so they are grouped as one and the later one is marked abandoned | reproduced with synthetic logs: one fort's dead vanish |
+| Same fort name and entity id in two worlds write to ONE file (the name has no world in it) | reproduced: same loss |
+| `_drop_repeat_events` treats a repeated `report_id` as a repeat | 259 ids repeat across the Dangledmines files, all 259 with different text; 277 real events dropped |
+| Two saves played over the same dates in different files are both kept (`dig` and `autosave 1`) | Id Mersethathel "died" in winter 115 and is in 93 censuses of the living from 118 |
+| The log opens on `SC_WORLD_LOADED`, before the fort's name is readable | 23 stub markers in `session_The_Portentous_Domain.jsonl` |
+| Nothing checks for fortress mode | adventure or legends play would open a log too |
+
+**36a, Python: SHIPPED**, see `IMPLEMENTED.md`. It answers the first four rows
+of the table for logs already on disk. What only 36b can settle: two forts with
+the same name, id and world name, and overlapping saves that no census decides.
+
+**36b: built with 39 and 40 as logger version 18**, below.
+
+### Phase 37 — Liner notes that are notes: SHIPPED 2026-12-22, see `IMPLEMENTED.md`.
+
+### Phase 38 — The Engraving's weakest chapter: SHIPPED 2026-12-22, see `IMPLEMENTED.md`.
+
+### Logger 18 — phases 36b, 39 and 40: BUILT 2026-12-22, waiting for a playtest
+
+See `IMPLEMENTED.md`; what to do in the game is the first section of
+`VERIFY.md`. It also covers the Lua halves of phase 22 (places, not the 16x16
+blocks) and phase 32 (wealth, not its chart).
+
+### Next — tell what logger 18 captured (PROPOSED)
+
+Family, friends, dreams, memories, slayers, weapons and books, in the notes,
+on the stones and in the Engraving. Needs a real log first: nobody has seen
+what DF writes in these fields, and the sample sentences must come from it.

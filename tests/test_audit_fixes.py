@@ -17,7 +17,7 @@ from textual.widgets import ListView
 
 from bard import app as app_module
 from bard import charts, live, phrasing
-from bard.app import BardApp, _sitting_row, bar_rows
+from bard.app import BardApp, _season_row, bar_rows
 from tests.test_app_switching import write_fort
 
 
@@ -160,6 +160,12 @@ def test_quitting_as_the_load_lands_is_not_a_crash(tmp_path):
         async with app.run_test(size=(120, 36)) as pilot:
             await _loaded(app, pilot)
             listing = app.query_one("#sessions", ListView)
+            # The notes can land before the list has its rows: the app fills
+            # it one refresh later on purpose (see `_replace_sessions`).
+            for _ in range(200):
+                if listing.index is not None:
+                    break
+                await pilot.pause(0.02)
             late = ListView.Highlighted(listing, listing.highlighted_child)
             assert listing.index is not None
         app.on_list_view_highlighted(late)
@@ -229,7 +235,6 @@ def test_rows_and_keys_are_readable_at(tmp_path, size):
     quit_at = next(right for action, right in keys.items() if "quit" in action)
     assert quit_at <= size[0], f"Quit ends at column {quit_at} of {size[0]}"
     # The longest row a fort can have, not the fixture's short one.
-    longest = _sitting_row({"number": 43, "span": "winter 118 → spring 119"})
-    shown = longest if size[0] >= 100 else longest.split(" →")[0]
+    shown = _season_row({"season": "autumn", "year": 1118})
     assert len(shown) + 2 <= inside, f"{shown!r} does not fit {inside} columns"
-    assert active == "tab-data", "the sittings list pulled the reader back"
+    assert active == "tab-data", "the seasons list pulled the reader back"

@@ -210,7 +210,7 @@ def _walk(tmp_path, *keys):
                     "state": app.query_one("#state-tabs").active,
                     "seasons": app.query_one("#fort-map", FortMap).view.seasons,
                     "map": app.query_one("#fort-map", FortMap).render().plain,
-                    "sitting": app.query_one("#sessions", ListView).index}
+                    "season": app.query_one("#sessions", ListView).index}
     return asyncio.run(run())
 
 
@@ -237,7 +237,7 @@ def test_m_shows_only_that_season_on_the_map_until_it_is_reset(tmp_path):
 
 def test_g_opens_the_notes(tmp_path):
     at = _walk(tmp_path, "g")
-    assert (at["pane"], at["sitting"]) == ("tab-notes", 0)
+    assert (at["pane"], at["season"]) == ("tab-notes", 2)
 
 
 def test_the_codex_tells_the_same_chronicle(tmp_path):

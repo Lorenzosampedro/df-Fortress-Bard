@@ -109,12 +109,35 @@ relying on remembering to type a command every time:
 
    (Requires a DFHack restart to take effect, same as `script-paths.txt`.)
 2. Launch Dwarf Fortress with DFHack, load or start a fort, and play —
-   events append to `logs/raw/session_<fort-name-or-timestamp>.jsonl`
-   automatically, no command needed.
+   each load writes its own
+   `logs/raw/session_<fort>_<id>_<date>-<time>_<code>.jsonl`, no command
+   needed. Only forts are logged, not adventurers or legends.
 
 If you'd rather not auto-start it, you can instead run `fortress-logger`
 manually from the DFHack console each time you load a fort — just know
 that if you forget, that session's events won't be captured at all.
+
+The console says `all N captures work`, or names the ones an update broke.
+Everything else is still logged.
+
+### Before you update DFHack
+
+```
+python -m analysis.check_dfhack OLD NEW
+```
+
+takes two checkouts of the DFHack source (with submodules) and prints every
+name the scripts use that the new one has lost.
+
+### When the logs get big
+
+```
+python tools/compress_logs.py
+```
+
+lists the finished logs; `--do-it` replaces each with a `.gz` about a
+sixteenth the size, after reading the copy back. Every command here opens
+either kind. It leaves the newest log, and any written in the last hour, alone.
 
 ## 3. Ask the Bard for a recap (optional)
 

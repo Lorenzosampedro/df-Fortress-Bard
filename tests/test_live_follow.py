@@ -51,7 +51,7 @@ from tests.test_app_switching import write_fort
 def test_live_line():
     assert live.status_line(live.LiveState(
         mode="live", events=92140, age_seconds=3)) == (
-        "● LIVE  following the latest sitting · 92,140 events · updated 3s ago")
+        "● LIVE  following the latest season · 92,140 events · updated 3s ago")
 
 
 def test_reading_line():
@@ -223,9 +223,10 @@ def test_a_live_refresh_renders_what_a_cold_load_would(tmp_path):
     file" is a state this fixture can actually be in.
     """
     first = write_fort(tmp_path, "Dangledmines", 7, deaths=4)
-    # A second file of the same fort (same entity id), which is the normal
+    # A second file of the same fort (same id and name), which is the normal
     # case: DF renames the save folder and the logger opens a new log.
-    second = write_fort(tmp_path, "Dangledmines2", 7, deaths=2)
+    second = write_fort(tmp_path, "Dangledmines2", 7, deaths=2,
+                        fort="Dangledmines")
     _reload(first)
 
     async def refreshed():

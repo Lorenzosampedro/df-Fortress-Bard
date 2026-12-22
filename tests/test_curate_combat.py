@@ -388,12 +388,14 @@ def test_real_combat_is_still_reported_as_a_battle():
     assert not any("drilled" in t for t in texts)
 
 
-def test_uncategorised_blows_are_assumed_to_be_real_fighting():
+def test_uncategorised_blows_are_told_but_not_called_a_fight():
     """Logs written before attribution existed have no category at all.
-    Treating unknown as training would erase battles from every old log."""
-    entries = curate.curate(frame(combat([strike()] * 40)))
+    Treating unknown as training would erase battles from every old log, and
+    treating it as battle told a year of drilling as a war."""
+    texts = [e.text for e in curate.curate(frame(combat([strike()] * 40)))]
 
-    assert any("Fighting broke out" in e.text for e in entries)
+    assert "⚔ Blows were traded — 40, and the log does not say whether in training." in texts
+    assert not any("Fighting broke out" in t for t in texts)
 
 
 def test_training_gets_no_roster_and_no_quoted_blows():

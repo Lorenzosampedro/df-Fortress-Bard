@@ -57,9 +57,8 @@ reporting the old vintage while you assume you're testing the new build.
 console: handlers are named-key assignments so they're replaced rather than
 stacked, the snapshot generation counter retires the old timer,
 `report_log_seen` is cleared and re-baselined so nothing double-reports, and
-`dfhack.isWorldLoaded()` catches the already-loaded case and appends a fresh
-`session_started` carrying the current `logger_version`. The verifier scopes
-to the last `session_started`, so it grades the new build from that line on.
+the old run's log is closed with its `session_ended`, and a new file is opened
+carrying the current `logger_version`. The verifier grades that newest file.
 
 What a reload **cannot** do is backfill. `artifact_image` fires off
 `ITEM_CREATED`; an artifact created under the old build is gone for good.
@@ -72,14 +71,39 @@ modification time. Pass a path explicitly to pick a different one.
 
 ## Before anything else: does the script still load?
 
-Phases 8 and 9 both edited `fortress-logger.lua`, and there is **no Lua
-interpreter on this machine** — nothing has parsed that file since the
-edits. A syntax error means zero capture, not degraded capture.
+The tests parse and run the scripts in DFHack's own Lua, against a fake game
+(`tests/luahost.py`). That rules out syntax errors, not wrong guesses about
+what the real game holds.
 
-- [ ] DFHack console shows the `fortress-logger: loaded (…)` line on world load
+- [ ] DFHack console shows `fortress-logger: loaded, version 18` on load
+- [ ] and, just before it, `all N captures work`. `OFF until fixed: …` names
+      what does not; everything else is still logged
 - [ ] no red error text in the console or `stderr.log`
 
 If it fails here, nothing else in this file matters.
+
+---
+
+## Logger 18 — sittings, lives, and captures that fail alone (NEW, unrun)
+
+Use a **copy** of a fort you care about, or a new fort. In this order:
+
+- [ ] Load a fort. One new file appears in `logs/raw`, with today's date
+- [ ] Play a day, **save**, play another day, then quit **without saving**
+- [ ] Load it again. The verifier's "the save is signed" goes from SKIP to
+      PASS. In the Bard, the day you threw away is not told
+- [ ] Do it once more with an autosave, and once with save-as
+- [ ] Play seven days: everyone's family, friends, dreams and memories are
+      read once a week. Compare **one dwarf's** with their own page in the game
+- [ ] Get somebody killed by a weapon. Compare weapon and killer with what the
+      game says
+- [ ] Compare `fort_wealth` with the wealth on the game's own screen
+- [ ] Watch the console's `first sweep N ms`. Over about 100 ms, tell me
+- [ ] Load an adventurer, if you have one: no file may appear
+
+What each unverified claim is protecting: a record that does not follow the
+save makes two saves of a fort one again, silently. Everything else that is
+wrong costs its own field and says so.
 
 ---
 

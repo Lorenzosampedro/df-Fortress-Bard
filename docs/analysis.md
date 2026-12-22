@@ -50,6 +50,11 @@ sessions = split_sessions(timeline)                        # one entry per sitti
 survival = build_survival_table(dfs["arrivals"], dfs["deaths"])
 ```
 
+- `analysis.seasons.build_seasons(timeline)` — one dict of facts per season:
+  its dead and their killers, moods, beasts, and the lives that ran through
+  it. `season_slices(timeline)` cuts the raw events the same way.
+- A death from before the log began carries `before_log` in its payload. It is
+  in the timeline, and left out of `dfs["deaths"]` and every count.
 - `load_timeline` — every event of every type in one dataframe, in the
   order it happened, with `payload` kept as a dict column. The per-type
   tables above are the right shape for measuring one thing; this is the
@@ -76,6 +81,11 @@ survival = build_survival_table(dfs["arrivals"], dfs["deaths"])
     means unknown, which is every log written before `world_saved`
     existed. Independent of `branch`: they answer "was this written to
     disk" and "did a later reload throw this away".
+  Two forts can share a log file, and one fort can be spread over several.
+  `list_log_sources("logs/raw")` sorts that out; pass one of its entries whole
+  (`load_timeline(source)`) to read exactly one fort. `source["files"]` reads
+  everything in those files. `report_id` is renumbered per file, so it matches
+  within a load but not against the raw log.
 - `split_sessions` — splits that timeline on the `session_started` /
   `session_ended` markers. Handles three real-world messes, and is
   guaranteed to place **every** event in exactly one entry: events logged

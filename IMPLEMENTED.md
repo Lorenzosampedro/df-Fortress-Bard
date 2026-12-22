@@ -3694,3 +3694,321 @@ scene now reads one clock off the scroll itself (`pos - n`), the same on
 both sides of the line. Checked at 4.97, 5.03 and 5.3: the caption keeps
 surfacing across the boundary.
 
+## Phase 35 — The fort as a world you travel (SHIPPED 2026-12-17)
+
+Chosen 2026-12-17: way A. The feasibility notes (renderer exists, speed is
+the risk, B and C rejected for now) are kept in `IMPLEMENTED.md` once this
+ships.
+
+**The sample** was a page: the real Dangledmines Engraving with the world
+added, built by a scratch script (deleted once the world shipped).
+
+**What it is.** The mountain from the Overview, full screen. The camera stands
+at one *station* at a time and glides to the next. In flight it pulls back
+and comes in again, the picture goes coarse, and a large elevation counts
+down beside it (13 … −96 … −105), so going deep is felt. Arrived, it turns
+sharp and a card rises in the lower left:
+
+| station | over the name | the card | Step inside |
+|---|---|---|---|
+| gate | THE WAY IN | **Dangledmines** · Dangledmines lives at elevation 13, dies at −106 and buries its dead at 14. | Go down ↓ |
+| 17 to 14 | WHERE THEY LIE | **the crypts** · 56 graves · 5 creatures met | The Cemetery → |
+| 13 to 10 | WHERE THEY LIVE | **the living halls** · 55% of daily life · 1 grave · 5 creatures met | The Map, at these levels → |
+| 3 | WHERE THEY LIVE | **the living halls** · 7% of daily life | The Map, at these levels → |
+| −31 to −32 | WHERE THEY DIED | **the killing ground** · 2 dwarves died | The Map, at these levels → |
+| −105 to −108 | WHERE THEY DIED | **the killing ground** · 62 dwarves died · 22% of daily life · 29 creatures met | The Map, at these levels → |
+| −111 to −112 | WHERE THE BEASTS ARE | **the lair** · 29 creatures met | The Bestiary → |
+| all | 6 HALLS, 130 LEVELS | **The whole of it** · 82 dwarves lost, 72 of them in 4 crises. The other 10 died in the quiet between them. | The Data chapter, told in scenes → |
+
+Travel: the wheel, ↑ ↓ (or space / page keys), a station on the rail at the
+right, or clicking a hall in the picture. Enter steps inside. Esc, or *Read it
+as pages*, leaves the world for the chapters as they are today.
+
+Stations are the halls `massif()` already builds, so every fort gets its own
+route without anything made by hand; a fort with no places logged gets the
+gate and the whole.
+
+**Speed, measured in the browser pane:** about 112 columns whatever the screen
+(bigger screens get bigger letters, not more cells). In flight 26–56 ms a
+picture; arrived, 160–400 ms once. The fine picture is drawn a frame after
+a half-fine one, so arrival never stalls.
+
+**Where it lives, decided:** (a), through the threshold's door. The questions
+as they were put:
+1. *Where it lives.* (a) It is where you land after the threshold's door,
+   with the chapters one Esc away; (b) it replaces the mountain in the
+   Overview; (c) a chapter of its own, as in the mockup. Recommended: (a).
+2. *More stations?* The museum (artifacts) and the worst crisis have no hall
+   of their own. They could be stations placed at the level where most of
+   it happened, or left to the "whole of it" card.
+3. Should the card carry one line from the Reckoning or Chronicle for its
+   hall (e.g. the killing ground: "the olm men in autumn 113 took 40 of 59")?
+   It needs a link between halls and crises by level, which the data has.
+
+**What shipping it means:** `paint()` learns to look at any point (`t.at`,
+two lines; the Overview and turntables are unchanged when it is absent),
+the world goes into `codex.html` as one closed function like the Reckoning,
+a test that the page gains no duplicate globals (exists), and a browser pass
+on a fort without places.
+
+### What shipped
+
+- `paint()` looks at any point: `t.at = [x, y]`, read once per picture. The
+  Overview, the turntables and the gate set none and are unchanged.
+- `World` in `bard/codex.html`, one closed function after the Overview's
+  mountain, with its markup (`#world`) beside the threshold's and under it,
+  so the gate fades into it. The address is `#world`, so Back and a reload
+  return to it. Esc and *Read it as pages* land on the chapter that was
+  open; a chapter's letter leaves for that chapter; **The fort, travelled**
+  and `w` come back.
+- `test_the_world_leads_only_to_chapters_the_page_has_and_its_key_is_free`,
+  seen failing on a misspelt chapter.
+- Checked in the browser pane (≈700 px and 1280 px wide): Dangledmines from
+  the door through all eight stations, Step inside to the Map (framed at
+  −102 to −111) and the Bestiary, Esc, `w`, a chapter letter and Back; the
+  test fort with no places (gate and the whole). No console errors.
+
+### Not done
+
+- Questions 2 and 3 above were not answered; they are in `plan.md`.
+- Not seen full screen on a large monitor; the speed figures are the pane's.
+- Touch: a tap on a hall or the rail travels, but there is no swipe.
+
+### Way A over B and C (the feasibility, kept)
+
+The renderer existed (`paint()` raymarches distance functions into cells;
+`massif()` builds each fort's mountain from `D.halls`). Speed was the risk:
+one ray per cell, up to 64 steps. B (free orbit) risks frame rate on slow
+machines; C (WebGL) means every distance function rewritten in GLSL and a
+second renderer nothing here can test. A needed one camera path; it can
+grow into B.
+
+
+---
+
+## Phase 36a — One fort, one history (Python half)
+
+**Question it answers:** can two forts, or two saves of one fort, be told as
+one? In the logs already on disk, no longer, short of the case under *Not done*.
+
+### What shipped
+
+- **A fort is world + entity id + fort name**, read from each
+  `session_started`, so one file can hold two forts. `list_log_sources` gives
+  each its own source, and a source (not its `files`) is what the loaders take:
+  `load_timeline(source)`. A path or list still reads everything in it.
+- One fort that signed itself differently stays one: the older scripts' group
+  name, and a log opened before the fort had a name. Ambiguous ones are listed
+  apart, never guessed.
+- `fort_groups.json` still wins, for unsigned logs and the fort each named file
+  begins with. A new file signed by that fort joins without being listed.
+- A file of nothing but markers and no fort name is not offered. The menu lost
+  "The Portentous Domain", 23 lines that were never a fort.
+- A report repeats only when id AND text match; each file's report ids are
+  renumbered so attribution cannot cross saves (`_separate_report_ids`).
+- `_tag_undone_deaths`: a death is abandoned when another file covers that
+  moment, a census in another file counts the same creature alive later, and
+  nothing gives the id to anyone else. `u` in the Bard still shows it.
+
+### On Dangledmines
+
+| | before | after |
+|---|---|---|
+| events told | 96,958 | 97,234 |
+| dwarves lost | 82 | 81 (Id Mersethathel, alive in 93 later censuses) |
+| moods begun | 16 | 17 (Iteb Lolokzugob, a spinner) |
+| blows matched to two saves' fighters | 1,313 | 0 |
+
+Thirteen blows of early sparring now read "Fighting broke out". They only read
+as drill through another save's ids, the same join that filed a broker's mood
+under Sparring; their own file never says who fought. Phase 37 owns that line.
+
+### Not done
+
+- Overlapping saves are still both told where no census decides. Only the
+  record in the save (36b) can say which one the fort went on from.
+- `tests/test_live_follow.py` wrote two fort names for what it meant as one
+  fort; the fixture now writes one. Its assertions are unchanged.
+
+### Rejected
+
+- **Dropping the older of two overlapping files.** Nothing in them says which
+  is the true one, and a wrong answer deletes real history.
+- **Matching reports on tick.** The text already settles all 259.
+
+## Phase 37 — Liner notes that are notes
+
+**Question it answers:** what happened, to whom, and what came of it?
+
+### What shipped
+
+- **A page is a season, not a sitting.** The list beside the notes offers
+  "summer 117"; the gist stands under the heading, one lead story follows, then
+  at most two lives, then the rest as "Also this season".
+- `analysis/seasons.py` holds the facts, `bard/notes.py` the words.
+- **A life** is told once, at its turning point, with every season it ran
+  through. It needs beats of several kinds in more than one season.
+- `d` swaps the page for every event of that season and back. `c`, `p` and `s`
+  take whichever is showing. `python -m bard --notes` prints every season.
+- The Chronicle's and Nemesis' `g` open the season. Live follows the latest one.
+- In the full log: "4 troglodytes died of trap" uses the words one death gets,
+  and blows nobody filed and nobody died near read "Blows were traded — 40, and
+  the log does not say whether in training."
+
+### Where the log corrected the agreed sample
+
+- "The olm men came" had nothing under it. What the log holds is an olm man, an
+  olm woman and Dolek, a giantess, each saying "I was released from
+  confinement". The page quotes them and claims no more.
+- Domas Athelmuzish killed four olm men, not two: three before dying, and one
+  that died after. Only the three are told beside the name, so two counts of one
+  dwarf's kills never seem to disagree.
+
+### Refuses to say
+
+- "Because". Order is claimed, cause is not.
+- How a death happened when the log does not hold it.
+- A death reported a year or more late as this season's: "was found to have
+  died in 112". See `death_year`.
+- One life for two dwarves of one name, since announcements carry no unit id.
+- That a mood came to nothing while its season is the latest one.
+
+### Not done
+
+- The Engraving still writes its notes from sittings. That is phase 38, and
+  `notes.compose` returns its page in parts for it.
+- Asides are still long in the busy years (summer 118).
+
+## Phase 38 — The Engraving's weakest chapter
+
+**Question it answers:** can you follow one dwarf, thing or beast through the
+whole Engraving by clicking its name?
+
+### What shipped
+
+- **Liner notes is pages of seasons and pages of lives**, the terminal's own
+  sentences set as prose (`notes.compose`, and `notes.lives` for every life,
+  including those the terminal has no room for). Each page has an address
+  (`#notes:s469`, `#notes:l3`), so the browser's Back works.
+- **Names are links.** `codex._names` lists what the notes can name; the page
+  finds those words in its text. A dwarf leads to its life, else its stone; a
+  work to the Museum; a beast to the Bestiary; a lesser killer to Nemesis.
+- "Named here" stands the stones, works and statues of a page under it. A
+  stone, a work and a statue each say where the notes name them.
+- "Every event of" a season is the old list; search still covers all of them.
+- Two stations more in the mountain: the worst crisis, at the hall where most
+  of it died, and the Museum, at the busiest living hall.
+
+### Counts that were wrong
+
+| | before | after |
+|---|---|---|
+| dwarves lost, in every chapter and tab | 81 | 80 (one had died in 112; the log begins in 113) |
+| named in stone | 39 | 36 (that one, and two dwarves with two stones each) |
+
+- A death from before the log is marked `before_log` where logs are read, and
+  the losses, the deaths table, the map and the cemetery all leave it out. Its
+  stone reads "died before this log began".
+- A stone took its season from the report of the death, not the death. Reported
+  in a later year, it now gives the year alone.
+
+### Refuses to say
+
+- Which of two dwarves with one name is meant: no link. The same goes for a
+  sock that carries a dwarf's name.
+- Where the works are kept. The log does not know, and the card says so.
+
+### Not done
+
+- Links are made from names in the text, so a dwarf with neither a life nor a
+  stone has none.
+
+---
+
+## Logger 18 — phases 36b, 39 and 40 (BUILT 2026-12-22, not yet played)
+
+Three phases in one Lua change, so that one playtest answers for all of them.
+
+**Question it answers:** which save did this come from, who was left behind,
+and what broke when the game updated?
+
+**What the log will hold.** One file per sitting,
+`session_Dangledmines_425_20261222-140312_b71e.jsonl`. INVENTED values:
+
+```
+{"event_type": "session_started", "payload": {"fort_uid": "9f3c...", "session_id": "b71e...", "parent_session": "04aa...", "wall_time": 1797953162, "df_version": "v0.53.15 win64 STEAM", "dfhack_version": "53.15-r2", "logger_version": 18, ...}}
+{"event_type": "logger_check", "payload": {"working": ["arrival", "death", ...], "untested": ["artifact"], "broken": []}}
+{"event_type": "citizen_life", "payload": {"unit_id": 42, "hist_figure_id": 9001, "name": "Urist ...", "family": [{"type": "SPOUSE", "hf": 9002, "name": "Kol ..."}], "bonds": [{"hf": 9003, "name": "...", "love": 62}], "dreams": [{"type": "CRAFT_A_MASTERWORK", "accomplished": false}], "memories": [{"kind": "longterm", "emotion": "GRIEF", "thought": "WitnessDeath", "subthought": 7, "year": 114, "tick": 900}]}}
+{"event_type": "unit_death", "payload": {"unit_id": 42, "x": 88, "y": 144, "z": 23, "last_attacker_unit_id": 77, "weapon": {"type": "WEAPON", "name": "iron spear", "material": "iron"}, ...}}
+{"event_type": "death_record", "payload": {"victim_hf": 9001, "slayer_hf": 9100, "slayer_name": "...", "slayer_race_name": "goblin", "cause": "STRUCK_DOWN", "weapon": {...}}}
+{"event_type": "fort_wealth", "payload": {"total": 412000, "weapons": 31000, ...}}
+{"event_type": "writing", "payload": {"written_content_id": 5, "title": "...", "form": "Poem", "author_hf": 9001, "author_name": "..."}}
+{"event_type": "capture_failed", "payload": {"capture": "weapon", "error": "..."}}
+```
+
+`parent_session` is read out of the save, so each load names the sitting it
+goes on from. The date it starts at says where that sitting was cut: anything
+later in it was never saved. No line counter is needed, because game time only
+runs forward within a sitting.
+
+**What the console will say:** `all 14 captures work`, or
+`OFF until fixed: weapon (Cannot read field ...)`.
+
+**What the reader will see:** the right history when a fort has several saves.
+Nothing new in the notes yet. Kin, dreams, memories, weapons, wealth and books
+are captured and loaded, and are told once a real log shows what DF writes.
+
+**Refuses to say:** which of two old overlapping files is the true one; that a
+book was written in the fort if it was there when the sitting began.
+
+**Unverifiable until playtest:** that the record follows the save through an
+autosave, a save-as and a reload; every field under `citizen_life`, `weapon`,
+`death_record`, `fort_wealth` and `writing`.
+
+### What shipped
+
+- **One file per sitting**, started by `SC_MAP_LOADED` in fortress mode only.
+  The save is signed through `dfhack.persistent.saveSiteData`, which DFHack
+  writes in the same moment the game saves.
+- `analysis/lineage.py` walks from the last sitting played back through its
+  parents. A parent is cut at the date its child began. Old logs join the one
+  signed fort with their name, world and id, and are cut the same way.
+- `safely()` around every capture; a self-check at load.
+- `fortress_logger_lives.lua`: stateless, nine readers.
+- `analysis/logfiles.py`: every reader opens `.jsonl` and `.jsonl.gz`.
+  `tools/compress_logs.py` makes the second from the first.
+- `analysis/check_dfhack.py`: 283 game names in use, all still there in
+  DFHack 53.18-r1.
+- **The Lua now runs in the tests**, in DFHack's own `lua53.dll` against a
+  small fake game (`tests/luahost.py`).
+
+### On the real logs
+
+Same 97,234 and 32 events as before, since no file is signed yet. A compressed
+copy of `logs/raw` loads identically: 28.6 MB became 1.8 MB.
+
+### What building it changed
+
+- The parent is cut by **date**, not by a line or byte counter as planned.
+  Game time only runs forward in one sitting, so the child's first date says
+  the same thing with nothing to keep in step.
+- `onMapLoad.init` runs the script right after the load event reaches it, so
+  a plain handler would have opened two files. The handler waits one frame
+  and gives way.
+- A sitting shorter than a game day cannot become the fort's history. Looking
+  into an old save would otherwise have hidden everything after it.
+- A side-branch rule in `lineage.py` was deleted: breaking it on purpose
+  turned no test red, because the date rule already covers it.
+
+### Rejected
+
+- **`tools/compress_logs.py` inside `analysis/`.** `test_never_writes.py`
+  refuses any way to write a log in the app's packages, and it is right.
+- **Compressing without being asked.** It replaces the only copy of a fort.
+- **Short-term memories and daily moods.** Dozens per dwarf per day.
+
+### Not done
+
+- Nothing new is told to the reader.
+- `check_dfhack` compares names. A field that keeps its name and changes its
+  meaning passes.

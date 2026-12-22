@@ -132,6 +132,9 @@ def ledger_line(death, season=None, stone_speaks=False):
     if not isinstance(death, dict):
         return NO_DEATH_NOTE
 
+    if death.get("before_log"):
+        return "died before this log began"
+
     year = death.get("death_year")
     dated = None
     if year not in (None, "") and str(year) != "nan":
@@ -198,6 +201,11 @@ def render_cemetery(cemetery):
             f"  {count} {'stone names' if count == 1 else 'stones name'} a "
             "figure this fort never recorded dying."
         )
+
+    if cemetery.get("doubled"):
+        count = cemetery["doubled"]
+        lines.append(f"  {count} {'is' if count == 1 else 'are'} a second stone "
+                     "for somebody already named.")
 
     for grave in graves:
         engraving = engraving_lines(grave.get("description"))

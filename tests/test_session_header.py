@@ -81,9 +81,10 @@ def test_the_tally_reaches_the_screen(fort):
                     break
             await app.workers.wait_for_complete()
             app.query_one("#panes", TabbedContent).active = "tab-notes"
+            await pilot.press("d")  # the tally heads the full log
             await pilot.pause()
             shown = str(app.query_one("#liner-notes", Static).render())
-            expected = curate.tally(curate.summarize(app.sessions[-1]["events"]))
+            expected = curate.tally(curate.summarize(app.pages[-1]["events"]))
             # Read out of the heading COLUMN, with the drawing's 19 columns
             # stripped off and whitespace collapsed. A plain substring match
             # fails for the right reason: the tally is long enough that the

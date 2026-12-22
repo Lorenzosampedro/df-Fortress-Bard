@@ -322,6 +322,15 @@ EVENT_PARSERS = {
     "citizen_census": _flatten,
     "level_activity": _flatten,
 
+    # Logger 18 (docs/events.md). Captured and loaded, not yet told: nobody
+    # has seen what DF writes in them.
+    "logger_check": _flatten,
+    "capture_failed": _flatten,
+    "citizen_life": _flatten,
+    "death_record": _flatten,
+    "fort_wealth": _flatten,
+    "writing": _flatten,
+
     # Not a thing that happened in the fort -- a bookkeeping event carrying
     # the unit_id -> report_ids mapping the Lua script reads out of live DF
     # memory on a timer (see fortress-logger.lua, "Combat report

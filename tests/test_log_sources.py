@@ -418,8 +418,8 @@ def test_a_member_file_resolves_back_to_the_whole_fort(tmp_path):
     write_log(tmp_path, "dig", FORT, events=3, first_unit=50)
     write_log(tmp_path, "autosave_1", FORT, events=3, first_unit=100)
 
-    label, files = _source_for(first)
-    assert len(files) == 3, "one member must resolve to every file of its fort"
+    label, source = _source_for(first)
+    assert len(source["files"]) == 3, "one member must resolve to every file of its fort"
     assert "Silverhalls" in label
 
 
@@ -432,8 +432,8 @@ def test_an_ungrouped_file_resolves_to_itself(tmp_path):
     lone.write_text('{"tick": 1, "year": 100, "season": "spring", '
                     '"event_type": "unit_death", "payload": {"unit_id": 1}}\n',
                     encoding="utf-8")
-    label, files = _source_for(lone)
-    assert [Path(f) for f in files] == [lone]
+    label, source = _source_for(lone)
+    assert [Path(f) for f in source["files"]] == [lone]
     # `list_log_sources` still lists it, as a source of one, with the
     # `session_` prefix stripped -- so the literal-stem fallback inside
     # `_source_for` is only reached for a path outside the log directory.

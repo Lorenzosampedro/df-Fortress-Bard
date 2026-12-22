@@ -15,8 +15,10 @@ from pathlib import Path
 
 from analysis.ingest import TICKS_PER_YEAR, describe_source
 from analysis.places import TICKS_PER_QUARTER
+from analysis.seasons import SEASONS
 from bard import bestiary as bestiary_module
-from bard import bodies, charts, crests, curate, fort_map, fort_state, phrasing, reckoning
+from bard import bodies, charts, crests, curate, fort_map, fort_state, notes, phrasing
+from bard import reckoning
 from bard import chronicle as chronicle_module
 from bard import nemesis as nemesis_module
 
@@ -36,17 +38,77 @@ def inline_json(data):
     return json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
 
 
-def _notes(sessions, indexes):
-    return [{
-        "number": session["number"], "span": session["span"],
-        "tally": curate.tally(curate.summarize(session["events"])),
-        "entries": [[entry.season, int(entry.year), curate.family(entry.kind),
-                     entry.text]
-                    for entry in curate.curate(
-                        session["events"], indexes["attribution"],
-                        indexes["unit_names"], indexes["first_read"],
-                        indexes["later_reads"])],
-    } for session in sessions]
+def _notes(pages, seasons, indexes):
+    """(seasons, lives): the terminal's pages, and every life as its own.
+
+    A season keeps the places of the lives told in it; `entries` are every
+    event it held, as `d` shows them in the terminal.
+    """
+    told, lives = [], []
+    for page in pages:
+        season = seasons.get(page["q"])
+        said = notes.compose(season) if season else {
+            "gist": "", "paragraphs": [], "aside": "", "undone": False}
+        own = notes.lives(season) if season else []
+        shown = len(season["lives"]) if season else 0
+        told.append({
+            "q": page["q"], "season": page["season"], "year": page["year"],
+            "gist": said["gist"], "paragraphs": said["paragraphs"],
+            "aside": said["aside"], "undone": bool(said["undone"]),
+            "lives": list(range(len(lives), len(lives) + shown)),
+            "tally": curate.tally(curate.summarize(page["events"])),
+            "entries": [[curate.family(entry.kind), entry.text]
+                        for entry in curate.curate(
+                            page["events"], indexes["attribution"],
+                            indexes["unit_names"], indexes["first_read"],
+                            indexes["later_reads"])]})
+        lives += own
+    return told, lives
+
+
+def _names(lives, graves, works, bestiary, nemesis, unit_names):
+    """[[name as the notes write it, chapter, place in it]], longest first.
+
+    What the page can turn into a link. A name two things answer to is left
+    out: the notes do not say which is meant, so neither may a link.
+    """
+    found = collections.defaultdict(set)
+    for n, life in enumerate(lives):
+        found[life["who"]].add(("life", n))
+    people = collections.Counter(notes.reader_name(name)
+                                 for name in set(unit_names.values()))
+    stones = set()
+    for n, grave in enumerate(graves):
+        # A second stone for the same dwarf is not a second dwarf.
+        whose = grave["name"], grave["born"], grave["died"]
+        if whose in stones:
+            continue
+        stones.add(whose)
+        name = notes.reader_name(grave["name"])
+        if people[name] <= 1 and (grave["known"] or not people[name]):
+            found[name].add(("grave", n))
+    for n, work in enumerate(works):
+        # "Eshomumer, Silentblush (Shield)": the notes use DF's own word for it.
+        found[work["name"].split(" (")[0].split(", ")[0]].add(("work", n))
+    known = set()
+    for n, beast in enumerate(bestiary["beasts"]):
+        if notes.own_name(beast["name"]):
+            known.add(beast["name"])
+            found[notes.called(beast["name"])].add(("beast", n))
+    for n, killer in enumerate(nemesis_module.rows_of(nemesis) if nemesis else []):
+        if notes.own_name(killer["name"]) and killer["name"] not in known:
+            found[notes.called(killer["name"])].add(("foe", n))
+
+    links = []
+    for name, things in found.items():
+        by_kind = collections.Counter(kind for kind, _n in things)
+        # A dwarf's life and stone are one dwarf; anything else is two things.
+        if " " not in name and not by_kind["work"] or max(by_kind.values()) > 1 \
+                or len(set(by_kind) - {"life", "grave"}) + bool(
+                    {"life", "grave"} & set(by_kind)) > 1:
+            continue
+        links += [[name, kind, n] for kind, n in sorted(things)]
+    return sorted(links, key=lambda link: (-len(link[0]), link[0], link[1] != "life"))
 
 
 def _beasts(bestiary):
@@ -135,6 +197,13 @@ def _nemesis(found, bestiary):
             "rows": [row(killer) for killer in words.rows_of(found)]}
 
 
+def _quarter(year, season):
+    """A date as the notes count them, in quarters from year 0; None unknown."""
+    if year is None or season not in SEASONS:
+        return None
+    return int(year) * 4 + SEASONS.index(season)
+
+
 def _graves(cemetery):
     rows = []
     for grave in cemetery["graves"]:
@@ -142,7 +211,9 @@ def _graves(cemetery):
         rows.append({
             "id": grave["building_id"], "name": fort_state.grave_name(grave),
             "born": grave["born_year"], "died": grave["died_year"],
-            "stone": stone, "known": bool(grave["death"]),
+            "stone": stone,
+            "q": _quarter(grave["died_year"], grave["death_season"]),
+            "known": bool(grave["death"]) and not grave["death"].get("before_log"),
             "ledger": (fort_state.ledger_line(
                 grave["death"], grave["death_season"], bool(stone))
                 or "").strip()})
@@ -154,6 +225,7 @@ def _works(museum):
         "name": fort_state.work_name(piece),
         "object": (fort_state.object_line(piece) or "").strip(),
         "here": bool(piece["made_here"]), "year": piece["year"],
+        "q": _quarter(piece["made_year"], piece["made_season"]),
         "material": piece["material"],
         "decor": curate.improvement_clauses(piece["improvements"]),
         "scenes": [line.strip() for line in
@@ -242,14 +314,15 @@ def _hall(hall, places, tally, working):
         "says": [said[name] for name in order if held[name] and said[name]]}
 
 
-def build_codex(source, *, sessions, events, dataframes, survival, indexes,
+def build_codex(source, *, pages, seasons, events, dataframes, survival, indexes,
                 cemetery, museum, bestiary, overview, places, chronicle=None,
                 nemesis=None):
     """The page's data, from the tables the app has already built."""
     built = charts.build_all(dataframes, survival)
     kins = (bestiary["plurals"].get(bestiary["fort_race"])
             or phrasing.pluralize(bestiary["fort_race"] or "dwarf"))
-    works = _works(museum)
+    works, graves = _works(museum), _graves(cemetery)
+    told, lives = _notes(pages, seasons, indexes)
     return {
         "fort": source["label"], "described": describe_source(source),
         "world": overview["identity"].get("world_name") or "",
@@ -262,7 +335,9 @@ def build_codex(source, *, sessions, events, dataframes, survival, indexes,
         "estate": fort_state.estate_lines(cemetery, museum),
         "halls": _halls(places),
         "seasons": _seasons(dataframes.get("deaths"), places),
-        "notes": _notes(sessions, indexes),
+        "notes": told, "lives": lives,
+        "names": _names(lives, graves, works, bestiary, nemesis,
+                        indexes["unit_names"]),
         "charts": _charts(built),
         "scenes": reckoning.scenes(
             fort=source["label"], years=places.get("years") or [0, 0], built=built,
@@ -272,7 +347,7 @@ def build_codex(source, *, sessions, events, dataframes, survival, indexes,
             plurals=bestiary["plurals"]),
         "chronicle": _chronicle(chronicle),
         "nemesis": _nemesis(nemesis, bestiary),
-        "graves": _graves(cemetery),
+        "graves": graves,
         "deaths_here": [cemetery["race_deaths"], cemetery["remembered"]],
         "works": works,
         "beasts": _beasts(bestiary),

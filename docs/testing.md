@@ -26,9 +26,18 @@ The suite covers the two places where a bug is invisible rather than loud:
   Woman Spearman — race `rodent man` — would be misread as a named
   individual, and that's the most common unit in the log.
 
+- **`tests/test_lua_runs.py`** — the logger, really run: DFHack's own
+  `lua53.dll` called from Python (`tests/luahost.py`), against a small fake
+  Dwarf Fortress that raises on unknown fields as the real one does. Loads,
+  saves, quits and reloads forts and reads the files it leaves. It cannot
+  prove the real game holds what the fake says; that is `VERIFY.md`. Skipped
+  where DFHack is not installed (`DFHACK_HACK` points elsewhere).
+- **`tests/test_lineage.py`** — which sittings are the fort's history, logs
+  that have been compressed, and the playtest checks themselves.
+
 - **`tests/test_lua_blocks.py`** — every Lua block keyword has its `end`.
-  There is no Lua interpreter on this machine, so nothing parses
-  `fortress-logger.lua` until DFHack loads it, and a syntax error there is
+  `tests/test_lua_runs.py` parses the scripts properly, but only where DFHack
+  is installed. Anywhere else this is what stands guard, and a syntax error is
   not a degraded feature: it is **zero capture for the whole session**. This
   does not parse Lua and cannot replace running it; it catches the one error
   class a 2,400-line hand-edited file actually suffers, a missing or stray

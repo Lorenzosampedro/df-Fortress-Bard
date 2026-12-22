@@ -37,8 +37,10 @@ from textual.theme import Theme
 
 from analysis.beasts import build_bestiary
 from analysis.chronicle import SEASONS, build_chronicle
+from analysis.logfiles import log_stem, session_files
 from analysis.nemesis import build_nemesis
 from analysis.places import build_places
+from analysis.seasons import build_seasons, season_slices
 from analysis.ingest import (
     TICKS_PER_YEAR,
     build_artifact_commemoration_reads,
@@ -61,6 +63,7 @@ from bard import curate as curate_module
 from bard import fort_state as fort_state_module
 from bard import live as live_module
 from bard import nemesis as nemesis_module
+from bard import notes as notes_module
 from bard import phrasing
 from bard.chronicle import ChroniclePanel
 from bard.nemesis import NemesisPanel
@@ -74,13 +77,11 @@ OUTPUT_DIR = Path(__file__).resolve().parent.parent / "logs" / "bard"
 # and the data has nowhere left to go.
 MIN_CHART_WIDTH = 44
 
-# Below this many columns the sittings list shrinks to when each one began.
+# Below this many columns the footer drops its spacing.
 WIDE_SCREEN = 100
 
-# The sittings list: border 2, item padding 2, scrollbar 2, then a row --
-# "43  winter 118 → spring 119" in full, or cut at the arrow when narrow.
-SESSIONS_WIDTH = 34
-SESSIONS_WIDTH_NARROW = 20
+# The seasons list: border 2, item padding 2, scrollbar 2, then "summer 1117".
+SESSIONS_WIDTH = 18
 
 # The app's own palette, so that the parts Textual draws (tabs, selection,
 # scrollbars, plot backgrounds) belong to the same page as the parts we do.
@@ -162,15 +163,9 @@ def _slug(text):
     return re.sub(r"[^\w]+", "-", str(text)).strip("-_") or "fort"
 
 
-def _sitting_row(session):
-    """One line of the sittings list: "43  winter 118 → spring 119".
-
-    The number first and no "Session" in front, because the words were
-    pushing the end year off the edge of the list. A stretch no marker
-    claims has no number to give.
-    """
-    number = session["number"]
-    return f"{'··' if number is None else number:>2}  {session['span']}"
+def _season_row(page):
+    """One line of the list beside the notes: "summer 117"."""
+    return f"{page['season']} {page['year']}"
 
 
 # A title, a blank line, and a blank line under the last bar.
@@ -507,8 +502,9 @@ class BardApp(App):
     CSS = """
     Screen { background: #14100c; }
 
-    /* Width is set in Python (see _fit_sessions_list). */
+    /* SESSIONS_WIDTH, which the notes' line width is worked out from. */
     #sessions {
+        width: 18;
         border: round #4a3b22;
         background: #14100c;
     }
@@ -606,6 +602,7 @@ class BardApp(App):
         # One word each: the long forms pushed Quit off a 120-column footer.
         ("f", "toggle_follow", "Live"),
         ("l", "pick_log", "Forts"),
+        ("d", "toggle_detail", "Detail"),
         ("u", "toggle_unremembered", "Unremembered"),
         ("c", "copy_log", "Copy"),
         ("p", "copy_prompt", "Prompt"),
@@ -656,6 +653,12 @@ class BardApp(App):
         self._indexes_ready = False
         # Which sitting is on screen, so a resize can re-render it.
         self._session_index = None
+        # The seasons the list offers, and what each page says. `sessions`
+        # stays the sittings: the Engraving is still written from those.
+        self.pages = []
+        self.seasons = {}
+        # Whether the page is the season's every event instead of its notes.
+        self.detailed = False
         # The sittings list as text, so a refresh that would rebuild it
         # identically can decline to. See _replace_sessions.
         self._session_rows = []
@@ -697,7 +700,7 @@ class BardApp(App):
         for source in self.sources:
             if any(Path(f) == log_path for f in source["files"]):
                 return source
-        return {"key": f"file:{log_path.stem}", "label": log_path.stem,
+        return {"key": f"file:{log_stem(log_path)}", "label": log_stem(log_path),
                 "files": [log_path], "events": 0, "identity": {}}
 
     # -- layout ----------------------------------------------------
@@ -812,7 +815,7 @@ class BardApp(App):
     def on_mount(self):
         self.register_theme(BARD_THEME)
         self.theme = BARD_THEME.name
-        self._fit_sessions_list()
+        self._fit_footer()
         self._load_source()
         self._warn_if_probably_a_fragment()
         # The fingerprint is taken NOW rather than left at None, so the first
@@ -906,16 +909,10 @@ class BardApp(App):
         if self.unremembered:
             self.sub_title += "  ·  including unremembered history"
 
-    def _fit_sessions_list(self):
-        """Full dates where there is room, starting dates where there isn't."""
-        self.query_one("#sessions", ListView).styles.width = self._sessions_width()
+    def _fit_footer(self):
         # The race picker adds two keys of its own, which at 80 columns is
         # what it takes to push Quit off the end.
         self.query_one(Footer).compact = self.size.width < WIDE_SCREEN
-
-    def _sessions_width(self):
-        return (SESSIONS_WIDTH if self.size.width >= WIDE_SCREEN
-                else SESSIONS_WIDTH_NARROW)
 
     def _paint_waiting(self):
         """The screen as it looks the instant a load starts.
@@ -927,6 +924,7 @@ class BardApp(App):
         """
         self._paint_title()
         self.sessions = []
+        self.pages = []
         self.current_text = ""
         self._indexes_ready = False
         # Emptied here AND recorded as empty: `_apply_sessions` decides
@@ -975,7 +973,6 @@ class BardApp(App):
         superseded load can never overwrite the one that replaced it.
         """
         worker = get_current_worker()
-        files = source["files"]
 
         def paint(method, *args):
             """Run `method` on the main thread unless we've been superseded."""
@@ -992,10 +989,11 @@ class BardApp(App):
             # running TUI. The batch path keeps its warnings; see
             # bard/live.py.
             with live_module.quiet_torn_lines(quiet):
-                fort = load_fort(files, include_abandoned=unremembered)
+                fort = load_fort(source, include_abandoned=unremembered)
             timeline = fort["timeline"]
             sessions = load_timeline_sessions(timeline)
-            if not paint(self._apply_sessions, sessions, fort["dataframes"],
+            pages = season_slices(timeline, _EMPTY_SESSION_EVENTS) or season_slices(timeline)
+            if not paint(self._apply_sessions, sessions, pages, fort["dataframes"],
                          len(timeline), live):
                 return
 
@@ -1019,6 +1017,7 @@ class BardApp(App):
                 "unit_names": build_unit_names(timeline),
                 "first_read": build_artifact_scene_reads(timeline),
                 "later_reads": build_artifact_commemoration_reads(timeline),
+                "seasons": {season["q"]: season for season in build_seasons(timeline)},
             }
             if not paint(self._apply_indexes, indexes):
                 return
@@ -1061,8 +1060,9 @@ class BardApp(App):
 
     # -- stages, each applied on the main thread --------------------
 
-    def _apply_sessions(self, sessions, dataframes, events_read, live=False):
+    def _apply_sessions(self, sessions, pages, dataframes, events_read, live=False):
         self.sessions = sessions
+        self.pages = pages
         self.dataframes = dataframes
         self._live_events = events_read
         # The fort has been put away when its newest sitting carries an end
@@ -1074,12 +1074,12 @@ class BardApp(App):
         # The rows this fort wants, as text. Compared against what is already
         # on screen rather than rebuilt unconditionally, because a live
         # refresh almost never changes them: a new row appears only when DF
-        # starts a new sitting, which is once per world load, while the
-        # refresh runs every ten seconds. Rebuilding 29 identical rows on a
+        # reaches a new season, a few times an hour, while the
+        # refresh runs every ten seconds. Rebuilding 23 identical rows on a
         # timer is not merely wasted work -- see `_replace_sessions` for what
         # it cost.
         self._paint_title()  # a live fort can reach a new year
-        rows = [_sitting_row(s) for s in sessions]
+        rows = [_season_row(page) for page in pages]
         if rows != self._session_rows:
             self._replace_sessions(rows)
 
@@ -1101,11 +1101,11 @@ class BardApp(App):
         # but their own markers (13 of 27 on this fort), and their events are
         # still read and still feed the fort-wide tabs. Summing the visible
         # sittings would report a smaller fort than the Data tab measures.
-        sittings = f"{len(sessions)} sitting" + ("" if len(sessions) == 1 else "s")
+        told = f"{len(pages)} season" + ("" if len(pages) == 1 else "s")
         self.query_one("#liner-notes", Static).update(Text(
             f"{describe_source(self.source)}\n\n"
-            f"✓ {events_read:,} events · {sittings}\n"
-            f"Curating the latest sitting…"
+            f"✓ {events_read:,} events · {told}\n"
+            f"Writing up the latest season…"
         ))
 
     def _replace_sessions(self, rows):
@@ -1139,7 +1139,7 @@ class BardApp(App):
         for row in rows:
             listing.append(ListItem(Label(row)))
         if rows:
-            # Default to the most recent sitting -- the one you just played.
+            # Default to the latest season -- the one you just played.
             # Selecting it fires on_list_view_highlighted, which is why
             # `_show_session` has to tolerate being called before stage 2.
             listing.index = len(rows) - 1
@@ -1149,11 +1149,12 @@ class BardApp(App):
         self.unit_names = indexes["unit_names"]
         self.first_read = indexes["first_read"]
         self.later_reads = indexes["later_reads"]
+        self.seasons = indexes["seasons"]
         self._indexes_ready = True
-        # Whichever sitting is selected now, which is not necessarily the
+        # Whichever season is selected now, which is not necessarily the
         # default -- the list has been clickable since stage 1.
         listing = self.query_one("#sessions", ListView)
-        index = listing.index if listing.index is not None else len(self.sessions) - 1
+        index = listing.index if listing.index is not None else len(self.pages) - 1
         self._show_session(index)
 
     def _apply_fort_state(self, state):
@@ -1206,7 +1207,7 @@ class BardApp(App):
     # in place, and it is also the more honest thing to show.
 
     def _is_pinned(self):
-        """Whether live may repaint: newest sitting, nothing filtered.
+        """Whether live may repaint: latest season, nothing filtered.
 
         Compared as sets rather than tracked with a "the user touched
         something" flag, and that is not a style choice. `_build_picker`
@@ -1216,13 +1217,13 @@ class BardApp(App):
         in review. The set comparison also gives the resume gesture for
         free: tick everything back on and you are pinned again.
         """
-        if not self.sessions:
+        if not self.pages:
             return True  # nothing yet to be off the edge of
         try:
             listing = self.query_one("#sessions", ListView)
         except NoMatches:
             return True
-        if listing.index is not None and listing.index != len(self.sessions) - 1:
+        if listing.index is not None and listing.index != len(self.pages) - 1:
             return False
         for key, _title, _builder in charts_module.CHARTS:
             try:
@@ -1417,8 +1418,8 @@ class BardApp(App):
                 continue
             if picker.display and len(picker.selected) != picker.option_count:
                 picker.select_all()
-        if self.sessions:
-            self.query_one("#sessions", ListView).index = len(self.sessions) - 1
+        if self.pages:
+            self.query_one("#sessions", ListView).index = len(self.pages) - 1
         # Rebuild immediately rather than waiting up to ten seconds for the
         # next tick: `f` was a request to see what has happened since, and
         # the count in the bar has already promised there is something.
@@ -1616,7 +1617,7 @@ class BardApp(App):
         """
         if tab is None:
             tab = self.query_one("#panes", TabbedContent).active
-        beside = self._sessions_width() if tab == "tab-notes" else 0
+        beside = SESSIONS_WIDTH if tab == "tab-notes" else 0
         return (self.size.width - self.PANE_CHROME - beside) or None
 
     def _build_fort_state(self):
@@ -1655,41 +1656,44 @@ class BardApp(App):
         # pane that is missing while the app runs still says so.
         if not self.is_running:
             return
-        if not (0 <= index < len(self.sessions)):
+        if not (0 <= index < len(self.pages)):
             return
+        moved = index != self._session_index
         # Remembered so a resize can re-wrap the heading it is under.
         self._session_index = index
-        session = self.sessions[index]
-        entries = curate_module.curate(
-            session["events"], self.attribution, self.unit_names,
-            self.first_read, self.later_reads)
-        summary = curate_module.summarize(session["events"])
-
-        header = curate_module.tally(summary)
-        title = f"The Bard sings of {session['label']}"
-        body = curate_module.render(entries, title)
-        self.current_text = body
-        # The start tick tells apart stretches that have no number, and the
-        # marker keeps an account that includes discarded history from
+        page = self.pages[index]
+        season = self.seasons.get(page["q"])
+        width = self._pane_width("tab-notes")
+        name = _season_row(page)
+        if self.detailed or season is None:
+            entries = curate_module.curate(
+                page["events"], self.attribution, self.unit_names,
+                self.first_read, self.later_reads)
+            title = f"Every event of {name}"
+            under = curate_module.tally(curate_module.summarize(page["events"]))
+            self.current_text = curate_module.render(entries, title)
+            body = phrasing.hang(curate_module.render(entries), width)
+        else:
+            title = f"The Bard sings of {name}"
+            under = notes_module.compose(season)["gist"]
+            self.current_text = notes_module.render(season)
+            body = notes_module.render(season, width, heading=False)
+        # The marker keeps an account that includes discarded history from
         # overwriting the one that does not.
-        number = session["number"]
-        sitting = (f"session-{number}" if number is not None
-                   else f"unmarked-{session['start_tick']}")
-        self._current_stem = f"{_slug(self.source['label'])}_{sitting}" + (
-            "_unremembered" if self.unremembered else "")
+        self._current_stem = (
+            f"{_slug(self.source['label'])}_{page['year']}-{page['q'] % 4 + 1}"
+            f"-{page['season']}" + ("_full-log" if self.detailed else "")
+            + ("_unremembered" if self.unremembered else ""))
 
-        # The crest is added HERE and not in curate.render, which is why the
-        # title is rebuilt rather than reused: render's output is what 'c'
-        # copies, what 's' writes, what the bard prompt wraps, and what
-        # tests/fixtures/session_snapshot.expected.txt pins. A scroll drawn
-        # into that goes into an LLM's context as five lines of box-drawing
-        # noise before the account it is supposed to read. current_text
-        # stays the clean account; the picture is for the screen only.
-        heading = crests.beside(
-            "bard", [title, "=" * len(title), header],
-            width=self._pane_width("tab-notes"))
-        shown = "\n".join(heading) + "\n\n" + phrasing.hang(
-            curate_module.render(entries), self._pane_width("tab-notes"))
+        # The crest is added HERE and not in the renderers, whose output is
+        # what 'c' copies, what 's' writes and what the bard prompt wraps. A
+        # scroll drawn into that goes into an LLM's context as five lines of
+        # box-drawing noise before the account it is supposed to read.
+        # current_text stays the clean account; the picture is for the screen.
+        heading = crests.beside("bard", [title, "=" * len(title), under], width=width)
+        shown = "\n".join(heading) + "\n\n" + body.lstrip("\n")
+        if moved:
+            self.query_one("#notes-scroll", VerticalScroll).scroll_home(animate=False)
         # rich Text rather than markup: DF's own report strings contain
         # brackets and other characters Textual would try to parse.
         self._notes_shown = shown
@@ -1747,9 +1751,9 @@ class BardApp(App):
         self._open_state("tab-map")
 
     def _open_notes(self, start, end):
-        index = self._sitting_telling(start, end)
+        index = self._season_telling(start, end)
         if index is None:
-            self.notify("No sitting in the liner notes covers that season.")
+            self.notify("The liner notes have nothing from that season.")
             return
         self.query_one("#panes", TabbedContent).active = "tab-notes"
         listing = self.query_one("#sessions", ListView)
@@ -1759,13 +1763,13 @@ class BardApp(App):
         self.call_after_refresh(self.call_after_refresh,
                                 self._scroll_notes_to, start)
 
-    def _sitting_telling(self, start, end):
-        """The sitting that tells most of a stretch: its deaths, then anything."""
+    def _season_telling(self, start, end):
+        """The season that tells most of a stretch: its deaths, then anything."""
         best, most = None, (0, 0)
-        for index, session in enumerate(self.sessions):
-            if session["end_tick"] < start or session["start_tick"] > end:
+        for index, page in enumerate(self.pages):
+            if page["end_tick"] < start or page["start_tick"] > end:
                 continue
-            events = session["events"]
+            events = page["events"]
             inside = events[events["absolute_tick"].between(start, end)]
             told = (int((inside["event_type"] == "unit_death").sum()), len(inside))
             if told > most:
@@ -1773,7 +1777,7 @@ class BardApp(App):
         return best
 
     def _scroll_notes_to(self, tick):
-        """Bring a season's heading to the top, when this sitting has it."""
+        """Bring a season's heading to the top, when the full log is showing."""
         if not self.is_running:
             return
         season = SEASONS[tick % TICKS_PER_YEAR * 4 // TICKS_PER_YEAR]
@@ -1802,7 +1806,7 @@ class BardApp(App):
         Cheap enough to do on every resize: it re-renders text that is
         already in memory, and does not re-read the log.
         """
-        self._fit_sessions_list()
+        self._fit_footer()
         if not self._indexes_ready:
             return
         self._build_fort_state()
@@ -1925,6 +1929,14 @@ class BardApp(App):
 
     # -- actions ---------------------------------------------------
 
+    def action_toggle_detail(self):
+        """Swap the season's notes for every event it held, and back."""
+        self.detailed = not self.detailed
+        self.query_one("#panes", TabbedContent).active = "tab-notes"
+        if self._session_index is not None:
+            self._show_session(self._session_index)
+        self.query_one("#notes-scroll", VerticalScroll).scroll_home(animate=False)
+
     def _no_notes_yet(self):
         """True (having said so) when there is nothing to copy or save.
 
@@ -1964,8 +1976,8 @@ class BardApp(App):
         # halfway cannot put two readings of the fort on one page.
         self._codex_worker(
             OUTPUT_DIR / f"{_slug(self.source['label'])}_engraving{remembered}.html",
-            {"source": self.source, "sessions": self.sessions,
-             "events": self._live_events, "dataframes": self.dataframes,
+            {"source": self.source, "pages": self.pages,
+             "seasons": self.seasons, "events": self._live_events, "dataframes": self.dataframes,
              "survival": self.survival, "cemetery": self.cemetery,
              "museum": self.museum,
              "bestiary": self.bestiary, "overview": self.overview,
@@ -1978,7 +1990,7 @@ class BardApp(App):
 
     @work(thread=True, group="codex")
     def _codex_worker(self, path, known):
-        """A thread because it curates every sitting, seconds on a big fort."""
+        """A thread because it curates every season, seconds on a big fort."""
         worker = get_current_worker()
         try:
             written, error = codex_module.write_codex(
@@ -2079,7 +2091,7 @@ def find_default_log():
         return max(best["files"], key=lambda f: Path(f).stat().st_mtime)
 
     logs = sorted(
-        DEFAULT_LOG_DIR.glob("session_*.jsonl"),
+        session_files(DEFAULT_LOG_DIR),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
