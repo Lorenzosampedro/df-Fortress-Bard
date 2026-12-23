@@ -462,3 +462,11 @@ def test_raw_indices_are_labelled_as_raw_indices():
     assert "raw map indices, NOT the elevations the game shows" in text
     assert "142" in text
 
+
+
+def test_one_biome_in_two_world_regions_is_said_once():
+    """"A temperate conifer forest (70%), edged with temperate conifer forest (30%).\""""
+    from bard import fort_state
+    wood = {"biome_type": "Temperate Conifer Forest"}
+    assert fort_state._biome_phrase([{**wood, "share": .7}, {**wood, "share": .3}]) == (
+        "A temperate conifer forest (100%).")

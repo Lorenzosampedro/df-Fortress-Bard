@@ -82,7 +82,7 @@ def test_a_death_from_before_the_log_is_not_mourned_in_the_season_it_was_reporte
     page = told(dies(day(40), 1, "Urist Bo, Miner", death_year=98),
                 dies(day(41), 2, "Kol Ax, Cook", death_year=100))
     assert "the death of Kol Ax" in page
-    assert "Urist Bo was found to have died in 98." in page
+    assert "Urist Bo was found to have died in year 98." in page
 
 
 def test_a_winter_death_reported_in_early_spring_is_a_death_of_spring():
@@ -236,3 +236,85 @@ def test_d_swaps_the_notes_for_every_event_and_back(tmp_path):
     assert notes_page == again != full
     assert full[0].startswith("Every event of autumn 100")
     assert full[1] == notes_page[1] + "_full-log"
+
+
+# -- minds lost, and weddings ------------------------------------------
+
+# DF's own words, out of the game's program file.
+MAD = "Urist Bo, Miner has gone stark raving mad!"
+WED = "The Miner Urist Bo and the Expedition leader Kol Ax have married.  Congratulations!"
+
+
+def test_a_season_of_madness_is_not_a_quiet_one():
+    for words, gist, line in (
+            ("has gone stark raving mad!", "gone mad", "went stark raving mad"),
+            ("has gone berserk!", "gone berserk", "went berserk"),
+            ("is stricken by melancholy!", "stricken by melancholy",
+             "was stricken by melancholy")):
+        for kind in ("citizen_lost_to_stress", "tantrum"):
+            page = notes.compose(seasons(said(day(1), kind, f"Urist Bo, Miner {words}"))[0])
+            assert page["gist"] == f"Urist Bo {gist}"
+            assert page["paragraphs"] == [f"Urist Bo, a miner, {line}."]
+
+
+def test_a_death_is_told_with_the_madness_before_it():
+    dead = dies(day(9), 1, "Urist Bo, Miner", cause="THIRST")
+    lost = said(day(1), "citizen_lost_to_stress", MAD)
+    page = told(lost, dead)
+    assert "Urist Bo, a miner, went stark raving mad and died of" in page
+    assert page.count("raving mad") == 1
+    slew = dies(day(2), 60, "Dog (tame)", "dog", 1, "dwarf")
+    assert "went stark raving mad, killed a dog and died of" in told(lost, slew, dead)
+    later = dies(SUMMER + 5, 1, "Urist Bo, Miner", cause="THIRST")
+    assert ("had gone stark raving mad in spring 100 and died of"
+            in told(lost, later, season=1, width=500))
+
+
+def test_a_madness_is_not_given_to_a_namesake():
+    page = told(said(day(1), "citizen_lost_to_stress", MAD),
+                dies(day(9), 1, "Urist Bo, Miner"), dies(day(10), 2, "Urist Bo, Cook"),
+                width=500)
+    assert "mad and" not in page
+    assert "Urist Bo, a miner, went stark raving mad." in page
+
+
+def test_a_wedding_is_told():
+    page = notes.compose(seasons(said(day(1), "marriage", WED))[0])
+    assert (page["gist"], page["paragraphs"]) == (
+        "a wedding", ["Urist Bo and Kol Ax married."])
+    aside = told(said(day(1), "marriage", WED), dies(day(2), 5, "Id Oz, Cook"), width=500)
+    assert "Also this season: Urist Bo and Kol Ax married." in aside
+
+
+def test_both_of_a_couple_have_the_wedding_in_their_lives():
+    events = [said(day(1), "marriage", WED)]
+    for n, who in enumerate(("Urist Bo, Miner", "Kol Ax, Cook")):
+        events += [said(SUMMER + n, "citizen_lost_to_stress", f"{who} has gone berserk!"),
+                   dies(AUTUMN + n, n, who)]
+    lives = {life["who"]: [line for _when, line in life["beats"]]
+             for life in notes.compose(seasons(*events)[2])["lives"]}
+    assert lives["Urist Bo"][:2] == ["married Kol Ax", "went berserk"]
+    assert lives["Kol Ax"][:2] == ["married Urist Bo", "went berserk"]
+
+
+# -- the founding ------------------------------------------------------
+
+def _founded(buildings=1):
+    return [event(5, "ground_scanned", buildings=buildings),
+            event(9, "population_change", population=7)]
+
+
+def test_a_new_fort_begins_with_its_founding():
+    page = notes.compose(seasons(*_founded())[0])
+    assert (page["gist"], page["paragraphs"]) == (
+        "the founding", ["Seven dwarves founded the fort."])
+    text = told(*_founded(), dies(day(3), 1, "Urist Bo, Miner"), width=500)
+    assert "Also this season: Seven dwarves founded the fort." in text
+
+
+def test_a_fort_the_logger_joined_late_is_not_founded_again():
+    assert "founded" not in told(*_founded(buildings=40))
+    later = [event(1, "session_started")] + [
+        {**row, "absolute_tick": row["absolute_tick"] + SUMMER, "tick": SUMMER + 5,
+         "season": "summer"} for row in _founded()]
+    assert not any("founded" in notes.render(s, 500) for s in seasons(*later))

@@ -319,6 +319,10 @@ which case the whole kind gets one entry. Boars and nameless goblins never get
 in, however many they kill. Named foes with one or two kills are counted in
 the last line rather than dropped in silence.
 
+A horror with no name of its own is told by the group it came in: "5 boiling phantoms,
+together in summer 9", or "Scorching fiends: 3, then 5, all in autumn 113". Groups are
+never added up, because the log cannot say whether a later one is the first come back.
+
 A creature whose death was never logged is not called alive, only *never seen
 to die*. Your own `bard-note` lines are quoted on a creature's entry when they
 can mean only that one.
@@ -412,10 +416,10 @@ which.
 `x` is a dwarf's death and `·` anyone else's. `[` and `]` step through twelve
 levels at a time, starting where the deaths or the living are.
 
-A death carries no position in the log, so it is placed by evidence: the
-victim's own last blow, else the last blow within 100 ticks naming its kind.
-A death with neither is **counted and not drawn**, so the picture leans toward
-violent ends. Daily life is logged by level only, so it is drawn as whole
+Since logger 18 a death says where it happened. An older one is placed by
+evidence: the victim's own last blow, else the last blow within 100 ticks
+naming its kind. A death with none of these is **counted and not drawn**, so an
+old log leans toward violent ends. Daily life is logged by level only, so it is drawn as whole
 floors and never as paths.
 
 One claim the Museum deliberately refuses to make is *"currently held"*. A slab
@@ -736,8 +740,9 @@ Seven chapters, or six for a scanned fort, each on the key lit in its name:
 
 **What the mountain says.** Each hall is one of the (at most six) places where
 most of it happened, from the top down: living halls with a torch for every
-tenth of the daily life seen, crypts with stones, killing grounds with skulls,
-lairs with eyes in the dark. The line under it says how many graves, deaths or
+tenth of the daily life seen, crypts with stones, killing grounds with skulls, lairs with
+eyes in the dark. It takes three deaths to make a killing ground; one or two are "the
+scene of a death". The line under it says how many graves, deaths or
 creatures each one stands for. Choose a hall to go there, in the rock or on the Map; drag to
 turn the mountain. The rock between halls is folded, so depth is not to scale.
 

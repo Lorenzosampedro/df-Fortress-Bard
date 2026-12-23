@@ -129,12 +129,40 @@ def lesser(bestiary):
             f"{plural} {'and is' if n == 1 else 'each and are'} not in this book.")
 
 
+# More groups than this are counted rather than listed.
+MOST_GROUPS = 3
+
+
 def kind_line(kind):
-    """"8 scorching fiends, first seen autumn 113"."""
-    race = kind["race_name"]
-    came = kind["came"]
-    return (f"{kind['seen']} {race if kind['seen'] == 1 else kind['plural'] or phrasing.pluralize(race)}, "
-            f"first seen {came['season']} {came['year']}")
+    """"5 boiling phantoms, together in summer 9", or how many came each time."""
+    race, groups = kind["race_name"], kind["groups"]
+    many = kind["plural"] or phrasing.pluralize(race)
+    dates = [f"{group['season']} {group['year']}" for group in groups]
+    if len(groups) == 1:
+        n = kind["most"]
+        return f"1 {race}, in {dates[0]}" if n == 1 else f"{n} {many}, together in {dates[0]}"
+    named = many[:1].upper() + many[1:]
+    if len(groups) > MOST_GROUPS:
+        return (f"{named}, {len(groups)} times: "
+                + (f"at most {kind['most']} together" if kind["most"] > 1 else "one at a time")
+                + f", first in {dates[0]} and last in {dates[-1]}")
+    if len(set(dates)) == 1:
+        return f"{named}: {', then '.join(str(g['n']) for g in groups)}, all in {dates[0]}"
+    return f"{named}: " + ", then ".join(
+        f"{group['n']} in {date}" for group, date in zip(groups, dates))
+
+
+def kind_note(kind):
+    """What the numbers leave open, when there was more than one group."""
+    return ("The log cannot say whether any of them had been here before."
+            if len(kind["groups"]) > 1 else "")
+
+
+def kind_count(kind):
+    """How many were here at one time: "at most 5 together"."""
+    if kind["most"] == 1:
+        return "1 seen" if len(kind["groups"]) == 1 else "one at a time"
+    return ("" if len(kind["groups"]) == 1 else "at most ") + f"{kind['most']} together"
 
 
 def render(bestiary):
@@ -156,6 +184,8 @@ def render(bestiary):
         for kind in bestiary["kinds"]:
             lines += ["", f"  ◇ {kind_line(kind)}",
                       "    " + " ".join(kind["description"].split())]
+            if kind_note(kind):
+                lines.append("    " + kind_note(kind))
     if lesser(bestiary):
         lines += ["", "  " + lesser(bestiary)]
     return lines

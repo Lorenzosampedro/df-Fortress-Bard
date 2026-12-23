@@ -183,3 +183,15 @@ def test_no_scan_is_not_a_broken_scan(tmp_path):
     ctx = {"logger19": True, "path": str(tmp_path / "session_x.jsonl")}
     assert verify.check_ground([], ctx)[0] == verify.SKIP
     assert _ground(tmp_path, file="gone.jsonl") == verify.SKIP
+
+
+def _wounds(rows):
+    return verify.check_wounds_and_body_part(rows, PHASE10)
+
+
+def test_a_corpse_is_not_proof_that_wounds_are_read():
+    """The check passed on the one flag every corpse carries, 15 of 15, while
+    four butchered animals were charted as wounded."""
+    assert _wounds([_body(9, 0)] * 4)[0] == verify.SKIP
+    status, detail = _wounds([_body(9, 0)] * 3 + [_body(9, 2)])
+    assert status == verify.PASS and "1/4" in detail

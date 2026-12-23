@@ -36,7 +36,18 @@ LAST_WORDS_TICKS = 3 * TICKS_PER_DAY
 # inside the name and never puts a comma there.
 _WHO = r"(?P<who>[^,]+), (?P<role>.+?)"
 _GHOST = r"(?P<ghost>[^,]+), Ghostly (?P<was>.+?)"
+# How a mind goes, in DF's own words: "stark raving mad" and the rest are in its
+# program file, and either event type can carry any of them.
+_BROKE = (("broke", re.compile(
+    _WHO + r" (?:has gone|is stricken by) (?P<how>berserk|stark raving mad|melancholy)!")),)
+# A first name, a nickname in quotes when there is one, and a last name.
+_NAME = r"\S+ (?:[\"`'].+?[\"`'] )?\S+"
 _SAID = {
+    "citizen_lost_to_stress": _BROKE,
+    "tantrum": _BROKE,
+    "marriage": (("married", re.compile(
+        rf"The (?P<role>.+?) (?P<who>{_NAME}) and the (?P<other_role>.+?) "
+        rf"(?P<other>{_NAME}) have married")),),
     "stressed_citizen": (
         ("depression", re.compile(_WHO + r" has slipped into depression")),
         ("oblivious", re.compile(_WHO + r" is stumbling around obliviously"))),
@@ -91,7 +102,7 @@ def read_beats(events):
             if not said:
                 continue
             fields = {k: v for k, v in said.groupdict().items() if v}
-            for key in ("who", "ghost"):
+            for key in ("who", "ghost", "other"):
                 if key in fields:
                     fields[key] = plain(fields[key])
             found.append({"tick": tick, "kind": beat, "unit_id": None, **fields})
@@ -157,6 +168,8 @@ def _one_of_each(deaths, speech, kills, found, kin):
             "found": found.get(name) if not death["cause"]
                      or death["cause"] == "unknown" else None,
             "killed": collections.Counter(k["race"] for k in slain).most_common(),
+            "first_kill": min((k["tick"] for k in slain), default=None),
+            "broke": None,
             "words": _last_words(speech, name, death["tick"])})
     return rows
 
@@ -202,6 +215,10 @@ def _lives(beats, deaths, moods, kills_of, shared):
         if "who" in beat and beat["kind"] not in ("followed", "battered"):
             lives[beat["who"]].append(beat)
             roles.setdefault(beat["who"], beat["role"])
+        if "other" in beat:
+            lives[beat["other"]].append({**beat, "who": beat["other"],
+                                         "other": beat["who"]})
+            roles.setdefault(beat["other"], beat["other_role"])
         if "ghost" in beat:
             lives[beat["ghost"]].append({**beat, "as_ghost": True})
             roles.setdefault(beat["ghost"], beat["was"])
@@ -233,7 +250,7 @@ def _lives(beats, deaths, moods, kills_of, shared):
 
 
 # Which moment of a life it is told at: the one that mattered most.
-_TURNING = ("died", "made", "possessed", "rested", "tantrum", "mood")
+_TURNING = ("died", "made", "possessed", "rested", "broke", "tantrum", "mood")
 
 
 def _homes(lives):
@@ -262,6 +279,20 @@ def _homes(lives):
     return homes, crowded
 
 
+def _founding(events):
+    """(tick, how many) when the log begins with the fort itself, else None.
+
+    A scan on the log's first day that found nothing built but the wagon. A fort
+    the logger joined later has more standing than that."""
+    first = min(events["year"] * TICKS_PER_YEAR + events["tick"])
+    scan = next(iter(payloads(events, "ground_scanned")), None)
+    heads = next(iter(payloads(events, "population_change")), None)
+    if not scan or not heads or max(scan[0], heads[0]) - first > TICKS_PER_DAY:
+        return None
+    built, n = scan[2].get("buildings"), heads[2].get("population")
+    return (heads[0], int(n)) if built in (0, 1) and _present(n) else None
+
+
 def season_slices(timeline, only_markers=frozenset()):
     """The timeline cut by season, oldest first: {q, season, year, start_tick,
     end_tick, events}. Every event is in exactly one. A season holding nothing
@@ -286,6 +317,7 @@ def build_seasons(events):
 
     {q, year, season, start, end, race, plurals, crisis, deaths, foes, freed,
      beasts, moods, beats, lives, notes, counts, drilled, learned, latest, ...}.
+    `founded` is how many began the fort, in the season they did.
     `q` counts quarters from year 0. `learned` are deaths from before they were
     logged, (name, year); `latest` is the season still being played. `foes` is the fort's own kills {race: {total, best}}
     this season; `beasts` are the creatures of renown that came, died or killed
@@ -340,6 +372,14 @@ def build_seasons(events):
                 migrants[quarter(tick)] += 1
     shared = {name for name, units in own_ids.items() if len(units) > 1}
 
+    # The last thing said of a mind before its death, when the name is one dwarf's.
+    for death in deaths:
+        if death["who"] not in shared:
+            death["broke"] = next((
+                {"tick": beat["tick"], "how": beat["how"]} for beat in reversed(beats)
+                if beat["kind"] == "broke" and beat["who"] == death["who"]
+                and beat["tick"] <= death["tick"]), None)
+
     # What the fort's own killed, a beat for each season they did.
     kills_of = {}
     foes = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
@@ -383,6 +423,7 @@ def build_seasons(events):
             ores[q].append(said.removeprefix("You have struck ").rstrip("!"))
         else:
             counts[q][kind] += 1
+    founded = _founding(events)
     notes = collections.defaultdict(list)
     for tick, _kind, payload in payloads(events, "player_note"):
         notes[quarter(tick)].append(text(payload.get("text")))
@@ -416,6 +457,7 @@ def build_seasons(events):
             "died_at": died_at, "lives": homes.get(q, []),
             "crowded_out": crowded.get(q, []), "notes": notes[q],
             "masters": made_well[q].most_common(), "ores": ores[q],
+            "founded": founded[1] if founded and quarter(founded[0]) == q else None,
             "migrants": migrants[q], "animals": animals[q],
             "counts": dict(counts[q]), "drilled": q in drilled,
             "learned": learned[q], "undone": q in undone,

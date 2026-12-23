@@ -555,3 +555,28 @@ def test_the_unrecorded_warning_counts_the_whole_fort_not_the_visible_bars():
     assert "left no trace at all" in chart.note
     assert "600 of 1500" in chart.note
     assert sum(chart.values) == 1500
+
+
+# -- a corpse is `missing` all over, whatever killed it --------------------
+
+CORPSE = [{"part": part, "flags": ["missing"]} for part in ("upper body", "head")]
+
+
+def test_a_butchered_animal_is_not_wounded_by_being_a_corpse():
+    """All four animals butchered on a real fort were charted as wounds, and
+    six on another as starved, because DF marks every part of every corpse."""
+    for fat in (356500, 0):
+        row = _death(marked_for_slaughter=True,
+                     autopsy={"stored_fat": fat, "damaged_parts": CORPSE})
+        assert schema.classify_death(row) == "butchered"
+
+
+def test_a_corpse_with_nothing_else_wrong_has_no_wounds():
+    row = _death(autopsy={"stored_fat": 5, "damaged_parts": CORPSE})
+    assert schema.classify_death(row) == schema.UNRECORDED_DEATH
+
+
+def test_a_real_wound_still_outranks_the_slaughter_mark():
+    hurt = CORPSE + [{"part": "neck", "flags": ["missing", "bone_loss"]}]
+    row = _death(marked_for_slaughter=True, autopsy={"damaged_parts": hurt})
+    assert schema.classify_death(row) == "wounds"

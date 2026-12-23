@@ -170,6 +170,10 @@ def _present(value):
     return bool(value)
 
 
+# DF sets this on every part of every corpse, so it is not damage (GOTCHAS.md).
+_DEAD_FLAG = "missing"
+
+
 def _injured(autopsy):
     """Did the body show damage?
 
@@ -183,11 +187,16 @@ def _injured(autopsy):
     `damaged_parts` comes from `body.components.body_part_status`, which is
     body *state* rather than an event list and survives for the same reason
     blood does. Both are still accepted so the two log eras classify alike.
+
+    A part whose only flag is `missing` is not damaged, it is dead: counting
+    it charted every butchered animal as killed by wounds.
     """
     if not isinstance(autopsy, dict):
         return False
     parts = autopsy.get("damaged_parts")
-    if isinstance(parts, (list, tuple)) and len(parts):
+    if isinstance(parts, (list, tuple)) and any(
+            set(part.get("flags") or ()) - {_DEAD_FLAG}
+            for part in parts if isinstance(part, dict)):
         return True
     return _present(autopsy.get("wound_count"))
 

@@ -19,12 +19,15 @@ Presentation-agnostic, like the rest of `analysis/`.
 import collections
 import re
 
-from .ingest import _records_of, build_unit_names
+from .ingest import TICKS_PER_YEAR, _records_of, build_unit_names
 from .schema import _present
 
 # How many of the fort's own a named creature has to kill to be a foe worth
 # a page. On a real fort this separates 3 names from 24.
 FOE_KILLS = 3
+
+# Arrivals no further apart than this are one group, here at the same time.
+GROUP_TICKS = 1200
 
 ANNOUNCED = ("megabeast_arrival", "werebeast_arrival")
 _HAS_COME = re.compile(r"^The (.+?) has come!\s*(.*)$", re.S)
@@ -96,8 +99,11 @@ def build_bestiary(events):
                  death was seen, NOT that it lives. `notes` are the
                  player's own words about it, {year, season, text}.
                  `kills` counts by race, `victims` names the fort's own.
-        kinds    [{race_name, plural, description, seen, kills, came}], unnamed
-                 creatures with a generated body
+        kinds    [{race_name, plural, description, groups, most, kills, came}],
+                 unnamed creatures with a generated body. `groups` is
+                 [{n, year, season}] and `most` the largest n. The groups are
+                 NOT to be added up: whether a later one is the first come
+                 back, under new ids, is not in the log
         lesser   how many more named creatures killed some of the fort, but
                  fewer than FOE_KILLS
         plurals  race -> DF's own plural, for the races in any `kills`
@@ -288,9 +294,18 @@ def _kinds(seen, beasts, killed_by, names):
         kind = kinds.setdefault(payload.get("race_name"), {
             "race_name": payload.get("race_name"),
             "plural": payload.get("race_name_plural"),
-            "description": description, "seen": 0, "kills": 0,
-            "came": _when(row)})
-        kind["seen"] += 1
+            "description": description, "arrivals": [], "kills": 0})
+        kind["arrivals"].append((int(row["year"]) * TICKS_PER_YEAR + int(row["tick"]),
+                                 row["season"]))
         kind["kills"] += len(killed_by.get(unit, ()))
-    return sorted(kinds.values(), key=lambda kind: (-kind["kills"], -kind["seen"],
+    for kind in kinds.values():
+        groups, last = [], None
+        for tick, season in sorted(kind.pop("arrivals")):
+            if last is None or tick - last > GROUP_TICKS:
+                groups.append({"n": 0, "year": tick // TICKS_PER_YEAR, "season": season})
+            groups[-1]["n"] += 1
+            last = tick
+        kind["groups"], kind["most"] = groups, max(group["n"] for group in groups)
+        kind["came"] = {key: groups[0][key] for key in ("year", "season")}
+    return sorted(kinds.values(), key=lambda kind: (-kind["kills"], -kind["most"],
                                                     str(kind["race_name"])))

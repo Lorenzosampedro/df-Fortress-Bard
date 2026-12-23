@@ -11,6 +11,7 @@ import zlib
 import numpy as np
 
 from analysis.ground import UNSEEN
+from analysis.seasons import SEASONS, quarter
 
 AIR, HIDDEN, STONE, ORE, LAVA_STONE, SOIL, BUILT = range(7)
 FLOOR, SMOOTH, EARTH, GRASS, DARK_GRASS = range(10, 15)
@@ -87,6 +88,7 @@ def page(ground):
     high, long, wide = looks.shape
     return {
         "size": [wide, long, high],
+        "scanned": f"{SEASONS[quarter(ground['tick']) % 4]} {ground['year']}",
         # The page inflates this itself: x fastest, then y, then the level.
         "tiles": base64.b64encode(zlib.compress(looks.tobytes(), 9)).decode(),
         "buildings": kinds,

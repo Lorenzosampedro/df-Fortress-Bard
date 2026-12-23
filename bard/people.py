@@ -201,7 +201,7 @@ def _end(kin):
     if kin["died"] is not None and not kin["buried"]:
         how = "killed" if kin["killed"] else "who died"
         return f", {how} in {notes.dated(quarter(kin['died']))}"
-    return f", who died in {kin['buried']}" if kin["buried"] else ""
+    return f", who died {phrasing.in_year(kin['buried'])}" if kin["buried"] else ""
 
 
 def family(ties):

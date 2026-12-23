@@ -4430,3 +4430,79 @@ Play  ──────●──────────  up to summer 117
 was black. Coming back moves the camera in no time, and the move divided by its
 length: 0 / 0, every number NaN, nothing in the console. Also fixed: leaving while
 the rock was being raised and coming back raised it twice.
+
+## Phase 46 — Four things the Bard said that were not so (SHIPPED 2026-12-23)
+
+**Question it answers:** does every page say what the log says? Found by playing
+Shimmerworks (see GOTCHAS.md, "A new fort can be founded by script").
+
+**What the reader will see**, on that fort:
+
+```
+Causes of death   7 hunger · 4 butchered · 2 struck down · 1 bleed · 1 thirst
+Map               15 of 15 deaths placed.
+Cemetery          3 dwarves have died here, and none of them is named in stone.
+
+Autumn 9            the deaths of Zuglar Kabïngiz and Momuz Ilraldodók
+  Zuglar Kabïngiz, a blacksmith, went berserk and was struck down by the
+  dwarf Athel Paintdied with a steel short sword.
+
+Winter 9                               the death of Ònul Gusgashrigòth
+  Ònul Gusgashrigòth, a bowyer, went stark raving mad and died of dehydration.
+  Also this season: ... Stukos Urvadotam and Ast Thîkutraz married.
+```
+
+A season holding only a madness is "Ònul Gusgashrigòth gone mad"; only a wedding,
+"a wedding"; never "a quiet season".
+
+**Causes.** `schema._injured` counted DF's `missing` flag, which is on every part of
+every corpse, so butchery read as wounds or starvation. On Dangledmines: butchered 2
+to 27, starvation 6 to 0, wounds 464 to 445. `places.py` predated logger 18's x/y/z on
+a death. `build_cemetery` returned zeros when no slab stood. `seasons._SAID` never read
+`citizen_lost_to_stress`, `tantrum` (DF's BERSERK_CITIZEN) or `marriage`; the words it
+now matches are the ones in the game's program file.
+
+**Refuses to say:** that the madness caused the death. Both are told, in order.
+
+## Phase 47 — One horror is not eight, and the smaller QA findings (SHIPPED 2026-12-23)
+
+**Question it answers:** how many of a nameless creature were there really?
+Lorenzo: "the fiend of fire or the boiling phantom ... I think it is the same
+creature exiting and re-entering".
+
+Measured: in one group they are different creatures. Shimmerworks' five phantoms
+have five birth dates and came within half a day, four in the same tick on four tiles.
+A creature that comes back under its own id was already counted once. But groups weeks
+apart were added up: Dangledmines' "8 scorching fiends" are 3, then 5 twenty-five days
+later, and nothing in the log says whether any of the 5 are the 3.
+
+**What the reader will see:**
+
+```
+◇ 5 boiling phantoms, together in summer 9
+◇ Scorching fiends: 3, then 5, all in autumn 113
+  The log cannot say whether any of them had been here before.
+```
+
+In the Engraving, "5 together" and "at most 5 together" where it said "5 seen", "8 seen".
+
+**The smaller findings:**
+
+```
+Victims      Dwarves and dogs died here more than anything else: 3 of each.
+Founding     Summer 9    the founding    Seven dwarves founded the fort.
+Biome        A temperate conifer forest (100%).
+Roster       blacksmith hit by silver bolts (4)
+Years        One artifact made, in year 10. / at most 26, in year 9. / Year 9 in this log.
+Museum       dated by its newest work, not by its newest engraving
+The rock     "x cuts it open" only where x does; "The rock as scanned in spring 10"
+Menu         no Map for a scanned fort, as docs/bard.md says
+```
+
+**Refuses to say:** that a later group is the same creatures, or that it is not. A
+year is "year 9" only below 100; "in 114" already reads as one.
+
+**Left as it was:** founders still have no arrival, so survival leaves them out.
+
+**Added after review:** a level takes three dwarves' deaths to be "the killing
+ground"; below that it is "the scene of a death", or "of two deaths".

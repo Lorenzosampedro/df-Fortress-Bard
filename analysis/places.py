@@ -1,9 +1,10 @@
 """Where in the fort things happened, from positions already in the logs.
 
 Every `report` carries pos_x/pos_y/pos_z and every `memorial_slab` x/y/z
-(docs/events.md). `unit_death` carries NO position, so a death is placed by
-the best evidence there is, and says which:
+(docs/events.md). A `unit_death` has carried its own x/y/z only since logger
+18, so a death is placed by the best evidence there is, and says which:
 
+  logged    the death's own x/y/z
   exact     the unit's own attributed combat report, within a day of dying
   inferred  the last blow within 100 ticks whose text names this kind of unit
   (neither) counted in `unplaced`, never drawn
@@ -74,7 +75,10 @@ def _labels(payload):
 
 
 def _place_of(payload, tick, reports, ticks, by_unit):
-    """((x, y, z), "exact" | "inferred"), or (None, None)."""
+    """((x, y, z), "logged" | "exact" | "inferred"), or (None, None)."""
+    own = [payload.get(axis) for axis in "xyz"]
+    if all(isinstance(n, (int, float)) and n >= 0 for n in own):
+        return tuple(int(n) for n in own), "logged"
     near = [report for report in by_unit.get(payload.get("unit_id"), ())
             if abs(tick - report[0]) <= TICKS_PER_DAY]
     if near:

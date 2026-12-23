@@ -134,7 +134,7 @@ survival = build_survival_table(dfs["arrivals"], dfs["deaths"])
 - `analysis.places.build_places` — where things happened, as plain JSON-ready
   values: deaths, graves, creatures, blows and levels, each with map
   coordinates and a season index. Every death says whether its place is
-  `exact` or `inferred`, and the ones with no evidence are counted in
+  `logged` (its own, since logger 18), `exact` or `inferred`, and the ones with no evidence are counted in
   `unplaced`. Add `elevation_offset` to a z for the number DF shows; it is
   `None` on logs that cannot say.
 

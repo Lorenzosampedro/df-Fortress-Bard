@@ -17,6 +17,7 @@ from textual.widget import Widget
 
 from analysis.chronicle import SEASONS
 from analysis.places import busiest_levels
+from bard import phrasing
 
 INK, DIM, LINE = "#d8c9a3", "#8a7a5a", "#5a4a33"
 DEATH, BEAST, GRAVE = "#d95926", "#3987e5", "#199e70"
@@ -180,7 +181,8 @@ def caption(places):
         said += f", {inferred} by the nearest blow"
     first, last = places["level_years"]
     if first is not None and (first, last) != places["years"]:
-        said += f". Life seen in {first}-{last}"
+        said += f". Life seen in {first}-{last}" if first != last else (
+            f". Life seen {phrasing.in_year(first)}")
     return said + "."
 
 

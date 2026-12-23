@@ -252,6 +252,16 @@ def test_a_hall_is_what_its_levels_hold_the_most_of():
         ("beast", "−70, the lair", ["2 creatures met"])]
 
 
+def test_a_death_or_two_do_not_make_a_killing_ground():
+    """One miner's accident named a whole level of a real fort for slaughter."""
+    def named(n):
+        (hall,) = codex._halls(_places(deaths=_at(40, n, dwarf=True)))
+        return hall["kind"], hall["name"]
+    assert named(1) == ("death", "\u221260, the scene of a death")
+    assert named(2) == ("death", "\u221260, the scene of two deaths")
+    assert named(3) == ("death", "\u221260, the killing ground")
+
+
 def test_the_mountain_keeps_the_weightiest_halls_in_order_of_depth():
     halls = codex._halls(_places(
         levels=[[z * 2, z / 100, 0] for z in range(1, 11)]))
@@ -300,3 +310,8 @@ def test_a_fort_in_its_own_rock_is_sent_nowhere_but_the_rock():
     assert "if (id === 'map' && rocky) return World.open()" in page
     # And if the rock cannot be drawn after all, the Map comes back.
     assert re.search(r"rocky = false;.*data-id=map\]'\)\.hidden = false", page)
+
+
+def test_a_hidden_button_in_the_menu_is_hidden():
+    """A scanned fort kept its Map: `display:block` beats the hidden attribute."""
+    assert "nav button[hidden] { display:none }" in codex.TEMPLATE.read_text(encoding="utf-8")

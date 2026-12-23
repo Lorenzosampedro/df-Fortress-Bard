@@ -130,7 +130,7 @@ def test_the_caption_counts_what_is_missing():
     said = fort_map.caption(_drawn(deaths=dead, unplaced={"dwarf": 1, "other": 4},
                                    level_years=(101, 101)))
     assert said == ("3 of 8 deaths placed, 2 by the nearest blow. "
-                    "Life seen in 101-101.")
+                    "Life seen in 101.")
 
 
 def test_the_busiest_level_counts_dwarves_not_their_victims():
@@ -201,3 +201,17 @@ def test_a_refresh_keeps_the_view_and_a_new_fort_resets_it(tmp_path):
 
     kept, reset = _drive(write_fort(tmp_path, "Alpha", 1, deaths=3), look)
     assert kept == 2.5 and reset != 2.5
+
+
+# -- a death that says where it happened -----------------------------------
+
+def test_a_death_that_says_where_it_happened_is_believed_first():
+    """Logger 18 writes x/y/z on the death itself. 13 of one fort's 15 deaths
+    were called unplaced while saying where they were."""
+    found = places(
+        event(0, "report_attribution", unit_id=7, category="Combat", report_ids=[1]),
+        blow(100, "The olm man strikes the Miner!", (10, 11, 12), report_id=1),
+        death(200, 7, x=0, y=5, z=6), death(300, 8, x=-30000, y=-30000, z=-30000))
+    (placed,) = found["deaths"]
+    assert (placed["at"], placed["how"]) == ((0, 5, 6), "logged")
+    assert found["unplaced"] == {"dwarf": 1, "other": 0}

@@ -179,6 +179,11 @@ def render_cemetery(cemetery):
             "  Engrave one at a craftsdwarf's workshop and build it; the",
             "  next daily sweep will find it.",
         ]
+        dead, race = cemetery.get("race_deaths"), cemetery.get("fort_race")
+        if race and dead:
+            lines += ["", f"  {dead} {race if dead == 1 else phrasing.pluralize(race)} "
+                          f"{'has' if dead == 1 else 'have'} died here, and "
+                          "none has a stone."]
         return lines
 
     lines.append("")
@@ -599,7 +604,13 @@ def _biome_phrase(regions):
     previous sentence in mind to learn which "one" — a fact separated from
     the thing it is about.
     """
-    named = [r for r in regions if r.get("biome_type")]
+    # Two world regions can hold one biome, and are then one thing to say.
+    shares = {}
+    for region in regions:
+        if region.get("biome_type"):
+            shares.setdefault(region["biome_type"], []).append(region.get("share") or 0)
+    named = [{"biome_type": biome, "share": sum(parts)} for biome, parts in shares.items()]
+    named.sort(key=lambda region: -region["share"])
     if not named:
         return None
 
@@ -702,11 +713,11 @@ def living_lines(overview):
     elif peak is not None and peak > population:
         sentence += f", down from {peak}"
         if overview.get("peak_year") is not None:
-            sentence += f" in {overview['peak_year']}"
+            sentence += f" {phrasing.in_year(overview['peak_year'])}"
     lines.append(sentence + ".")
     if low is not None and peak is not None and low != peak:
         lines.append(f"  It has been as few as {low}"
-                     + (f", in {overview['low_year']}."
+                     + (f", {phrasing.in_year(overview['low_year'])}."
                         if overview.get("low_year") is not None else "."))
 
     categories = spirits.get("categories") or []
@@ -784,7 +795,7 @@ def estate_lines(cemetery, museum):
                 sentence += (f", {cemetery['unjoined']} of them for a figure "
                              "no logged death matches")
             lines.append(sentence + ".")
-        lines.append("    · " + _counted_on(cemetery.get("as_of")))
+            lines.append("    · " + _counted_on(cemetery.get("as_of")))
 
     if not body:
         lines += ["", "  Nothing has been swept yet — no artifacts, no slabs."]
@@ -827,8 +838,8 @@ def render_overview(overview, cemetery=None, museum=None):
     first, last = overview.get("first_year"), overview.get("last_year")
     if first is not None and last is not None:
         span = last - first + 1
-        lines.append(f"  Years {first} to {last} in this log"
-                     + (f", {span} of them." if span > 1 else "."))
+        lines.append(f"  Years {first} to {last} in this log, {span} of them."
+                     if span > 1 else f"  Year {first} in this log.")
 
     lines.append("")
     lines += ground_lines(overview.get("terrain") or {})
@@ -963,7 +974,7 @@ def render_depths(depths):
     if recent:
         # Named, not just numbered: a bare "118" above a percent column reads
         # as a quantity rather than as the year it is scoped to.
-        header += f"  in {depths['recent_year']}"
+        header += f"  {phrasing.in_year(depths['recent_year'])}"
     lines.append("")
     lines.append(header)
     lines.append("  " + "─" * (len(header) - 2))

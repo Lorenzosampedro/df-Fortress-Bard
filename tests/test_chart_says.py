@@ -125,3 +125,23 @@ def test_population_names_the_fall_and_the_year_it_was_made_good():
 def test_a_fort_that_only_grew_says_it_is_at_its_most():
     assert (charts._population_says(_heads((100, 7), (101, 20)), "dwarves")
             == "20 dwarves now, the most it has held.")
+
+
+def test_a_tie_is_not_a_lead():
+    """"More dogs died here than anything else: 3, against 3 dwarves.\""""
+    def said(labels, values):
+        return charts._victims_says(
+            ChartData("bars", "", "", "", labels=labels, values=values), "dwarf", {})
+    assert said(["dog", "dwarf", "yak"], [3, 3, 2]) == (
+        "Dwarves and dogs died here more than anything else: 3 of each.")
+    assert said(["cat", "dog", "dwarf"], [3, 3, 2]) == (
+        "Cats and dogs died here more than anything else: 3 of each, against 2 dwarves.")
+    assert said(["cat", "dog", "dwarf", "yak"], [1, 1, 1, 1]) == (
+        "Four kinds of creature died here equally often: 1 of each.")
+
+
+@pytest.mark.parametrize("year, said", [(9, "in year 9"), (99, "in year 99"), (114, "in 114")])
+def test_a_young_worlds_year_is_called_one(year, said):
+    frame = pd.DataFrame({"population": [7, 26, 24], "year": [year] * 3})
+    assert charts._population_says(frame, "dwarves") == (
+        f"24 dwarves now; at most 26, {said}.")

@@ -27,6 +27,7 @@ svg.letters { display:block; max-width:100%; height:auto; shape-rendering:crispE
 nav { border-right:1px solid var(--seam); background:var(--stone); display:flex; flex-direction:column; min-height:0; overflow:auto }
 nav .crest { color:var(--ochre); line-height:1.15; padding:22px 0 14px 26px; white-space:pre }
 nav button { display:block; width:100%; padding:5px 16px 5px 24px; position:relative; color:var(--ink) }
+nav button[hidden] { display:none }
 nav button b { color:var(--key); font-weight:400 }
 nav button:hover { color:var(--lit) }
 nav button[aria-current=page] { background:var(--gold); color:#1a1206 }
@@ -225,7 +226,7 @@ body:has(#world:not([hidden])) { overflow:hidden }
 #rockhands button { width:32px; height:32px; border-radius:50%; background:rgba(7,7,10,.8); color:var(--ink); text-align:center; font-size:16px; touch-action:none; cursor:move } #rockhands #rockzoom { cursor:ns-resize } #rockhands button:hover { color:var(--lit); background:var(--seam) }
 #rockhint { position:absolute; left:calc(50% - 125px); transform:translateX(-50%); bottom:10px; margin:0; padding:3px 10px; color:var(--dim); background:rgba(7,7,10,.8); font-size:11.5px; white-space:nowrap; pointer-events:none }
 #rocktop { position:absolute; left:clamp(16px,5vw,64px); top:18px; max-width:calc(100vw - 500px); padding:4px 10px; margin-left:-10px; background:rgba(7,7,10,.8); font-size:12px } #rockshow { display:flex; flex-wrap:wrap; gap:2px 18px }
-#rocktime { display:flex; align-items:center; gap:12px; margin-top:4px } #rocktime[hidden] { display:none } #rockplay { min-width:5ch; text-align:left } #rockuntil { flex:0 1 260px; min-width:60px; accent-color:var(--gold) } #rockwhen { color:var(--ink); min-width:22ch }
+#rocktime { display:flex; align-items:center; gap:12px; margin-top:4px } #rocktime[hidden] { display:none } #rockplay { min-width:5ch; text-align:left } #rockuntil { flex:0 1 260px; min-width:60px; accent-color:var(--gold) } #rockscan { color:var(--dim) } #rockwhen { color:var(--ink); min-width:22ch }
 #world.real #worldlevel { pointer-events:none; top:72px }
 #world.real #worldcard { max-height:calc(100vh - 230px); overflow:auto }
 #world.real #worldrail { inset:0 6px 0 auto; width:152px; transform:none; display:block; pointer-events:none; text-align:left } #world.real #worldrail li { position:absolute; right:0; width:152px; transform:translateY(-50%) }
@@ -316,9 +317,9 @@ body:has(#threshold:not([hidden])) { overflow:hidden }
   <canvas id="rockover" tabindex="0" role="img" aria-label="The fort's own rock. X cuts it open. Arrows up and down go from hall to hall, left and right turn it, shift and an arrow pans, plus and minus zoom."></canvas>
   <p id="worldlevel" aria-hidden="true"></p>
   <div id="rocktop"><div id="rockshow" role="group" aria-label="What is marked"></div>
-    <div id="rocktime"><button class="link" id="rockplay">Play</button><input id="rockuntil" type="range" min="0" aria-label="Show what happened up to this season"><span id="rockwhen"></span><button class="link" id="rockall" hidden>All seasons</button></div></div>
+    <div id="rocktime"><button class="link" id="rockplay">Play</button><input id="rockuntil" type="range" min="0" aria-label="Show what happened up to this season"><span id="rockwhen"></span><button class="link" id="rockall" hidden>All seasons</button><span id="rockscan"></span></div></div>
   <p id="worldhint">scroll, or ↑ ↓, to travel · Esc for the pages</p>
-  <p id="rockhint">drag to turn · shift + drag to pan · wheel to zoom · x cuts it open · 1 3 7 saw here · ↑ ↓ halls · [ ] levels</p>
+  <p id="rockhint">drag to turn · shift + drag to pan · wheel to zoom<span id="rocksaw"> · x cuts it open</span> · 1 3 7 saw here · ↑ ↓ halls · [ ] levels</p>
   <div id="rockhands"><canvas id="rockball" title="Drag to turn. A letter saws the fort from that side."></canvas>
     <button id="rockpan" title="Drag to pan (or shift + drag, or the right button)" aria-label="Pan: drag, or use the arrows">✥</button><button id="rockzoom" title="Drag to zoom (or the wheel)" aria-label="Zoom: drag up or down">↕</button></div>
   <canvas id="worldruler" aria-hidden="true"></canvas>
@@ -399,7 +400,7 @@ addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey || e.t
 
 /* ---------- overview ---------- */
 $('headline').textContent = D.headline;
-$('where').textContent = [D.people && `Home of ${D.people}`, D.world && `in the world of ${D.world}`].concat(`years ${P.years[0]} to ${P.years[1]}`).filter(Boolean).join(', ').replace(/^[iy]/, l => l.toUpperCase()) + '.';
+$('where').textContent = [D.people && `Home of ${D.people}`, D.world && `in the world of ${D.world}`].concat(P.years[0] === P.years[1] ? `year ${P.years[0]}` : `years ${P.years[0]} to ${P.years[1]}`).filter(Boolean).join(', ').replace(/^[iy]/, l => l.toUpperCase()) + '.';
 for (const [name, lines] of [['The ground', D.ground], ['The living', D.living], ['The estate', D.estate]]) { const d = make('div');
   const said = lines.join('\n').trim().split('\n').filter(l => !l.startsWith('──')); while (said.length && !said[0].trim()) said.shift();
   const pad = Math.min(...said.filter(l => l.trim()).map(l => l.search(/\S/)));
@@ -518,7 +519,7 @@ const whole = () => band[0] === 0 && band[1] === Z - 1;
 // Which seasons are shown, said and asked in one place for the Map and the rock.
 const within = q => q <= until && q >= since, lastYear = () => P.years[0] + (until >> 2);
 const laid = g => since ? g.year && g.year <= lastYear() && g.year >= P.years[0] + (since >> 2) : !g.year || g.year <= lastYear();
-const spell = () => since ? `only ${stretch(since, until)}` : until < 0 ? 'before the first season' : until === P.quarters - 1 ? `all of ${P.years[0]}–${P.years[1]}` : `up to ${SEASONS[until % 4]} ${lastYear()}`;
+const spell = () => since ? `only ${stretch(since, until)}` : until < 0 ? 'before the first season' : until === P.quarters - 1 ? P.years[0] === P.years[1] ? `all of year ${P.years[0]}` : `all of ${P.years[0]}–${P.years[1]}` : `up to ${SEASONS[until % 4]} ${lastYear()}`;
 function gather() { marks = []; count = {}; const lv = z => count[z] ??= { dwarf:0, other:0, beast:0, grave:0 };
   const add = (kind, p, text, glyph, n = 1) => { if (count && kind in lv(p[2])) lv(p[2])[kind] += n; if (on[kind] && p[2] >= band[0] && p[2] <= band[1]) marks.push({ kind, p, text, glyph, n }); };
   for (const b of P.blows) if (within(b[3])) add(b[4] === 'training' ? 'training' : 'blows', b, null, '+', b[5]);
@@ -574,8 +575,8 @@ function frame(lo, hi, zoom, on) { spin = false; target = on || null; band = [Ma
 const busiest = (rows, z) => { const n = {}; let best = null; for (const r of rows) { const k = z(r); n[k] = (n[k] || 0) + 1; if (best === null || n[k] > n[best]) best = k; } return best; };
 { const preset = (label, fn) => { const b = make('button', 'link', label); b.onclick = fn; $('presets').append(b); }, deep = busiest(P.deaths.filter(d => d.dwarf), d => d.at[2]), halls = P.levels[0]?.[0];
   preset('Whole fort', () => { if (since) { since = 0; until = P.quarters - 1; } cam.pitch = .5; frame(0, Z - 1, 1); }); if (halls !== undefined) preset('The halls', () => { cam.pitch = .8; frame(halls - 4, halls + 7, 1.8); }); if (deep !== null) preset('Where dwarves die', () => { cam.pitch = .8; frame(deep - 8, deep + 3, 1.8); });
-  const placed = P.deaths.length, lost = P.unplaced.dwarf + P.unplaced.other, exact = P.deaths.filter(d => d.how === 'exact').length;
-  $('caveat').textContent = !(placed + lost) ? 'No death to place.' : `${placed} of ${placed + lost} deaths placed: ${exact} by the victim's own last fight, ${placed - exact} by the nearest blow that names their kind.` + (P.level_years[0] === null ? '' : ` Daily life is known by level only, from ${P.level_years[0]} to ${P.level_years[1]}.`) + ' Early blows may include drill.'; }
+  const placed = P.deaths.length, lost = P.unplaced.dwarf + P.unplaced.other, how = kind => P.deaths.filter(d => d.how === kind).length;
+  $('caveat').textContent = !(placed + lost) ? 'No death to place.' : `${placed} of ${placed + lost} deaths placed: ${[[how('logged'), 'where the log saw them fall'], [how('exact'), "by the victim's own last fight"], [how('inferred'), 'by the nearest blow that names their kind']].filter(([n]) => n).map(([n, by]) => `${n} ${by}`).join(', ') || 'none'}.` + (P.level_years[0] === null ? '' : ` Daily life is known by level only, ${P.level_years[0] === P.level_years[1] ? `in year ${P.level_years[0]}` : `from ${P.level_years[0]} to ${P.level_years[1]}`}.`) + ' Early blows may include drill.'; }
 $('until').max = P.quarters - 1; $('until').oninput = e => { since = 0; until = +e.target.value; gather(); };
 // Season after season, for whichever button asked; asked again, it stops.
 function roll(button, show) { const stop = () => { clearInterval(playing); playing = null; button.textContent = 'Play'; }; if (playing) return stop(); if (since || until >= P.quarters - 1) { since = 0; until = -1; } button.textContent = 'Pause'; const next = () => { until++; show(); if (until >= P.quarters - 1) stop(); }; playing = setInterval(next, 700); next(); }
@@ -772,7 +773,7 @@ const Reckon = (() => {
     x2.fillStyle = C.gold; let last = null, head = null; const end = lerp(L, R, k);
     for (let x = px(pts[0][0]); x <= end; x += CW) { const yr = ix(x); if (yr > pts.at(-1)[0] + .02) break; let v2 = pts[0][1]; for (const [a, b] of pts) { if (a > yr) break; v2 = b; }
       const r = Math.round(py(v2) / LH) * LH; if (last === null || last === r) x2.fillText('─', x, r); else { const [a, b] = last < r ? [last, r] : [r, last]; for (let y = a + LH; y < b; y += LH) x2.fillText('│', x, y); x2.fillText(last < r ? '┐' : '┘', x, last); x2.fillText(last < r ? '└' : '┌', x, r); } last = r; head = [x, r]; }
-    if (end > px(low[0])) say(`${low[1]}, in ${Math.floor(low[0])}`, px(low[0]), py(low[1]) + LH * 1.7, P * 1.5, C.gold, span(px(low[0]), px(low[0]) + W * .06, end) * 1.3, 'center', 7);
+    if (end > px(low[0])) say(`${low[1]}, in ${low[0] < 100 ? "year " : ""}${Math.floor(low[0])}`, px(low[0]), py(low[1]) + LH * 1.7, P * 1.5, C.gold, span(px(low[0]), px(low[0]) + W * .06, end) * 1.3, 'center', 7);
     x2.globalAlpha = 1; return head; }
 
   function planes(p, v, t, now) { x2.globalAlpha = v * .9; x2.font = `${P}px ${FONT}`; const yaw = t * 1.4 + now / 9000, w = W * .2, dep = H * .035;
@@ -989,7 +990,7 @@ const HINT = 'drag to turn · double-click to set it straight';
 /* ---------- cemetery ----------
    A block with a cut outline. The outline says how the dwarf died; the step
    and the moss are read off the stone as well. */
-$('gravesay').textContent = `${D.deaths_here[0]} ${D.deaths_here[0] === 1 ? 'dwarf has' : 'dwarves have'} died here, and ${D.deaths_here[1]} of them ${D.deaths_here[1] === 1 ? 'is' : 'are'} named in stone.`;
+$('gravesay').textContent = (([dead, named]) => !dead ? '' : `${dead} ${dead === 1 ? 'dwarf has' : 'dwarves have'} died here, and ${named || 'none'} of them ${named > 1 ? 'are' : 'is'} named in stone.`)(D.deaths_here || [0, 0]);
 const HALF = 17, DEEP = 5, PALE = [.86,.83,.78], MOSS = [.5,.78,.42];
 const arch = (x, y, h, w = HALF) => y > h - w ? len(x, y - h + w) - w : abs(x) - w;
 const block = (x, y, z, w, h, d) => max(abs(x) - w, abs(y - h / 2) - h / 2, abs(z) - d);
@@ -1654,7 +1655,7 @@ const World = (() => {
   const ROWS = { life:() => [], grave:() => P.graves.map(g => g.at), death:() => P.deaths.filter(d => d.dwarf).map(d => d.at), beast:() => P.creatures.map(c => c.at) };
   const aim = s => s.hall?.stair ? cut.shaft(...s.hall.stair) : s.hall ? cut.hall(s.hall.low, s.hall.high, ROWS[s.kind]()) : cut.whole(open_up);
   // Whole until the reader asks for the cut, and as they left it when they come back.
-  let open_up = false, saw = null; const split = () => { open_up = !cut.sawn(); cut.open(open_up); }, only_whole = () => { if (saw) { saw.hidden = loose || here !== 0; tuck(); } };
+  let open_up = false, saw = null; const split = () => { open_up = !cut.sawn(); cut.open(open_up); }, only_whole = () => { if (saw) { saw.hidden = $('rocksaw').hidden = loose || here !== 0; tuck(); } };
   function look(to, long) { here = to; loose = false; alone = null; only_whole(); mark(); say(stations[to]); cut.show(aim(stations[to]), long); }
   // A level the reader went to themselves: what the log holds of it.
   let alone = null; function told(z) { loose = true; alone = z; only_whole(); mark(); const n = (rows, one, many) => { const k = rows.filter(r => r.at[2] === z && (one === 'grave' ? laid(r) : within(r.q))).length; return k && `${k} ${k === 1 ? one : many}`; }, part = P.levels.find(l => l[0] === z)?.[1] || 0;
@@ -1679,7 +1680,7 @@ const World = (() => {
   async function dig() { box.classList.add('real'); say({ over:'The mountain', name:D.fort, says:['Raising the rock…'] }); await new Promise(r => setTimeout(r, 60));
     try { cut = await hew(D.rock, { drawn:ruler, level:told, again:() => look(here, 500) }); } catch (e) { console.error(e); real = rocky = false; cut = null; document.querySelector('nav [data-id=map]').hidden = false; box.classList.remove('real'); stations = drawn; here = 0; lay(); return; }
     saw = tick('Cut open', false, C.gold, split); saw.title = 'x'; saw.setAttribute('aria-keyshortcuts', 'x');
-    $('rockshow').replaceChildren(saw, ...[['dwarf','X Deaths',C.death],['grave','∩ Graves',C.grave],['beast','& Creatures','#9aa6ff'],['other','• Other deaths',C.death],['blows','* Blows',C.ochre],['training','+ Training',C.ink]].map(([k, label, hue]) => tick(label, cut.signs[k], hue, b => { cut.signs[k] = !cut.signs[k]; b.set(cut.signs[k]); cut.resign(); }))); only_whole(); }
+    $('rockscan').textContent = `The rock as scanned in ${D.rock.scanned}`; $('rockshow').replaceChildren(saw, ...[['dwarf','X Deaths',C.death],['grave','∩ Graves',C.grave],['beast','& Creatures','#9aa6ff'],['other','• Other deaths',C.death],['blows','* Blows',C.ochre],['training','+ Training',C.ink]].map(([k, label, hue]) => tick(label, cut.signs[k], hue, b => { cut.signs[k] = !cut.signs[k]; b.set(cut.signs[k]); cut.resign(); }))); only_whole(); }
   const scrub = e => cut?.level(min(cut.high - 1, max(0, floor((1 - (e.clientY - 60) / (innerHeight - 94)) * cut.high)))); let scrubbing = false;
   deep.onpointerdown = e => { scrubbing = true; deep.setPointerCapture(e.pointerId); scrub(e); }; deep.onpointermove = e => scrubbing && scrub(e); deep.onpointerup = deep.onpointercancel = () => scrubbing = false;
   // Whoever leaves while the rock is being raised and comes back waits for the same rock.
@@ -1749,7 +1750,7 @@ const World = (() => {
   // The name, kindled left to right; the words under it are drawn in the grid.
   const crown = $('crown'), name = D.fort.split(' — ')[0], svg = letters(name, 9); crown.setAttribute('aria-label', name); crown.append(svg);
   for (const r of svg.querySelectorAll('rect')) r.style.animationDelay = (.5 + +r.getAttribute('x') * .011 + +r.getAttribute('y') * .035).toFixed(3) + 's';
-  const [y0, y1] = P.years, LINES = [[D.world, () => [168, 158, 138]], [y0 === y1 ? `${y0}` : `${y0} ${'─'.repeat(17)} ${y1}`, c => c === '─' ? [138, 95, 34] : [232, 224, 204]], [land && (GLYPH ? `${GLYPH} ${B} ${GLYPH}` : B), c => c === GLYPH ? [92, 150, 104] : [141, 136, 126]]];
+  const [y0, y1] = P.years, LINES = [[D.world, () => [168, 158, 138]], [y0 === y1 ? `year ${y0}` : `${y0} ${'─'.repeat(17)} ${y1}`, c => c === '─' ? [138, 95, 34] : [232, 224, 204]], [land && (GLYPH ? `${GLYPH} ${B} ${GLYPH}` : B), c => c === GLYPH ? [92, 150, 104] : [141, 136, 126]]];
   let born = 0, dive = 0, camY = 0, lookX = 0, aimX = 0, px = -1e3, py = -1e3, toward = 0, last = 0, before = 0, flying = true;
   const said = (t, r0, r1, cm) => { const out = new Map(), since = still ? 1e9 : t - born, gone = dive ? t - dive : -1;
     LINES.forEach(([text, ink], n) => { if (!text) return; const row = n === 0 ? r0 - 2 : r1 + 2 * n - 1, from = round(cm - text.length / 2);

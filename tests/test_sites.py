@@ -82,7 +82,7 @@ def test_what_happened_between_two_landings_is_not_the_stairs():
 def test_a_few_steps_between_two_floors_are_not_a_place():
     ground = _mountain()
     ground["tiles"][15:15 + sites.LONG_STAIR - 1, 10, 10] = STAIR
-    assert _names(_places(deaths=_rows((10, 10, 16))), ground) == [
+    assert _names(_places(deaths=_rows(*[(10, 10, 16)] * 3)), ground) == [
         "16, the killing ground"]
 
 

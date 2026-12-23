@@ -421,6 +421,13 @@ def check_wounds_and_body_part(rows, ctx):
             return FAIL, (f"{len(damaged)} deaths carry damaged_parts but none "
                           "name a readable body part — the body_plan lookup is "
                           "returning ids or nil")
+        # DF marks every part of every corpse, wounded or not.
+        damaged = [a for a in damaged if any(
+            set(d.get("flags") or ()) - set(KNOWN_CONSTANT_FLAGS)
+            for d in a["damaged_parts"] if isinstance(d, dict))]
+        if not damaged:
+            return SKIP, (f"{len(deaths)} death(s) and no wound on any: only what "
+                          "every corpse carries — fight something")
         return PASS, (f"{len(damaged)}/{len(deaths)} deaths show body damage, "
                       f"parts resolve by name e.g. {parts[0]!r}")
 

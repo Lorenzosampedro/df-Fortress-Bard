@@ -8,6 +8,7 @@ import pandas as pd
 
 from analysis import ingest
 from analysis.beasts import build_bestiary
+from analysis.seasons import SEASONS
 from bard import bestiary as words
 from bard import codex, phrasing
 
@@ -121,7 +122,7 @@ def test_a_generated_kind_is_one_entry():
                 race_description="A towering weevil composed of ash.")
         for i in range(3)]))
     (kind,) = book["kinds"]
-    assert words.kind_line(kind) == "3 phantoms of ash, first seen summer 114"
+    assert words.kind_line(kind) == "3 phantoms of ash, together in summer 114"
 
 
 def test_a_note_is_quoted_only_when_it_can_mean_one_creature():
@@ -176,3 +177,44 @@ def test_a_creature_with_no_description_is_shaped_by_its_race():
     book = build_bestiary(timeline(DWARF, arrival(12, "Dolek, Giant", "giant")))
     (row,) = codex._beasts(book)
     assert row["shape"]["body"] == "person"
+
+
+# -- a horror that comes back ----------------------------------------------
+
+def _fiends(*days):
+    """One scorching fiend for each day given, each with an id of its own."""
+    rows = []
+    for unit, day in enumerate(days, 40):
+        row = arrival(unit, "Scorching Fiend", "scorching fiend",
+                      race_name_plural="scorching fiends",
+                      race_description="A huge dog twisted into humanoid form.")
+        rows.append((*row, int(day * 1200)))
+    built = pd.DataFrame([{"year": year + tick // 403200, "tick": tick % 403200,
+                           "season": SEASONS[tick % 403200 // 100800],
+                           "event_type": kind, "payload": payload}
+                          for year, kind, payload, tick in rows])
+    built["absolute_tick"] = built["year"] * 403200 + built["tick"]
+    return build_bestiary(built)["kinds"][0]
+
+
+def test_groups_weeks_apart_are_never_added_up():
+    """"8 scorching fiends" were 3, then 5 weeks later, which may be the same."""
+    kind = _fiends(1, 1, 1, 100, 100, 100, 100.5, 101)
+    assert kind["most"] == 5
+    assert words.kind_line(kind) == (
+        "Scorching fiends: 3 in spring 114, then 5 in summer 114")
+    assert "cannot say" in words.kind_note(kind)
+    assert "8" not in words.kind_line(kind)
+
+
+def test_a_horror_that_keeps_coming_is_told_by_its_largest_group():
+    kind = _fiends(1, 30, 30, 90, 200)
+    assert words.kind_line(kind) == (
+        "Scorching fiends, 4 times: at most 2 together, "
+        "first in spring 114 and last in autumn 114")
+
+
+def test_one_group_is_that_many_creatures():
+    assert words.kind_line(_fiends(1, 1.4)) == "2 scorching fiends, together in spring 114"
+    assert words.kind_line(_fiends(1)) == "1 scorching fiend, in spring 114"
+    assert words.kind_note(_fiends(1, 1.4)) == ""

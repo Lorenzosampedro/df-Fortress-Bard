@@ -220,7 +220,8 @@ def _beasts(bestiary, kin, plural):
                         "kills": b["kills"].get(fort, 0), "dead": b["died"] is not None,
                         "worst": b is deadliest}
                        for b in shown],
-            "nameless": [[plural(k["race_name"]), k["seen"]] for k in bestiary.get("kinds", [])][:6]}
+            "nameless": [[plural(k["race_name"]) if k["most"] > 1 else k["race_name"], k["most"]]
+                         for k in bestiary.get("kinds", [])][:6]}
 
 
 def _killers(nemesis, plural):
@@ -263,7 +264,7 @@ def _wealth(dataframes):
         return None
     now, peak = rows[-1], max(rows, key=lambda row: (row["total"], -row["at"]))
     sub = ("It has never been richer" if peak["total"] == now["total"]
-           else f"At its richest, {peak['total']:,}, in {peak['year']}")
+           else f"At its richest, {peak['total']:,}, {phrasing.in_year(peak['year'])}")
     drawn = charts_module.evenly(rows, MOST_COFFERS)
     if peak not in drawn:
         drawn = sorted([*drawn, peak], key=lambda row: row["at"])

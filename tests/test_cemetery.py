@@ -293,3 +293,21 @@ def test_the_census_is_dated():
     text = render(slab(1, tick=900, topic_hf_id=1, topic_name="Urist",
                        season="summer"))
     assert "Census taken summer 425." in text
+
+
+def test_a_fort_with_no_stone_still_counts_its_dead():
+    """The Engraving said "0 dwarves have died here" over three dead."""
+    arrived = ev(1, "unit_arrival", {"race_name": "dwarf", "is_citizen": True})
+    dead = [death(unit_id=n, name="Urist", race_name="dwarf") for n in (1, 2)]
+    found = cemetery(arrived, *dead)
+    assert (found["race_deaths"], found["remembered"]) == (2, 0)
+    text = render(arrived, *dead)
+    assert "2 dwarves have died here, and none has a stone." in text
+    assert "date of counting unknown" not in "\n".join(
+        fort_state.estate_lines(found, None))
+
+
+def test_founders_have_no_arrival_but_their_deaths_name_the_race():
+    found = cemetery(death(unit_id=1, race_name="dwarf", was_citizen=True),
+                     death(unit_id=2, race_name="dog"))
+    assert (found["fort_race"], found["race_deaths"]) == ("dwarf", 1)

@@ -477,9 +477,10 @@ def artifacts_over_time(dataframes, survival):
 
     y_range, y_ticks = _count_axis(total)
     first, latest = int(frame["year"].iloc[0]), int(frame["year"].iloc[-1])
-    says = (f"One artifact made, in {first}." if total == 1
-            else f"{total} artifacts made, all in {first}." if first == latest
-            else f"{total} artifacts made, the first in {first} and the latest in {latest}.")
+    says = (f"One artifact made, {phrasing.in_year(first)}." if total == 1
+            else f"{total} artifacts made, all {phrasing.in_year(first)}." if first == latest
+            else f"{total} artifacts made, the first {phrasing.in_year(first)} "
+                 f"and the latest {phrasing.in_year(latest)}.")
     return ChartData("lines", "Artifacts over time", "year", "artifacts",
                      says=says,
                      y_range=y_range, y_ticks=y_ticks,
@@ -928,11 +929,21 @@ def _victims_says(chart, fort, plurals):
     if not chart.labels:
         return None
     top, most = chart.labels[0], chart.values[0]
-    if top == fort:
+    # The bar called "other" is not a race that can win or tie.
+    tied = [race for race, n in zip(chart.labels, chart.values)
+            if n == most and race != "other"]
+    tied.sort(key=lambda race: race != fort)
+    if len(tied) > 3:
+        return (f"{_sentence(_NUMBER[len(tied)] if len(tied) <= 10 else str(len(tied)))} kinds of creature died here "
+                f"equally often: {most:,} of each.")
+    if top == fort and len(tied) < 2:
         return (f"{_sentence(_plural(fort, plurals))} died here more than "
                 f"anything else: {most:,}.")
     said = f"More {_plural(top, plurals)} died here than anything else: {most:,}"
-    if fort in chart.labels:
+    if len(tied) > 1:
+        said = (f"{_sentence(phrasing.join([_plural(race, plurals) for race in tied]))} "
+                f"died here more than anything else: {most:,} of each")
+    if fort in chart.labels and fort not in tied:
         said += (f", against {chart.values[chart.labels.index(fort)]:,} "
                  f"{_plural(fort, plurals)}")
     return said + "."
@@ -962,15 +973,15 @@ def _population_says(frame, plural):
     low = min(range(len(counts)), key=lambda i: (counts[i], i))
     before = max(counts[:low + 1])
     if counts[low] <= before * .6 and before - counts[low] >= 5:
-        said = f"{now} {plural} now. It fell to {counts[low]} in {years[low]}"
+        said = f"{now} {plural} now. It fell to {counts[low]} {phrasing.in_year(years[low])}"
         back = next((i for i in range(low, len(counts))
                      if counts[i] >= before * .9), None)
-        return said + (f" and was back to {counts[back]} by {years[back]}."
+        return said + (f" and was back to {counts[back]} by {phrasing.year_of(years[back])}."
                        if back is not None else ".")
     peak = max(range(len(counts)), key=lambda i: (counts[i], -i))
     if counts[peak] == now:
         return f"{now} {plural} now, the most it has held."
-    return f"{now} {plural} now; at most {counts[peak]}, in {years[peak]}."
+    return f"{now} {plural} now; at most {counts[peak]}, {phrasing.in_year(years[peak])}."
 
 
 _SAYS = {"survival": _survival_says, "causes": _causes_says,

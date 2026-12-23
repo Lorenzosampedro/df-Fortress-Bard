@@ -47,6 +47,12 @@ pipeline; add an entry here immediately whenever a new one turns up.
   `race_name`, as `analysis/chronicle.py` does; `citizen_census.unit_ids`
   gives ids alone, so there the death has to rule itself out.
 
+- **Arrivals of a nameless creature must not be added up across groups.** Within one
+  group they are different creatures: each has its own id, birth date and tile. Weeks
+  later the same kind can come again under new ids, and nothing logged says whether
+  those are the first ones back. `analysis/beasts.py` keeps the groups apart. A
+  matching birth date proves nothing either way: a litter shares one.
+
 - **FIXED 2026-09-24 — a nested `TabbedContent` can silently revert an
   explicit sub-tab selection, tab and focus together.** Open "State of the
   fort" and select The Cemetery quickly enough and (pre-fix) the app snapped
@@ -1462,3 +1468,15 @@ nothing looks wrong until it is compared. `bard/rock.py` leaves them out.
 `GetLayerMat` calls `ensureTileBlock` (`hack/lua/tile-material.lua:76`), which
 makes a block where the game had none. The logger only reads, so
 `fortress_logger_ground.lua` looks the layer up itself.
+
+## A new fort can be founded by script, and there is a saved one
+
+`gui.simulateInput` with `gps.mouse_*` set clicks through the title screen and the
+embark (done 2026-12-22, 53.17-r1). The embark square follows the *real* mouse, not
+the simulated one, so the place chosen is not exact. That fort, Shimmerworks, is
+kept in `Documents/Fortress-Bard-QA` with its log and what is true of it.
+`tools/playtest.py --save` takes a full path, so it plays that save as it is.
+
+DFHack can crash in its own `Console::init` as the game starts (seen once, on the
+second launch of a playtest). No script has loaded by then. Run it again before
+suspecting the logger; the stack is in the copy's `crashlogs/`.

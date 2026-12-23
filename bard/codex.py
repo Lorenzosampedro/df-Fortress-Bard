@@ -173,11 +173,12 @@ def _beasts(bestiary):
     for kind in bestiary["kinds"]:
         rows.append({
             "name": words.kind_line(kind), "title": kind["race_name"],
-            "species": f"{kind['seen']} seen", "role": "",
+            "species": words.kind_count(kind), "role": "",
             "description": " ".join(kind["description"].split()),
             "shape": bodies.shape(kind["race_name"], kind["description"]),
-            "facts": [], "fallen": "", "slain": 0,
-            "fate": "unknown", "at": None, "many": kind["seen"]})
+            "facts": [words.kind_note(kind)] if words.kind_note(kind) else [],
+            "fallen": "", "slain": 0,
+            "fate": "unknown", "at": None, "many": kind["most"]})
     return rows
 
 
@@ -290,6 +291,8 @@ HALL_FLOOR, MOST_HALLS = 0.01, 6
 _WEIGHT = {"life": 1, "death": 1.5, "grave": 1, "beast": 0.5}
 _HALL = {"life": "living halls", "death": "killing ground",
          "grave": "crypts", "beast": "lair"}
+# Fewer dwarves than this dying in one place is misfortune, not a killing ground.
+KILLING_GROUND = 3
 
 
 def _halls(places, ground=None):
@@ -384,6 +387,8 @@ def _hall(hall, places, tally, working, site=None):
     top, bottom = (str(z + (offset or 0)).replace("-", "\u2212")
                    for z in (high, low))
     called, stair = _HALL[kind], hall.get("stair")
+    if kind == "death" and held["death"] < KILLING_GROUND:
+        called = "scene of " + ("a death" if held["death"] == 1 else "two deaths")
     says = [said[name] for name in order if held[name] and said[name]]
     if stair:
         called = "long stair"
@@ -438,7 +443,8 @@ def build_codex(source, *, pages, seasons, events, dataframes, survival, indexes
         "nemesis": _nemesis(nemesis, bestiary),
         "moods": moods_module.page(moods),
         "graves": graves,
-        "deaths_here": [cemetery["race_deaths"], cemetery["remembered"]],
+        "deaths_here": (cemetery["fort_race"] or None) and [
+            cemetery["race_deaths"], cemetery["remembered"]],
         "works": works,
         "beasts": _beasts(bestiary),
         "beastsay": " ".join(bestiary_module.headline(bestiary)),

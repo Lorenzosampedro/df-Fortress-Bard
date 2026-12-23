@@ -303,3 +303,15 @@ def test_the_museum_is_dated_by_its_own_sweep():
     text = render(scene(tick=900, year=118, season="summer",
                         elements=["the fly"]))
     assert "Census taken summer 118." in text
+
+
+def test_the_museum_is_as_new_as_its_newest_work():
+    """It read "Census taken autumn 9" over a shield made in spring 10."""
+    from analysis.ingest import build_museum
+    rows = [{"absolute_tick": tick, "tick": tick, "year": year, "season": season,
+             "event_type": kind, "payload": {"item_id": item, "description": "Rath"}}
+            for tick, year, season, kind, item in (
+                (1, 9, "autumn", "artifact_image", 1),
+                (9, 10, "spring", "artifact_creation", 2))]
+    as_of = build_museum(pd.DataFrame(rows))["as_of"]
+    assert (as_of["season"], as_of["year"]) == ("spring", 10)

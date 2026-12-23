@@ -552,3 +552,11 @@ def test_creature_man_plurals_are_not_mangled():
     a bug even though it is only a plural."""
     assert curate._plural("olm man spearman") == "olm man spearmen"
     assert curate._plural("Troglodyte") == "Troglodytes"
+
+
+def test_a_bolt_is_not_a_fighter():
+    """The roster read "blacksmith vs flying ({-silver bolt-}) (4)"."""
+    bolt = "The flying ({-silver bolt-}) strikes the blacksmith in the head, tearing the muscle!"
+    assert curate._combatant_pair(bolt) is None
+    assert "blacksmith hit by silver bolts (2)" in curate._fmt_combatant_roster(
+        [{"text": bolt, "row": {"payload": {}}}] * 2)

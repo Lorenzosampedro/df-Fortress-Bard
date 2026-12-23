@@ -291,3 +291,11 @@ Built in phases:
 40. ✅ Phase 45, the Map gives way to the rock — a scanned fort shows its seasons,
    blows and other deaths in its own rock, every link to a place leads there, and
    the Map stays only for forts never scanned. Page only. See `IMPLEMENTED.md`.
+41. ✅ Phase 46, four untruths found by a QA fort — butchered animals are no longer
+   told as wounded or starved, a death is placed where the log says it happened, a
+   fort with no slabs still counts its dead, and the liner notes tell madness and
+   weddings. Python and page only; works on old logs. See `IMPLEMENTED.md`.
+42. ✅ Phase 47, one horror is not eight — nameless creatures are told by the group they
+   came in and never added up across groups; a new fort's first season tells its
+   founding; and the smaller findings of the QA fort. Works on old logs, but the
+   founding needs a logger 19 log. See `IMPLEMENTED.md`.

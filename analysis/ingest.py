@@ -1323,11 +1323,9 @@ def build_cemetery(events):
         current = latest.get(key)
         if current is None or row.get("absolute_tick") >= current.get("absolute_tick"):
             latest[key] = row
-    if not latest:
-        return empty
 
     deaths_by_hf, deaths_by_unit = {}, {}
-    fort_races, race_deaths = {}, {}
+    fort_races, race_deaths, dead_citizens = {}, {}, {}
     for row in rows:
         payload = row.get("payload")
         if not isinstance(payload, dict):
@@ -1346,6 +1344,8 @@ def build_cemetery(events):
             race = payload.get("race_name")
             if race and not payload.get("before_log"):
                 race_deaths[race] = race_deaths.get(race, 0) + 1
+                if payload.get("was_citizen") is True:
+                    dead_citizens[race] = dead_citizens.get(race, 0) + 1
         elif row.get("event_type") == "unit_arrival" and payload.get("is_citizen"):
             # What race this fort is MADE of, read off the data rather than
             # hardcoded to "dwarf" -- and read off arrivals specifically,
@@ -1355,6 +1355,9 @@ def build_cemetery(events):
             if race:
                 fort_races[race] = fort_races.get(race, 0) + 1
 
+    # Founders have no arrival, so before the first migrants a dead citizen is
+    # all there is to say whose fort this is.
+    fort_races = fort_races or dead_citizens
     fort_race = max(fort_races, key=fort_races.get) if fort_races else None
 
     family = kin.build_kin([row for row in rows if row["event_type"] in kin.READS])
@@ -1404,11 +1407,12 @@ def build_cemetery(events):
                                g["died_year"] or 0,
                                str(g["name"] or "")))
 
-    newest = max(latest.values(), key=lambda r: r.get("absolute_tick"))
+    newest = max(latest.values(), key=lambda r: r.get("absolute_tick"), default=None)
     return {
         "graves": graves,
-        "as_of": {"year": newest.get("year"), "season": newest.get("season"),
-                  "tick": newest.get("absolute_tick")},
+        "as_of": newest and {"year": newest.get("year"),
+                             "season": newest.get("season"),
+                             "tick": newest.get("absolute_tick")},
         "fort_race": fort_race,
         "race_deaths": race_deaths.get(fort_race, 0) if fort_race else 0,
         "remembered": len(remembered),
@@ -1471,7 +1475,7 @@ def build_museum(events):
 
     Returns a dict:
         pieces      list, oldest first -- the collection as a walk through time
-        as_of       {"year", "season", "tick"} of the newest sweep, or None
+        as_of       {"year", "season", "tick"} of the newest work or sweep
         made_here   how many the fort was actually seen to make
         acquired    how many arrived some other way
         unread      how many have an engraving no sweep has managed to read
@@ -1589,8 +1593,11 @@ def build_museum(events):
                     entry["_image_years"].append(payload["image_year"])
             else:
                 entry["_unresolved"] += 1
-            if newest is None or row["absolute_tick"] > newest["absolute_tick"]:
-                newest = row
+        else:
+            continue
+        # A new work dates the collection as much as a sweep does.
+        if newest is None or row["absolute_tick"] > newest["absolute_tick"]:
+            newest = row
 
     collection = []
     for entry in pieces.values():

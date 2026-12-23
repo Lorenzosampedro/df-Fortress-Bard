@@ -28,6 +28,8 @@ MOST_ASIDES = 6
 # Sentences on who the dead were to each other, and names in any of them.
 MOST_TIES = 3
 MOST_KIN = 3
+# More dead than this in a season is a killing, told as one story.
+FEW_DEAD = 2
 # A killing this quick reads as one fight.
 ONE_FIGHT_DAYS = 2
 
@@ -273,14 +275,36 @@ def _reckoning(season, top):
     return said
 
 
+def _went(how):
+    """"went berserk", for the word DF had for it."""
+    return "was stricken by melancholy" if how == "melancholy" else f"went {how}"
+
+
+def _before_dying(season, death):
+    """What they did first, up to the "and" that joins it to the death."""
+    broke, deeds = death["broke"], []
+    slain = _tally(season, death["killed"]) if death["killed"] else ""
+    if not broke:
+        return f" had killed {slain} and" if slain else ""
+    if quarter(broke["tick"]) != season["q"]:
+        went = ("had been stricken by melancholy" if broke["how"] == "melancholy"
+                else f"had gone {broke['how']}")
+        deeds = [f"{went} in {dated(quarter(broke['tick']))}"]
+    else:
+        deeds = [_went(broke["how"])]
+    if slain and death["first_kill"] >= broke["tick"]:
+        deeds.append(f"killed {slain}")
+    elif slain:
+        deeds.insert(0, f"had killed {slain}")
+    return f" {', '.join(deeds)} and"
+
+
 def _few_deaths(season):
     """The lead of a season with one or two of the fort's own dead."""
     said = []
     for death in season["deaths"]:
         who = _cap(_person(death["who"], death["role"]))
-        killed = (f" had killed {_tally(season, death['killed'])} and"
-                  if death["killed"] else "")
-        said.append(f"{who}{killed} {_death(season, death)}.")
+        said.append(f"{who}{_before_dying(season, death)} {_death(season, death)}.")
         if death["words"]:
             said.append(f"“{death['words']}”")
     return " ".join(said)
@@ -509,9 +533,24 @@ def _mood(season, mood):
     return f"{who.rstrip(',') if since else who}{since} {made(mood)}."
 
 
+def _told_dying(season):
+    """Whose madness their death already tells: the lead of a season with few."""
+    return {death["who"] for death in season["deaths"]
+            if death["broke"] and len(season["deaths"]) <= FEW_DEAD}
+
+
+def _weddings(season):
+    return [f"{beat['who']} and {beat['other']} married."
+            for beat in season["beats"] if beat["kind"] == "married"]
+
+
 def _griefs(season):
-    """Tantrums, possessions and what was broken, one dwarf to a sentence."""
-    said, by = [], {}
+    """Minds lost, tantrums, possessions and what was broken, one dwarf to a
+    sentence."""
+    told = _told_dying(season)
+    said, by = [f"{_cap(_person(beat['who'], beat['role']))} {_went(beat['how'])}."
+                for beat in season["beats"]
+                if beat["kind"] == "broke" and beat["who"] not in told], {}
     for beat in season["beats"]:
         if beat["kind"] in ("tantrum", "possessed", "wrecked"):
             by.setdefault(beat["who"], []).append(beat)
@@ -576,9 +615,16 @@ def _sorrows(season):
 
 # -- the rest ----------------------------------------------------------
 
+def _founding(season):
+    n = season["founded"]
+    return f"{_cap(number(n))} {_plural(season, season['race'], n)} founded the fort."
+
+
 def _deeds(season):
     """Things named, titles won, the caravan: the season's smaller news."""
     said, counts = [], season["counts"]
+    if season["founded"] and _lead_kind(season) != "founding":
+        said.append(_founding(season))
     named = {}
     for beat in season["beats"]:
         if beat["kind"] == "named":
@@ -602,7 +648,7 @@ def _deeds(season):
             office = beat["role"].split(" of ")[0]
             said.append(f"{beat['who']} was {beat['how']} {office}.")
     for who, year in season["learned"]:
-        said.append(f"{who} was found to have died in {year}.")
+        said.append(f"{who} was found to have died {phrasing.in_year(year)}.")
     if counts.get("caravan_arrival"):
         said.append("A caravan came.")
     if counts.get("cave_collapse"):
@@ -656,7 +702,10 @@ def _beat(season, beat, times):
     if kind == "possessed":
         return ("threw a tantrum, possessed by the ghost of "
                 + (beat["ghost"] + _since(season, beat)).rstrip(","))
+    if kind == "broke":
+        return _went(beat["how"])
     return {"depression": "slipped into depression",
+            "married": f"married {beat.get('other')}",
             "oblivious": "stumbled around obliviously",
             "tantrum": f"threw a tantrum{again}",
             "named": f"named {_a(beat.get('what', ''))} {beat.get('item')}",
@@ -718,7 +767,19 @@ def _gist(season):
                     and quarter(m["made"]) == season["q"])
         return f"the making of {mood['item']}"
     if kind == "griefs":
+        lost = [b for b in season["beats"] if b["kind"] == "broke"]
+        if len(lost) > 1:
+            return f"{number(len(lost))} minds lost"
+        if lost:
+            how = lost[0]["how"].removeprefix("stark raving ")
+            return f"{lost[0]['who']} " + ("stricken by melancholy" if how == "melancholy"
+                                           else f"gone {how}")
         return "a season of tantrums" if len(_griefs(season)) > 1 else "a tantrum"
+    if kind == "founding":
+        return "the founding"
+    if kind == "weddings":
+        n = len(_weddings(season))
+        return "a wedding" if n == 1 else f"{number(n)} weddings"
     if kind == "moods":
         return "a strange mood" if len(season["moods"]) == 1 else "strange moods"
     return "a quiet season"
@@ -726,17 +787,21 @@ def _gist(season):
 
 def _lead_kind(season):
     """What the season will be remembered for."""
-    if len(season["deaths"]) > 2:
+    if len(season["deaths"]) > FEW_DEAD:
         return "killing"
     if season["deaths"]:
         return "deaths"
     if any(b["came_now"] or b["died_now"] or b["rivals"] for b in season["beasts"]):
         return "beasts"
-    if any(b["kind"] in ("tantrum", "possessed") for b in season["beats"]):
+    if any(b["kind"] in ("broke", "tantrum", "possessed") for b in season["beats"]):
         return "griefs"
     if any(m["made"] is not None and quarter(m["made"]) == season["q"]
            for m in season["moods"]):
         return "mood"
+    if season["founded"]:
+        return "founding"
+    if _weddings(season):
+        return "weddings"
     return "moods" if season["moods"] else "quiet"
 
 
@@ -753,6 +818,8 @@ def compose(season):
                       and b.get("ghost") not in owners]}
     parts = {"beasts": _beasts(season),
              "griefs": _griefs(season if kind == "griefs" else rest),
+             "founding": [_founding(season)] if season["founded"] else [],
+             "weddings": _weddings(season if kind == "weddings" else rest),
              "mood": [_mood(rest, mood) for mood in rest["moods"]]}
     parts["moods"] = parts["mood"]
     if kind == "killing":
@@ -774,7 +841,7 @@ def compose(season):
         if kind in ("mood", "moods"):
             parts["mood"] = parts["moods"] = []
     asides = (parts["beasts"] + parts["mood"] + _ghosts(rest)
-              + parts["griefs"] + _sorrows(rest) + _deeds(rest))
+              + parts["griefs"] + parts["weddings"] + _sorrows(rest) + _deeds(rest))
     asides = asides[:MOST_ASIDES] + _routine(season)
     paragraphs = [part for part in (lead, ties) if part]
     paragraphs += [f"✎ “{note}”" for note in season["notes"]]
@@ -826,10 +893,10 @@ def _lowered(season):
     names.update(plain(kin["name"]) for row in (*season["deaths"], *told)
                  for kin in row["kin"])
     for row in (*season["beats"], *season["moods"]):
-        names.update(row.get(key) for key in ("who", "ghost"))
+        names.update(row.get(key) for key in ("who", "ghost", "other"))
     for life in told:
         for beat in life["beats"]:
-            names.update(beat.get(key) for key in ("who", "ghost"))
+            names.update(beat.get(key) for key in ("who", "ghost", "other"))
     return sorted((name for name in names if name and _proper(name) != name), key=len,
                   reverse=True)
 

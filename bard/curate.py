@@ -1258,6 +1258,19 @@ def _blow_category(blow, attribution):
     return entry["category"] if entry else None
 
 
+# "The flying ({-silver bolt-}) strikes the blacksmith": DF writes an item's quality
+# and whose it is around its name.
+_SHOT = re.compile(r"^The flying (?P<item>.+?) \w+ the (?P<target>[^',]+?)"
+                   r"(?= in the | by the | with | and |[,!.])")
+
+
+def _shot(text):
+    """(who was hit, by what) for a blow nobody's hand struck, or None."""
+    match = _SHOT.match(str(text or "").strip())
+    return match and (match.group("target").strip(),
+                      match.group("item").strip("(){}[]<>-+*≡☼«»‼ "))
+
+
 def _attributed_pair(blow, attribution, unit_names):
     """The pairing a blow is between, from real unit ids rather than prose.
 
@@ -1284,6 +1297,10 @@ def _attributed_pair(blow, attribution, unit_names):
     if all(labels):
         return tuple(sorted(labels)), tuple(entry["unit_ids"])
 
+    # A missile is not one of the two, so its line cannot name the other.
+    if _shot(blow["text"]):
+        return None
+
     # No name for at least one side -- borrow the blow's own wording. It
     # describes this exact pair, just without saying which label is which.
     text_pair = _combatant_pair(blow["text"])
@@ -1306,7 +1323,8 @@ def _combatant_pair(text):
     target = match.group("target").strip()
     # "The force bends the right upper leg" parses cleanly but is a physics
     # follow-through, not a combatant.
-    if not actor or not target or actor == "force" or actor == target:
+    if (not actor or not target or actor == "force" or actor == target
+            or _shot(text)):
         return None
     return tuple(sorted((actor, target)))
 
@@ -1395,10 +1413,10 @@ def _fmt_combatant_roster(blows, attribution=None, unit_names=None):
         if attributed:
             labels, key = attributed[0], ("units", attributed[1])
         else:
-            labels = _combatant_pair(blow["text"])
+            labels = _shot(blow["text"]) or _combatant_pair(blow["text"])
             if not labels:
                 continue
-            key = ("text", labels)
+            key = ("shot" if _shot(blow["text"]) else "text", labels)
         entry = tally.get(key)
         if entry is None:
             tally[key] = [labels, 1]
@@ -1428,6 +1446,11 @@ def _fmt_combatant_roster(blows, attribution=None, unit_names=None):
     merged = []
     seen_labels = set()
     for key, (labels, count) in shown:
+        if key[0] == "shot":
+            target, item = labels
+            thing = _plural(item) if count > 1 else f"{phrasing.article(item)} {item}"
+            merged.append(((f"{target} hit by {thing}", None), count, None, None))
+            continue
         if label_counts.get(labels, 0) <= 1 or key[0] != "units":
             merged.append((labels, count, None, None))
             continue
@@ -1463,7 +1486,7 @@ def _fmt_combatant_roster(blows, attribution=None, unit_names=None):
                 b = f"{varied} {_plural(b)}"
             else:
                 a = f"{varied} {_plural(a)}"
-        text = f"{a} vs {b} ({count})"
+        text = f"{a} vs {b} ({count})" if b else f"{a} ({count})"
         if ids:
             text += f" [#{ids[0]}/#{ids[1]}]"
         parts.append(text)

@@ -26,6 +26,15 @@ import re
 import textwrap
 
 
+def in_year(year):
+    """"in 114", but "in year 9": below 100 a bare number does not read as one."""
+    return "in " + year_of(year)
+
+
+def year_of(year):
+    return f"year {year}" if 0 <= int(year) < 100 else str(year)
+
+
 def race_label(payload, prefix="race_"):
     """Readable species name, falling back to the raw id.
 
