@@ -663,29 +663,72 @@ chapter the address names. It shows on every load, a reload too. Any key or
 click on the way skips to the end. The land is the region's kind of
 country, not the fort's terrain: the log holds no height map.
 
-**The world.** Through the door is the Overview's mountain, cut open, full
-screen. The camera stands at one *station* at a time: the gate, then each
+**The world.** Through the door is the Overview's mountain, cut open, whole
+and full screen. A light rests on one *station* at a time: the gate, then each
 hall from the top down (where they lie, where they live, where they died,
-where the beasts are), then the whole of it. Scroll, ↑ ↓, the stations on
-the right, or a click on a hall travels: the camera pulls back, the picture
-goes coarse and the elevation counts down beside it, then it comes in sharp
-on the hall and a card says what is there. **Step inside** opens the
+where the beasts are), then all of it. Scroll, ↑ ↓, the stations on the right,
+or a click on a hall moves the light, the elevation counts beside it, and a
+card says what is there. The mountain itself never moves or grows: up close its
+letters stop reading as rock. **Step inside** opens the
 chapter that hall belongs to: the Map framed on its levels, the Cemetery,
 the Bestiary, or the Data chapter's scenes. Enter takes that step; Esc or
 *Read it as pages* leaves for the chapters, and **The fort, travelled** at
 the top of the menu (or `w`) comes back. The stations are the halls the
 mountain already draws, so every fort has its own route; a fort whose log
-says nowhere gets the gate and the whole. The picture is about 112
-characters wide on any screen, bigger letters on a bigger one, so it costs
-the same everywhere.
+says nowhere gets the gate and the whole.
 
-Six chapters, each on the key lit in its name:
+**The world of a scanned fort** (logger 19 and later) is its own rock instead,
+true to scale: the whole fort as it stands, then each
+hall with everything above it lifted off. A letter is always a thing (`Θ` a bed,
+`╫` a door, `$` the depot), light and colour do the shading, and deaths, graves
+and creatures lie over it, each with its own switch. On the whole fort they are
+seen faintly through the rock. **Cut open** (or `x`) saws the
+whole fort through where it is most hollow and lays them on the face of the cut, at
+their own depth; again closes it. The stations stand on a ruler of
+the real depth; what shares a hall's place, its worst crisis or the works, is told
+on that hall's card. Hover says what a tile is.
+
+Under the switches, a slider shows everything up to a season, and **Play** runs
+through them; *All seasons* brings the rest back. Other deaths, blows struck and
+training have switches too, off at first. Only what happened follows the slider: the
+rock is always as it stood on the day of the scan. This is also where the other
+chapters lead: *Find it in the fort* lifts the levels off a grave or a creature and
+frames it, *Show it in the fort* keeps to those seasons and goes to the hall where
+most died. So a scanned fort has no Map in its menu, unless the browser cannot draw
+the rock.
+
+Moving about is Blender's:
+
+| Hand | Does |
+|---|---|
+| middle drag, or left drag | turn |
+| shift + either, or right drag; shift + wheel | pan |
+| wheel, or ctrl + drag | zoom toward the pointer |
+| `1` `3` `7` | saw the fort from the front, from the side, or lift the roof off, at the middle of the view |
+| `4` `6` `8` `2`, `+` `-`, ← → | turn, zoom, turn; shift + an arrow pans |
+| `.` or `0`, Home | back to the hall, the whole fort |
+| ↑ ↓; `[` `]`, alt + wheel, the ruler | the next hall; one level |
+| double-click | go to that tile |
+| the ball in the corner | drag turns, a letter saws from that side; the two buttons under it pan and zoom |
+| one finger; two | turn; pan and zoom |
+
+Halls of a scanned fort are named for what is there, on the Overview too: a
+graveyard if it lies under the sky and not in rock, a cavern town, the magma's
+edge. Deaths on the landings of one long stair (10 levels or more) are one hall,
+seen from the side with the stair sawn open. Where people live, the beds,
+workshops, furnaces and statues are counted, as of the day of the scan.
+
+The torchlight is imagined, laid around buildings, and rock never explored stays
+dark. A browser with no WebGL 2, a map of more than 48 million tiles or 255
+levels, or a fort never scanned gets the drawn mountain above.
+
+Seven chapters, or six for a scanned fort, each on the key lit in its name:
 
 | Chapter | Holds |
 |---|---|
 | Overview | The fort as a mountain cut open, the ground, the living, the estate, and the dwarves lost each season; choosing a season opens its notes |
 | Liner notes | A page for each season and each dwarf worth one: their family, their dream, what changed them and what befell them, with every name a link; every event of a season one click away, and a search across all of them |
-| Map | The fort in three dimensions, with its levels as a shaft beside it and a season slider |
+| Map | The fort in three dimensions, with its levels as a shaft beside it and a season slider; only for a fort never scanned |
 | Data | The Chronicle, Nemesis, Moods, and the seven charts |
 | Cemetery | Every slab as a stone you can turn, its epitaph carved on the face |
 | Bestiary | Every creature of renown as a statue built from the words of its description, a skull at its foot for each dwarf it killed |
@@ -695,7 +738,7 @@ Six chapters, each on the key lit in its name:
 most of it happened, from the top down: living halls with a torch for every
 tenth of the daily life seen, crypts with stones, killing grounds with skulls,
 lairs with eyes in the dark. The line under it says how many graves, deaths or
-creatures each one stands for. Choose a hall to open the map there; drag to
+creatures each one stands for. Choose a hall to go there, in the rock or on the Map; drag to
 turn the mountain. The rock between halls is folded, so depth is not to scale.
 
 **What the stones say.** A broken stone is a death in a named beast's rampage,

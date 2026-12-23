@@ -147,3 +147,39 @@ def test_two_deaths_are_too_few_to_say_nothing_varies():
     rows = [_body(50, 50, flags=(), always=("missing",)) for _ in range(2)]
     status, _detail = _run(rows, {"missing": "known"})
     assert status == verify.SKIP
+
+
+# -- the map (logger 19) ------------------------------------------------------
+
+def _ground(tmp_path, runs="?*200 1*50 1m7*6", done=True, tick=2, **changes):
+    import json
+    lines = [{"ground": 1, "x": 16, "y": 16, "z": 1, "region_z": 0},
+             {"z": 0, "runs": runs}]
+    if done:
+        lines.append({"done": True, "buildings": [], "year": 1, "tick": 2})
+    (tmp_path / "ground_x.jsonl").write_text(
+        "\n".join(json.dumps(line) for line in lines), "utf-8")
+    scan = {"file": "ground_x.jsonl", "tiles": 256, "seen": 56,
+            "busy_ms": 40, "frames": 10, "slowest_ms": 9, **changes}
+    return verify.check_ground(
+        [{"event_type": "ground_scanned", "payload": scan, "year": 1,
+          "tick": tick}],
+        {"logger19": True, "path": str(tmp_path / "session_x.jsonl")})[0]
+
+
+def test_a_whole_map_passes(tmp_path):
+    assert _ground(tmp_path) == verify.PASS
+
+
+@pytest.mark.parametrize("broken", [
+    {"runs": "?*200 1*50"}, {"done": False}, {"seen": 57},
+    {"runs": "?*256", "seen": 0}, {"busy_ms": 250},
+    {"tick": 3}])
+def test_a_map_that_is_wrong_fails(tmp_path, broken):
+    assert _ground(tmp_path, **broken) == verify.FAIL
+
+
+def test_no_scan_is_not_a_broken_scan(tmp_path):
+    ctx = {"logger19": True, "path": str(tmp_path / "session_x.jsonl")}
+    assert verify.check_ground([], ctx)[0] == verify.SKIP
+    assert _ground(tmp_path, file="gone.jsonl") == verify.SKIP

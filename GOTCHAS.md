@@ -1420,3 +1420,45 @@ noted, "Peasant" for a working stonecutter. Drop what follows the last comma.
 - **To read a DF tooltip from Lua, set the pointer and draw in the same call**:
   `gps.mouse_*`, then `vs:logic()`, `vs:render(0)`, then `dfhack.screen.readTile`.
   A pointer set and left is put back before the next frame. Tried in a copy only.
+
+## Measuring text on a canvas changes that canvas
+
+`fit()` set `ctx.font = '100px …'` on the very sheet it was sizing, then returned
+early when the size had not changed. The flames are redrawn in whatever font the
+sheet was left in, so widening the window alone drew them 100 px tall. **Measure
+on a canvas of its own.** Only a resize that keeps the height shows it.
+
+## WebGL on Windows: a shader that links can still fail at the first draw
+
+Found in phase 44's prototype. `vec3(0, -sign(d.y), 0)` is legal GLSL ES 3.00,
+but Chrome turns GLSL into Direct3D's HLSL, where a constructor mixing whole
+numbers and floats came out as `error X3067: ambiguous function call`. Linking
+reported success; the context was lost seconds later, on whichever draw needed
+a recompile, and the canvas went white. **Write every constant in a float
+constructor as a float** (`0.`, not `0`). To read the real error, take the HLSL
+from `WEBGL_debug_shaders` and give it to `d3dcompiler_47.dll` through `ctypes`.
+
+## Reading every tile of a map stops the game
+
+`getBlock` over a whole 192 x 192 x 186 embark, reading `tiletype` and
+`designation` per tile, took 25 s in one call, with the game frozen (53.17-r1,
+measured on a copy of `region4`). Anything that scans the map has to be spread
+out. 77% of those tiles were `hidden`: leave them out of anything a player reads.
+
+## `dfhack.getTickCount()` moves in steps of about 16 ms on Windows
+
+A 4 ms budget measured with it was spent four times over: the map scan took
+15.6 ms a frame. `os.clock()` is fine enough (4.0 ms a frame after the change).
+Use `getTickCount` for a sweep of 50 ms, never for a slice of one frame.
+
+## A zone is a building, and covers everything in it
+
+`world.buildings.all` lists zones as `Civzone`. Drawn like the rest they paint
+over the beds, doors and floor inside them: 3,900 tiles on Dangledmines, and
+nothing looks wrong until it is compared. `bard/rock.py` leaves them out.
+
+## `tile-material.lua` can create map blocks
+
+`GetLayerMat` calls `ensureTileBlock` (`hack/lua/tile-material.lua:76`), which
+makes a block where the game had none. The logger only reads, so
+`fortress_logger_ground.lua` looks the layer up itself.

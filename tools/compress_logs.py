@@ -23,17 +23,27 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from analysis.logfiles import log_stem  # noqa: E402
+
 LOG_DIR = Path(__file__).resolve().parent.parent / "logs" / "raw"
 QUIET_SECONDS = 3600
 
 
 def finished(directory, now=None):
-    """The plain logs nobody is writing to any more."""
+    """The plain logs nobody is writing to any more, and the maps beside them."""
     now = time.time() if now is None else now
     logs = sorted(Path(directory).glob("session_*.jsonl"),
                   key=lambda path: path.stat().st_mtime)
-    return [path for path in logs[:-1]
+    over = [path for path in logs[:-1]
             if now - path.stat().st_mtime > QUIET_SECONDS]
+    # Every sitting that is over, its log compressed already or not.
+    playing = log_stem(logs[-1]) if logs else ""
+    maps = [path for path in sorted(Path(directory).glob("ground_*.jsonl"))
+            if path.stem.replace("ground_", "session_", 1) != playing
+            and now - path.stat().st_mtime > QUIET_SECONDS]
+    return over + maps
 
 
 def _digest(handle):

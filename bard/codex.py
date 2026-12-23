@@ -13,13 +13,14 @@ import collections
 import json
 from pathlib import Path
 
+from analysis.ground import newest_ground
 from analysis.ingest import TICKS_PER_YEAR, describe_source
 from analysis.places import TICKS_PER_QUARTER
 from analysis.seasons import SEASONS
 from bard import bestiary as bestiary_module
 from bard import bodies, charts, crests, curate, fort_map, fort_state, notes, phrasing
 from bard import people as people_module
-from bard import reckoning
+from bard import reckoning, rock, sites
 from bard import chronicle as chronicle_module
 from bard import moods as moods_module
 from bard import nemesis as nemesis_module
@@ -291,12 +292,15 @@ _HALL = {"life": "living halls", "death": "killing ground",
          "grave": "crypts", "beast": "lair"}
 
 
-def _halls(places):
+def _halls(places, ground=None):
     """The few places where most of it happened, from the top down.
 
     Every level is given to whatever it has the largest part of, neighbours
-    given to the same thing are one hall, and the weightiest are kept.
+    given to the same thing are one hall, and the weightiest are kept. With a
+    scanned map, the halls on one long stair are one hall too, and each is
+    named for what is really there.
     """
+    site = sites.Sites(ground) if ground else None
     tally = {"life": {level[0]: level[1] for level in places["levels"]}}
     working = {level[0]: level[1] * level[2] for level in places["levels"]}
     for kind, rows in (
@@ -311,6 +315,10 @@ def _halls(places):
         part = {kind: tally[kind].get(z, 0) / whole[kind] * _WEIGHT[kind]
                 for kind in tally}
         kind = max(part, key=part.get)
+        # Beds say who a level belongs to, however many beasts came by.
+        if (kind == "beast" and site and part["life"] >= HALL_FLOOR
+                and site.slept_on(z)):
+            kind = "life"
         if part[kind] < HALL_FLOOR:
             continue
         if halls and halls[-1]["kind"] == kind and halls[-1]["low"] == z + 1:
@@ -319,15 +327,50 @@ def _halls(places):
         else:
             halls.append({"kind": kind, "high": z, "low": z,
                           "weight": part[kind]})
+    for hall in halls:
+        hall["levels"] = list(range(hall["low"], hall["high"] + 1))
+    if site:
+        halls = _on_one_stair(halls, places, site)
     kept = sorted(halls, key=lambda hall: -hall["weight"])[:MOST_HALLS]
-    return [_hall(hall, places, tally, working)
+    return [_hall(hall, places, tally, working, site)
             for hall in halls if hall in kept]
 
 
-def _hall(hall, places, tally, working):
+def _spots(hall, places, site):
+    """The tiles where what a hall is known for happened."""
+    if hall["kind"] == "life":  # the log has only the level of daily life
+        return site.built_on(hall["low"], hall["high"])
+    rows = {"death": [d for d in places["deaths"] if d["dwarf"]],
+            "grave": places["graves"], "beast": places["creatures"]}
+    return [row["at"] for row in rows[hall["kind"]]
+            if row["at"][2] in hall["levels"]]
+
+
+def _on_one_stair(halls, places, site):
+    """Deaths on several landings of a stair are one place, not several.
+
+    What lies between two landings is not taken in: the stair passes it.
+    """
+    joined = []
+    for hall in halls:
+        if hall["kind"] == "death":
+            hall["stair"] = sites.on_a_stair(site, _spots(hall, places, site))
+        same = next((other for other in joined
+                     if hall.get("stair") and other.get("stair")
+                     and sites.same_stair(hall["stair"], other["stair"])), None)
+        if same:
+            same["low"] = hall["low"]
+            same["levels"] += hall["levels"]
+            same["weight"] += hall["weight"]
+        else:
+            joined.append(hall)
+    return joined
+
+
+def _hall(hall, places, tally, working, site=None):
     """One hall with what it holds, and the words beside it."""
     high, low, kind = hall["high"], hall["low"], hall["kind"]
-    held = {name: sum(found.get(z, 0) for z in range(low, high + 1))
+    held = {name: sum(found.get(z, 0) for z in hall["levels"])
             for name, found in tally.items()}
     life = held["life"]
     said = {
@@ -340,21 +383,31 @@ def _hall(hall, places, tally, working):
     offset = places["elevation_offset"]
     top, bottom = (str(z + (offset or 0)).replace("-", "\u2212")
                    for z in (high, low))
+    called, stair = _HALL[kind], hall.get("stair")
+    says = [said[name] for name in order if held[name] and said[name]]
+    if stair:
+        called = "long stair"
+        says.append(f"a stair of {stair[3] - stair[2] + 1} levels")
+    elif site:
+        called = sites.name(site, kind, _spots(hall, places, site)) or called
+        if kind == "life" and site.counted(low, high):
+            says.insert(1, site.counted(low, high))
     return {
-        "kind": kind, "high": high, "low": low,
+        "kind": kind, "high": high, "low": low, "stair": stair,
         "count": life * 100 if kind == "life" else held[kind],
-        "work": sum(working.get(z, 0) for z in range(low, high + 1))
+        "work": sum(working.get(z, 0) for z in hall["levels"])
                 / life if life else 0,
-        "name": (f"{top}, the {_HALL[kind]}" if high == low
-                 else f"{top} to {bottom}, the {_HALL[kind]}"),
-        "says": [said[name] for name in order if held[name] and said[name]]}
+        "name": (f"{top}, the {called}" if high == low
+                 else f"{top} to {bottom}, the {called}"),
+        "says": says}
 
 
 def build_codex(source, *, pages, seasons, events, dataframes, survival, indexes,
                 cemetery, museum, bestiary, overview, places, chronicle=None,
-                nemesis=None, people=None, moods=None):
+                nemesis=None, people=None, moods=None, scans=()):
     """The page's data, from the tables the app has already built."""
     built = charts.build_all(dataframes, survival)
+    ground = newest_ground(scans)
     kins = (bestiary["plurals"].get(bestiary["fort_race"])
             or phrasing.pluralize(bestiary["fort_race"] or "dwarf"))
     works, graves = _works(museum), _graves(cemetery)
@@ -369,7 +422,7 @@ def build_codex(source, *, pages, seasons, events, dataframes, survival, indexes
         "land": fort_state.land(overview["terrain"]),
         "living": fort_state.living_lines(overview),
         "estate": fort_state.estate_lines(cemetery, museum),
-        "halls": _halls(places),
+        "halls": _halls(places, ground),
         "seasons": _seasons(dataframes.get("deaths"), places),
         "notes": told, "lives": lives,
         "names": _names(lives, graves, works, bestiary, nemesis,
@@ -394,6 +447,7 @@ def build_codex(source, *, pages, seasons, events, dataframes, survival, indexes
         "kins": bestiary["plurals"].get(bestiary["fort_race"])
                 or phrasing.pluralize(bestiary["fort_race"] or "dwarf"),
         "places": places,
+        "rock": rock.page(ground),
         "crests": {name: crests.crest(name) for name in crests.CRESTS},
         "colours": ["#%02x%02x%02x" % rgb for rgb in charts.SERIES_COLOURS],
     }

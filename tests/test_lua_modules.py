@@ -50,6 +50,7 @@ MODULES = {
     "terrain": SCRIPT_DIR / "fortress_logger_terrain.lua",
     "census": SCRIPT_DIR / "fortress_logger_census.lua",
     "lives": SCRIPT_DIR / "fortress_logger_lives.lua",
+    "ground": SCRIPT_DIR / "fortress_logger_ground.lua",
 }
 
 

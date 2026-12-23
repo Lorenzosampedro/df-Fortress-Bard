@@ -4176,3 +4176,257 @@ to copy. See `plan.md`.
 
 Why a mood changed. The raw stress, which DF counts upward for worse. Anything
 before the first census. A name for somebody the log never named.
+
+## Phase 44 — The fort in its own rock (BUILT 2026-12-22)
+
+**Question it answers:** what does this fort really look like, and what
+happened in each part of it?
+
+Replaces the picture in **The world** (phase 35, `#world`). The sample is a
+working page on the real Dangledmines, open it in a browser:
+`logs/bard/Dangledmines_cutaway_prototype.html` (not in git; its sources are in
+`logs/bard/_prototype/`).
+
+### Audit of the world as it is
+
+Seen at 1600 x 900 on the real fort, every station.
+
+| | Finding | Evidence |
+|---|---|---|
+| 1 | **Zooming enlarges the letters, not the detail.** This is the smudge | One letter covers about 1 unit of rock in the Overview (1.0) and at the main stations (0.9 to 1.1), but is 13.9 px wide instead of 5.9. The eye blends small letters into tone; it cannot blend these |
+| 2 | **The letters mean nothing.** `@ # % *` are brightness plus random grain, so a throne, a grave and a cliff are the same texture | `paint()`, the `RAMP` line |
+| 3 | **The close-up loses the whole.** The Overview works because the outline of the mountain is always in sight | stations frame one hall, cropped on all sides |
+| 4 | **It draws a fort that is not this one** | see the next table |
+| 5 | The names do not tell stations apart: two "living halls", two "killing grounds", a rail of bare numbers, and "worst" and "works" stand in the same hall as their neighbour | 10 stations, 7 places |
+| 6 | It looks explorable and is not: no turning, no zoom, no hover, one step per 0.9 s of wheel | `World` handlers |
+| 7 | Text over texture: the hint and the elevation sit on the rock with no ground of their own | top of every station |
+| 8 | A sharp picture takes 160 to 400 ms, so motion has to be coarse | phase 35's own figures |
+
+| The page draws | The save holds |
+|---|---|
+| a snowy peak | **a volcano**: a pipe of magma about 37 x 41 tiles from the top of the map to the magma sea |
+| crypts cut in the rock at 17 to 14 | a graveyard: 53 of 57 graves are under open sky |
+| a killing ground with a heap of skulls at -106 | a second settlement in the caverns: 238 buildings on that one level, bedrooms included |
+
+### What the reader will see
+
+- **The whole fort**: the real block of land, sawn through the volcano, trees on
+  top, strata in the stone's own colours, every death, grave and creature where
+  it happened. True to scale, nothing folded.
+- Since 2026-12-22, at Lorenzo's asking, the whole fort is shown **uncut**, and
+  *Cut open* (`x`) is a switch: seeing all of it comes first.
+- **A hall**: everything above it lifted off, seen from above at a slant, as DF
+  shows a level but with depth. Walls are outlined; what was never dug or seen
+  is plain dark rock.
+- **A letter is always a thing, never a shade**: `Θ` a bed, `æ` a chest, `π` a
+  cabinet, `Ω` a statue, `╫` a door, `$` the depot. Light and colour do the
+  shading.
+- **The ruler** on the right is the fort's real depth: rock colours, daily life
+  per level, the stations at their true height. Drag it to cut anywhere.
+- Wheel or ↑ ↓ the next hall, `[` `]` one level (as on the Map), drag turns,
+  ctrl + wheel zooms, hover says what a tile is, double-click goes there.
+
+Cards, as rendered:
+
+```
+Where they live, elevation 13 to 10        One level
+the living halls                           Elevation −32
+55% of daily life                          1 dwarf died
+1 grave                                    Cut through gabbro.
+5 creatures met
+```
+
+### What it needs from DFHack
+
+Checked 2026-12-22 on a copy of the `region4` save through `tools/playtest.py`.
+Sources: Lua API "Maps module" (`getSize`, `getBlock`), `tiletype.attrs` as DFHack's
+own scripts read it, `tile-material.lua` (`GetLayerMat`), `world.buildings.all`.
+
+- One scan of 192 x 192 x 186 tiles: shape, material, water, magma, explored or
+  not; buildings by kind; the stone of each layer. **156 KB** compressed; the
+  whole page is 291 KB.
+- It lines up with the log: all 69 placed dwarf deaths fall on explored tiles.
+- **It froze the game for 25 s in one go**, so the logger spreads it, a few
+  blocks a frame. Measured over three scans: 4.0 ms a frame, 22 at
+  worst, 8 to 16 s of reading in all.
+- One file per **sitting** beside the log, replaced each season and at each load.
+  Not one per fort, as first planned: play that was never saved would then have
+  overwritten the true map. The cost is about 1.1 MB a sitting.
+
+The file on the real Dangledmines, cut short here (`docs/events.md` explains it):
+
+```
+{"ground":1,"region_z":-29,"x":192,"y":192,"z":186}
+{"runs":"32*3 116 32*16 116*3 32*5 ...","z":142}
+{"buildings":[["Bed",107,99,107,99,142], ...],"done":true,"kinds":{"215":["WALL","STONE","NORMAL"], ...},"stones":[[6,"gabbro",128,128,128], ...]}
+```
+
+### Refuses to say
+
+- What the fort looked like in an earlier year. One scan is one day.
+- What lies in unexplored rock. The scan drops it, so the page cannot spoil it.
+- That the light is real. Torchlight is invented, laid around buildings.
+
+### What 44b shows
+
+**With a scan**, the page holds the real rock under `D.rock`, waiting for 44c.
+What it says of Dangledmines, one line per thing 44c will draw:
+
+```
+192 x 192 x 186 tiles, raw level 29 is elevation -100
+one byte a tile: 0 air, 1 unexplored, 2 stone, 5 soil, 40 water, 41 magma, 50 and up a building
+strata: 142 -> gabbro #808080 ...   null where nobody has seen the level
+```
+
+**Which map**: the newest one that is part of the fort's true history. The file
+says when it was taken; if that moment was never saved, an older sitting's map is
+used, and if none is left there is no rock.
+
+**Without a scan, and until 44c for everyone**, The world stops zooming: the
+Overview's whole mountain, at the size where it reads, and a light that slides
+from hall to hall while the card beside it changes. Finding 1 and 3 of the audit
+end here, for every fort.
+
+**Old maps** are kept and compressed with their logs (1.1 MB becomes 0.2). One a
+sitting is also the only record of how the fort grew.
+
+### What 44c shows
+
+Asked for by Lorenzo on 2026-12-22 with 44c: move about it as in Blender.
+
+| Hand | Does | In Blender |
+|---|---|---|
+| middle drag, or left drag | turn about the middle of the view | the same (left is ours, for a laptop) |
+| shift + either, or right drag | **pan** | shift + middle |
+| wheel, ctrl + drag | zoom, toward the pointer | the same |
+| shift + wheel | pan up and down | the same |
+| `1` `3` `7`, number pad or row | saw it from the front, from the side, lift the roof off, **through what you are looking at** | front, right, top |
+| `4` `6` `8` `2`, `+` `-` | turn by 15 degrees, zoom | the same |
+| `.` or `0` | back to this hall | frame selected |
+| Home | the whole fort | frame all |
+| the ball in the corner | drag turns, a letter is `1` `3` `7`; under it, pan and zoom to drag | the navigation gizmo |
+| ↑ ↓, the names on the right | next hall | |
+| `[` `]`, alt + wheel, the ruler | one level | |
+| one finger, two fingers | turn, pan and zoom | |
+
+What is grabbed follows the hand: drag right and the near side goes right. (The
+prototype had this backwards.) The view cannot be panned off the fort.
+
+The line at the foot: `drag to turn · shift + drag to pan · wheel to zoom · 1 3 7 to saw · ↑ ↓ halls · [ ] levels`
+
+Stations: the whole fort, then each hall once. The works and the worst crisis no
+longer stand as stops of their own in their neighbour's place; their lines and
+their door go on that hall's card:
+
+```
+Where they live, elevation 13 to 10
+the living halls
+56% of daily life
+1 grave
+4 creatures met
+Step inside: The Map, at these levels →
+33 works of art
+7 of them made here.
+Step inside: The Museum →
+```
+
+Falls back to 44b's mountain with no scan, no WebGL 2, or a map too large for it
+(over 48 million tiles, or 255 levels).
+
+### What 44d shows
+
+A hall is named for what the scan holds where it happened. Dangledmines:
+
+```
+before                               after
+17 to 14, the crypts                 17 to 14, the graveyard
+13 to 10, the living halls           13 to 10, the living halls
+-31 to -32, the killing ground   \
+-65, the killing ground           >  -31 to -83, the long stair
+-82 to -83, the killing ground   /
+(left out, seventh by weight)        -105 to -106, the cavern town
+-107, the killing ground             -107, the cavern floor
+(left out)                           -111 to -112, the cavern wilds
+```
+
+The three were one place: a stair of over a hundred levels, on which olm men
+killed five dwarves in summer 117. Told as one hall, it leaves room for the town.
+
+| Kind | Named | When true of the most of its places, and at least half |
+|---|---|---|
+| deaths | the long stair | on or beside a stair 10 levels deep or more; halls on one stair are one hall |
+| graves | the graveyard, else the crypts | nothing over it but sky, leaves and trunks |
+| life | the surface town, the cavern town, else the living halls | its buildings stand under the sky, or in a cavern |
+| deaths | the magma's edge, the open field, the cavern floor, else the killing ground | magma within 3 tiles; under the sky; cavern growth within 12 |
+| creatures | the wilds, the cavern wilds, else the lair | the same |
+
+One line more where people live, counted on the day of the scan:
+`53 beds, 27 workshops, 101 statues`. On the stair: `a stair of N levels`.
+A level with beds belongs to those who sleep there, even where more creatures than
+daily life were seen: elevation -106 of Dangledmines has 24 beds and 16 creatures.
+A fort with no scan keeps the names it has: the log alone cannot tell.
+
+### Built in this order, a review after each
+
+1. **44a, Lua** (built): the scan, spread out; `VERIFY.md`, `verify_playtest`, the fake game.
+2. **44b, Python** (built): read it, hand it to the Engraving. A fort with no scan keeps
+   the Overview's mountain, whole and at the size where it reads.
+3. **44c, the page** (built): the view above. Every ending stays: Step inside, Esc, `w`.
+4. **44d** (built): names from what is really there. Whether the Map stays is
+   Phase 45, below.
+
+### Not checked yet
+
+Another fort, one with no volcano, an embark of another size, a weak graphics
+chip (measured only on an RTX 3050 Ti: 2 to 10 ms a picture at 1600 x 900), a
+real phone (a phone's size and two fingers were tried in Chrome), any browser but
+Chrome. With no WebGL 2 it falls back as it should. In the whole view, signs are
+drawn on the face of the cut, whatever lies between.
+
+### References, for what each one teaches
+
+| Reference | Take | Leave |
+|---|---|---|
+| [BlueMap](https://bluecolored.de/bluemap/) (seen) | a block world in a browser that you simply grab; signs laid over it | its size: it streams gigabytes from a server |
+| [Tube in 3D, Bruno Imbrizi](https://brunoimbrizi.com/experiments/#/07) (seen) | true depth as the subject; what is not chosen goes grey | no ground, so no sense of place |
+| [The Deep Sea](https://neal.fun/deep-sea/) (read about, blocked to us) | depth as the story, a counter, something at every stop | a flat page |
+| [swissgeol viewer](https://viewer.swissgeol.ch/) (only its first screen seen) | strata, cuts through real geology | a tool for experts, panels everywhere |
+| [ASCII characters are not pixels](https://alexharri.com/blog/ascii-rendering) (seen) | why finding 2 happens; the cure if the Cemetery and Bestiary ever need it | shape-matched letters here: they would still be shade |
+| [Exploded views of buildings](https://cacm.acm.org/?p=3164) (read about) | lift the storeys apart, axonometric | 100 empty levels do not explode well |
+| [Vox Uristi](https://plule.github.io/vox-uristi/) (seen), [Armok Vision](https://github.com/RosaryMala/armok-vision), [Stonesense](https://github.com/DFHack/stonesense) | proof DFHack gives enough for a faithful fort | separate programs, no history in them |
+
+### Considered and left out
+
+- **Sharper ASCII** (more, smaller letters): slower still, and still an invented fort.
+- **Stonesense's sprites**: its artists' work, not ours to ship in a page.
+- **three.js**: a library inside an offline page, for what about 100 lines of
+  shader do.
+
+## Phase 45 — The Map gives way to the rock (BUILT 2026-12-22)
+
+Lorenzo: "map seems a bit redundant now that we have the fort recreation". Compared
+first, the Map alone still had time (season slider, Play, "only these seasons"), the
+blows and training, the other deaths, and was where every "Find on the map" led.
+
+```
+[ ] Cut open  [x] X Deaths  [x] ∩ Graves  [x] & Creatures  [ ] • Other deaths  [ ] * Blows  [ ] + Training
+Play  ──────●──────────  up to summer 117
+```
+
+- All of that moved to the rock. The seasons are the same two numbers the Map uses
+  (`since`, `until`), said by one function (`spell`).
+- One way to a place: `locate()` takes seasons, a tile or levels, and sends the
+  reader to the rock or the Map. A scanned fort's menu has no Map, and `m` and `#map`
+  open the fort.
+- **Kept**: the Map, for a fort never scanned, and for a browser that turns out not
+  to draw the rock: it returns to the menu and still opens where it was asked to.
+- **Lost on purpose**: the table of levels (the ruler and a card for each level say
+  it) and the slow turning by itself.
+- **Refused**: the rock changing with the slider. The scan is one day.
+- Blows were to be `▒`, as on the Map. Over real rock it was a brown slab that hid
+  the hall under it, so it is `*`.
+
+**The bug that came with the report**: step inside a chapter, come back, and the fort
+was black. Coming back moves the camera in no time, and the move divided by its
+length: 0 / 0, every number NaN, nothing in the console. Also fixed: leaving while
+the rock was being raised and coming back raised it twice.

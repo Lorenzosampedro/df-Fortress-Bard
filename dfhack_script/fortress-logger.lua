@@ -24,6 +24,7 @@ local art = reqscript('fortress_logger_art')
 local terrain = reqscript('fortress_logger_terrain')
 local census = reqscript('fortress_logger_census')
 local lives = reqscript('fortress_logger_lives')
+local ground = reqscript('fortress_logger_ground')
 
 -- Close whatever a previous run of this script left open. Its log handle is a
 -- local of THAT run, so nothing below could reach it, and the sitting would
@@ -53,7 +54,9 @@ end
 -- capture_failed, citizen_life, death_record, fort_wealth and writing.
 -- unit_death and unit_arrival gained x/y/z; unit_death gained weapon and
 -- last_attacker_unit_id.
-LOGGER_VERSION = 18
+-- 19: the map itself, in a file beside the log (ground_*.jsonl), and the
+-- ground_scanned event that names it.
+LOGGER_VERSION = 19
 
 -- ============================================================
 -- Envelope
@@ -215,6 +218,12 @@ local level_reported = false
 -- "nothing" agrees with every hypothesis of absence).
 local sweep_reported = false
 
+-- Phase 44. The map scan under way, or nil:
+--   {read = the module's own progress, file, path, part}
+local ground_scan = nil
+-- Daily sweeps since the last scan began.
+local ground_age = 0
+
 -- Phase 39. What each citizen's citizen_life events have already said:
 --   life_told[unit_id] = {family = signature, bonds = ..., dreams = ...,
 --                         memories = {[key] = true}}
@@ -282,6 +291,9 @@ local flush_level_activity
 local sweep_lives
 local sweep_history
 local sweep_writings
+-- Phase 44's scan: begun with the session, dropped with it.
+local begin_ground_scan
+local drop_ground_scan
 
 -- What the save folder looked like the last time we looked at it.
 -- `path` is cached because dfhack.getSavePath() returns nil once the world
@@ -371,6 +383,7 @@ function start_new_session_log()
 end
 
 function stop_session_log()
+    drop_ground_scan()
     if log_file then
         -- Whatever this sitting had accumulated but not yet flushed. A
         -- session almost never ends on a flush boundary, so without this
@@ -550,6 +563,13 @@ local LEVEL_SAMPLES_PER_FLUSH = 12
 -- daily sweep this fires twelve times a day: a cost that is forgivable once
 -- per day is not forgivable twelve times.
 local LEVEL_SAMPLE_SLOW_MS = 1
+
+-- The map scan: how long it may hold up one frame, and how many days until the
+-- next one. Measured at 0.24 ms a block (26,784 blocks on a 4x4 embark), so a
+-- scan is about half a minute of slightly longer frames. A season between them,
+-- because a fort's shape changes that slowly.
+local GROUND_SLICE_MS = 4
+local GROUND_SCAN_DAYS = 84
 
 local REPORT_CATEGORIES = {
     {name = 'Combat', slot = df.unit_report_type.Combat},
@@ -776,6 +796,10 @@ local function schedule_report_snapshot(generation)
         safely('death records', sweep_history)
         safely('writings', sweep_writings)
         write_event('fort_wealth', safely('wealth', lives.wealth_payload))
+        ground_age = ground_age + 1
+        if ground_age >= GROUND_SCAN_DAYS then
+            safely('ground', begin_ground_scan, generation)
+        end
         local elapsed = dfhack.getTickCount() - started
 
         if not sweep_reported then
@@ -1933,6 +1957,94 @@ end
 -- Starting and stopping with the fort
 -- ============================================================
 
+-- ============================================================
+-- The map itself (fortress_logger_ground.lua)
+-- ============================================================
+--
+-- Written to a .part file and renamed when whole, so a reader never meets half
+-- a map and an interrupted scan leaves the last good one alone. Named after the
+-- log: a sitting that turns out never to have been saved takes its map with it.
+
+function drop_ground_scan()
+    if ground_scan then
+        if io.type(ground_scan.file) == 'file' then
+            ground_scan.file:close()
+        end
+        os.remove(ground_scan.part)
+        ground_scan = nil
+    end
+end
+
+local function write_ground(line)
+    ground_scan.file:write(common.encode_line(line) .. '\n')
+end
+
+local function finish_ground_scan()
+    local scan = ground_scan
+    local last = ground.footer(scan.read)
+    write_ground(last)
+    scan.file:close()
+    -- Windows will not rename over a file that is there.
+    os.remove(scan.path)
+    local renamed, problem = os.rename(scan.part, scan.path)
+    if not renamed then
+        error(problem)
+    end
+    ground_scan = nil
+    write_event('ground_scanned', {
+        file = scan.path:match('[^/]+$'),
+        tiles = scan.read.bx * scan.read.by * scan.read.bz * 256,
+        seen = scan.read.seen,
+        buildings = #last.buildings,
+        busy_ms = scan.read.busy_ms,
+        slowest_ms = scan.read.slowest_ms,
+        frames = scan.read.frames,
+    })
+    dfhack.println(('fortress-logger: map scanned, %d ms over %d frames, '
+                    .. 'the longest %d ms'):format(scan.read.busy_ms,
+                    scan.read.frames, scan.read.slowest_ms))
+end
+
+-- Frames, not ticks: it goes on while the game is paused. Frame timers outlive
+-- the world (Lua API, dfhack.timeout), so both the generation and the scan
+-- itself are checked before anything is touched.
+local function schedule_ground_slice(generation, scan)
+    dfhack.timeout(1, 'frames', function()
+        if fortress_logger_snapshot_generation ~= generation
+                or ground_scan ~= scan or not dfhack.isMapLoaded() then
+            return
+        end
+        local whole = safely('ground', ground.step, scan.read,
+                             GROUND_SLICE_MS, write_ground)
+        if whole then
+            safely('ground', finish_ground_scan)
+        end
+        if broken_captures.ground then
+            drop_ground_scan()
+        elseif not whole then
+            schedule_ground_slice(generation, scan)
+        end
+    end)
+end
+
+function begin_ground_scan(generation)
+    if ground_scan or broken_captures.ground or not log_file then
+        return
+    end
+    local read = ground.begin()
+    if not read then
+        return
+    end
+    local path = common.current_log_path:gsub('session_([^/]*)$', 'ground_%1')
+    assert(path ~= common.current_log_path, 'the map would overwrite the log')
+    local part = path .. '.part'
+    local file = assert(io.open(part, 'w'))
+    ground_age = 0
+    ground_scan = {read = read, file = file, path = path, part = part}
+    write_ground(ground.header(read))
+    schedule_ground_slice(generation, ground_scan)
+end
+
 -- Try every capture once on whatever the fort has, and say which are off.
 --
 -- A field that moved in an update otherwise shows up as a kind of event that
@@ -1970,6 +2082,9 @@ local function self_check()
     try('census', unit, census.citizen_census_payload)
     try('levels', unit, census.sample_into, {})
     try('wealth', true, lives.wealth_payload)
+    try('ground', true, function()
+        ground.step(ground.begin(), 0, function() end)
+    end)
     try('report', #reports > 0, report_payload, #reports > 0 and reports[0])
     try('artifact', artifact, artifact_payload, artifact)
     try('death records', #events > 0, lives.death_record_of,
@@ -2015,6 +2130,7 @@ local function begin_session()
     schedule_report_snapshot(fortress_logger_snapshot_generation)
     schedule_level_sample(fortress_logger_snapshot_generation)
     safely('self check', self_check)
+    safely('ground', begin_ground_scan, fortress_logger_snapshot_generation)
 end
 
 -- Source: Lua API.rst:3640 onStateChange, :3744 the codes. SC_MAP_LOADED and

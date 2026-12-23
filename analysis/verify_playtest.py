@@ -28,7 +28,7 @@ import json
 import os
 import sys
 
-from analysis.logfiles import open_log, session_files
+from analysis.logfiles import find_named, open_log, session_files
 
 PASS, FAIL, SKIP = "PASS", "FAIL", "SKIP"
 
@@ -169,6 +169,7 @@ def vintage(rows):
                 "phase12": version >= 12, "phase13": version >= 13,
                 "phase15": version >= 15, "phase16": version >= 16,
                 "phase17": version >= 17, "logger18": version >= 18,
+                "logger19": version >= 19,
                 "version": version}
 
     deaths = of_type(rows, "unit_death")
@@ -190,7 +191,7 @@ def vintage(rows):
     return {"phase8": phase8, "phase9": phase9, "phase10": False,
             "phase11": False, "phase12": False, "phase13": False,
             "phase15": False, "phase16": False, "phase17": False,
-            "logger18": False,
+            "logger18": False, "logger19": False,
             "version": None}
 
 
@@ -1357,6 +1358,51 @@ def check_wealth(rows, ctx):
                   "on the game's own screen")
 
 
+def check_ground(rows, ctx):
+    """The map file says what the event says it says, and holds up no frame.
+
+    No event is not a failure: a sitting can end before the scan does.
+    """
+    stale = _stale(ctx.get("logger19"), "logger 19")
+    if stale:
+        return stale
+    scans = of_type(rows, "ground_scanned")
+    if not scans:
+        return SKIP, "no scan finished: stay in the fort for half a minute"
+    scan = scans[-1]
+    path = find_named(os.path.dirname(ctx["path"]), scan["file"])
+    if not path:
+        return SKIP, f"{scan['file']} is not beside the log any more"
+    with open_log(path) as handle:
+        first, *levels, last = [json.loads(line) for line in handle]
+    if not last.get("done"):
+        return FAIL, "the map has no last line, and was renamed all the same"
+    event = [r for r in rows if r.get("event_type") == "ground_scanned"][-1]
+    if (last.get("year"), last.get("tick")) != (event["year"], event["tick"]):
+        return FAIL, "the map and its event disagree about when it was taken"
+    tiles = seen = 0
+    for level in levels:
+        for run in level["runs"].split():
+            code, _, count = run.partition("*")
+            count = int(count or 1)
+            tiles += count
+            seen += count if code[0].isdigit() else 0
+    whole = first["x"] * first["y"] * first["z"]
+    if not tiles == whole == scan["tiles"]:
+        return FAIL, f"{tiles} tiles in the file, {whole} on the map"
+    if seen != scan["seen"]:
+        return FAIL, f"{seen} explored in the file, {scan['seen']} when read"
+    if not seen:
+        return FAIL, "not one explored tile, in a fort that is being played"
+    if scan["busy_ms"] / scan["frames"] > 10:
+        return FAIL, (f"{scan['busy_ms'] / scan['frames']:.0f} ms a frame: "
+                      "the player can feel that")
+    return PASS, (f"{seen} of {tiles} tiles explored, "
+                  f"{len(last['buildings'])} buildings; "
+                  f"{scan['busy_ms'] / scan['frames']:.1f} ms a frame, "
+                  f"at worst {scan['slowest_ms']}")
+
+
 CHECKS = [
     ("Lua script ran at all",            check_script_ran),
     ("Phase 8 — UTF-8 on write",         check_utf8),
@@ -1391,6 +1437,7 @@ CHECKS = [
     ("Logger 18 — the world's records",   check_death_records),
     ("Logger 18 — lives",                 check_lives),
     ("Logger 18 — wealth",                check_wealth),
+    ("Logger 19 — the map is whole",      check_ground),
 ]
 
 
@@ -1435,7 +1482,7 @@ def main(argv=None):
 
     whole_file = "--whole-file" in argv
     rows, clean_utf8, scope = load(path, whole_file=whole_file)
-    ctx = dict(vintage(rows), clean_utf8=clean_utf8)
+    ctx = dict(vintage(rows), clean_utf8=clean_utf8, path=path)
     # A few claims are about the fort rather than about the sitting -- the
     # cemetery join is one, since slabs re-emit every sitting but the deaths
     # they commemorate are spread over the fort's whole history. Those checks

@@ -122,6 +122,31 @@ function die(unit)
     main_events.onUnitDeath.fortress_logger(unit.id)
 end
 
+-- A map of 2x1x3 blocks: rock nobody has seen, a floor with two tiles of magma
+-- on it, and sky the game holds no block for. `map_reads` counts the blocks.
+local function flags(whole)
+    return struct{whole = whole, geolayer_index = 0}
+end
+function block(z)
+    map_reads = (map_reads or 0) + 1
+    if z == 2 then return nil end
+    local types, marks = {}, {}
+    for x = 0, 15 do
+        types[x], marks[x] = {}, {}
+        for y = 0, 15 do
+            types[x][y] = 1
+            marks[x][y] = flags(z == 0 and 1 << 9 or 0)
+        end
+    end
+    if z == 1 then
+        marks[3][0] = flags(1 << 21 | 7)
+        marks[4][0] = flags(1 << 21 | 7)
+        marks[5][0] = flags(2)
+    end
+    return struct{tiletype = types, designation = marks,
+                  map_pos = {x = 0, y = 0, z = z}}
+end
+
 function new_world()
     world = {units = {}, figures = {}, active = vec(), reports = vec(),
              history = vec(), writings = vec(), artifacts = vec(),
@@ -133,11 +158,17 @@ function new_world()
             status = struct{reports = world.reports},
             history = struct{events = world.history},
             written_contents = struct{all = world.writings},
-            buildings = struct{other = struct{SLAB = vec()}},
+            buildings = struct{other = struct{SLAB = vec()}, all = vec{
+                struct{x1 = 1, y1 = 2, x2 = 1, y2 = 2, z = 1,
+                       getType = function() return 1 end},
+                struct{x1 = 9, y1 = 9, x2 = 9, y2 = 9, z = 0,
+                       getType = function() return 1 end}}},
+            map = {x_count = 0, region_z = -29},
             world_data = struct{name = language('The World')},
             raws = struct{
                 creatures = struct{all = vec{struct{
                     name = {[0] = 'dwarf'}, caste = vec{struct{description = 'short'}}}}},
+                descriptors = struct{colors = {[0] = {red = 0.5, green = 0, blue = 1}}},
                 itemdefs = struct{weapons = vec{struct{name = 'spear'}}}},
         },
         plotinfo = struct{
@@ -169,6 +200,13 @@ df = {
     emotion_type = enum('ACCEPTANCE', 'GRIEF'),
     unit_thought_type = enum('Conflict', 'WitnessDeath'),
     personality_facet_type = enum('ANXIETY'), value_type = enum('LAW'),
+    building_type = enum('Chair', 'Bed'),
+    tiletype = {attrs = {[1] = {shape = 0, material = 0, special = 0}}},
+    tiletype_shape = enum('FLOOR'), tiletype_material = enum('STONE'),
+    tiletype_special = enum('SMOOTH'),
+    tile_designation = {hidden = 9, liquid_type = 21},
+    world_geo_biome = {find = function()
+        return {layers = {[0] = {mat_index = 0}}} end},
     item_type = enum('BAR', 'WEAPON'), death_type = enum('OLD_AGE', 'STRUCK_DOWN'),
     history_event_type = {HIST_FIGURE_DIED = 3},
     written_content_type = enum('Manual', 'Poem'),
@@ -232,8 +270,14 @@ dfhack = {
         getStressCutoffs = function() return {[0] = 50000, 25000} end},
     items = {getDescription = function() return 'iron spear' end},
     matinfo = {decode = function()
-        return {toString = function() return 'iron' end} end},
-    maps = setmetatable({getTileFlags = function() return {outside = false} end},
+        return {toString = function() return 'iron' end, material = {
+            state_color = {Solid = 0}, state_name = {Solid = 'gabbro'}}} end},
+    maps = setmetatable({getTileFlags = function() return {outside = false} end,
+                         getSize = function() return 2, 1, 3 end,
+                         getBlock = function(_, _, z) return block(z) end,
+                         getTileBiomeRgn = function() return 0, 0 end,
+                         getRegionBiome = function() return {geo_index = 0} end,
+                         isTileVisible = function(_, _, z) return z > 0 end},
                         {__index = function() return function() end end}),
 }
 clock_ticks, memory_record = 0, {}

@@ -8,6 +8,8 @@
 # was staged as a new file on the next `git add -A`.
 **/logs/raw/*.jsonl
 **/logs/raw/*.jsonl.gz
+# A map scan the game was killed in the middle of.
+**/logs/raw/*.part
 
 # Creature raw dumps (dump-creature-raws): generated per world, and the
 # ids inside are only valid for the raws that world loaded, so they're

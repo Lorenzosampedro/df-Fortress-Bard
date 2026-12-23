@@ -283,3 +283,11 @@ Built in phases:
 38. ✅ Phase 31, moods — who got better and who is breaking, everybody a line and
    one of them lit, in the terminal and the Engraving. Python only; works on any
    log with a week of `citizen_census`. See `IMPLEMENTED.md`.
+39. ✅ Phase 44, the fort in its own rock — 44a is built: the logger scans the real
+   map, a few blocks a frame. 44b is built: the Engraving holds that map, and The
+   world shows the whole mountain at once. 44c is built: a scanned fort is drawn
+   in its own rock, and moved about as in Blender. 44d is built: halls are
+   named for what the scan holds there. See `IMPLEMENTED.md`.
+40. ✅ Phase 45, the Map gives way to the rock — a scanned fort shows its seasons,
+   blows and other deaths in its own rock, every link to a place leads there, and
+   the Map stays only for forts never scanned. Page only. See `IMPLEMENTED.md`.

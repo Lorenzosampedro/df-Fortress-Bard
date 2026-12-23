@@ -90,6 +90,19 @@ If it fails here, nothing else in this file matters.
 
 ---
 
+## Logger 19 — the map itself (PLAYED 2026-12-22)
+
+Played by script in the real game on a copy of Dangledmines.
+
+- [x] The file agrees with a second, separately written reading of the same save:
+      explored or not, tiletype, water and magma, on all 1,590,654 explored tiles
+- [x] 4.0 ms a frame, 22 at worst, 8 to 16 s of reading in all, paused and playing
+- [x] The full playtest, eight days: 28 PASS, 0 FAIL, 6 SKIP
+- [ ] You do not notice it: play normally for the first half minute after loading
+- [ ] An embark of another size, and one with no volcano
+
+---
+
 ## Logger 18 — sittings, lives, and captures that fail alone (PLAYED 2026-12-22)
 
 Played by script in the real game, DF 53.17 with DFHack 53.17-r1, on a copy of

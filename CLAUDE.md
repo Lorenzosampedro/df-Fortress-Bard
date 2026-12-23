@@ -155,9 +155,10 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
 ### Repo layout
 - `dfhack_script/` — `fortress-logger.lua` (continuous event capture, and
   the owner of all session state), `fortress_logger_common.lua` (shared
-  config/helpers, loaded via `reqscript`), the four stateless subsystem
+  config/helpers, loaded via `reqscript`), the five stateless subsystem
   modules `fortress_logger_art.lua` / `fortress_logger_terrain.lua` /
-  `fortress_logger_census.lua` / `fortress_logger_lives.lua` (see GOTCHAS.md on why they hold no state), `gui/bard.lua` (the player-run Bard trigger command),
+  `fortress_logger_census.lua` / `fortress_logger_lives.lua` /
+  `fortress_logger_ground.lua` (see GOTCHAS.md on why they hold no state), `gui/bard.lua` (the player-run Bard trigger command),
   `gui/bard-note.lua` (player-written `player_note` events), and
   `dump-creature-raws.lua` (one-shot race id → name dump, for logs written
   before `race_name` was logged inline).
@@ -197,7 +198,7 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   both), who they were to each
   other (`kin.py`), what they dreamed of and what
   changed them (`people.py`), how they are
-  bearing up (`moods.py`), and notebooks.
+  bearing up (`moods.py`), the scanned map (`ground.py`), and notebooks.
   Presentation-agnostic.
 - `tests/` — pytest suite (`pytest` from the repo root). Covers the bugs
   that fail silently rather than loudly: `split_sessions`' every-event-
@@ -221,7 +222,9 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   same for the killers), `moods.py` (the same for the living),
   `people.py` (the words
   about a dwarf, for the Engraving), `bestiary.py` (the words
-  about a beast, shared by the tab and the Engraving), `bodies.py` (which of 16
+  about a beast, shared by the tab and the Engraving), `rock.py` (the
+  scanned map, one byte a tile, for the Engraving), `sites.py` (what kind of
+  place a hall is, read off that map), `bodies.py` (which of 16
   standard bodies a creature has, and its parts), `codex.py` + `codex.html`
   + `reckoning.py` (the Engraving, formerly the Codex: the whole fort as one
   offline web page; `reckoning.py` writes its Data chapter's opening scenes), `app.py` (the UI). Depends on `analysis/`, never the reverse.

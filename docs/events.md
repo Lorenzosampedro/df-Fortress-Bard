@@ -557,6 +557,26 @@ the sitting began.
 **`capture_failed`** — a capture raised, usually because a DF update moved a
 field. Written once per capture and sitting; the rest goes on.
 
+**`ground_scanned`** (logger 19; soon after load, then once a season) — the map
+was read into a file beside the log. `file` names it; `tiles`, `seen` (explored)
+and `buildings` count it; `busy_ms`, `frames` and `slowest_ms` are what it cost.
+
+That file is `ground_…jsonl`, named like its log, about 1 MB, replaced by the
+sitting's next scan. It holds no events:
+
+- first line: the map's size in tiles, and `region_z` for elevations;
+- one line per level, lowest first. `runs` walks it block by block (16 x 16,
+  x before y, both between blocks and inside one): `?*256` is 256 tiles the player
+  has never seen, `-` is no block at all, `215` a tiletype, `215w7` the same under
+  water 7 deep, `215m7` under magma;
+- last line: `year`, `tick`, `kinds` (tiletype → shape, material, special), `buildings` (kind,
+  x1, y1, x2, y2, z) and `stones` (level, stone, red, green, blue).
+
+Unexplored rock is written as unexplored, never as what it is, and so are the
+buildings and the stone in it. The last line also has the `year` and `tick` of
+the event, so `analysis/ground.py` can tell a map of play that was never saved.
+`tools/compress_logs.py` compresses old maps with their logs.
+
 The Bard tells `citizen_life`, `death_record` and `fort_wealth`; `writing` waits
 for a real one. All were seen working in the real
 game (`VERIFY.md`).

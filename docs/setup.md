@@ -18,9 +18,10 @@ machine. (Both `fortress-logger.lua` and `gui/bard.lua` read `LOG_DIR`
 from this one shared file — you only need to set it here, not per script.)
 
 This repo's `dfhack_script/` folder has several files
-(`fortress-logger.lua`, `fortress_logger_common.lua`, the three subsystem
+(`fortress-logger.lua`, `fortress_logger_common.lua`, the five subsystem
 modules `fortress_logger_art.lua` / `fortress_logger_terrain.lua` /
-`fortress_logger_census.lua`, `dump-creature-raws.lua`, and `gui/bard.lua`
+`fortress_logger_census.lua` / `fortress_logger_lives.lua` /
+`fortress_logger_ground.lua`, `dump-creature-raws.lua`, and `gui/bard.lua`
 / `gui/bard-note.lua` in a subfolder), so it needs to be made available to
 DFHack as a whole folder, not symlinked file-by-file. The modules are
 loaded by `reqscript`, which searches DFHack's script paths by name — so a

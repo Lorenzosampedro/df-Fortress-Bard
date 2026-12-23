@@ -236,3 +236,87 @@ def test_only_new_books_by_our_own_are_told(tmp_path):
     (log,) = sittings(tmp_path)
     assert [(p["written_content_id"], p["author_name"], p["form"])
             for p in told(log, "writing")] == [(3, "Kol Ax, Weaver", "Poem")]
+
+
+# -- the map ------------------------------------------------------------------
+
+def ground_of(directory):
+    (path,) = directory.glob("ground_*")
+    return path, [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+
+
+def test_the_map_is_written_beside_the_log(tmp_path):
+    play(tmp_path, URIST + "load_game() quit_game()")
+    path, (first, *levels, last) = ground_of(tmp_path)
+    (log,) = tmp_path.glob("session_*.jsonl")
+    assert path.name == log.name.replace("session_", "ground_")
+    assert (first["x"], first["y"], first["z"], first["region_z"]) == (32, 16, 3, -29)
+    # What nobody has seen stays unseen, and the game has no block for the sky.
+    # Both blocks of the middle level hold the same magma and shallow water.
+    middle = "1*3 1m7*2 1w2 1*253 1m7*2 1w2 1*250"
+    assert [(row["z"], row["runs"]) for row in levels] == [
+        (0, "?*512"), (1, middle), (2, "-*512")]
+    assert (last["year"], last["tick"]) == (100, 0)
+    assert last["kinds"] == {"1": ["FLOOR", "STONE", "SMOOTH"]}
+    # A building in unseen rock would give the rock away, and so would its stone.
+    assert last["buildings"] == [["Bed", 1, 2, 1, 2, 1]]
+    assert last["stones"] == [[1, "gabbro", 128, 0, 255]]
+    (event,) = told(sittings(tmp_path)[0], "ground_scanned")
+    assert (event["file"], event["tiles"], event["seen"]) == (path.name, 1536, 512)
+    assert list_log_sources(tmp_path)[0]["files"] == [log]
+
+
+SLOW = """
+local later = dfhack.timeout
+frames = {}
+dfhack.timeout = function(time, mode, fn)
+    if mode == 'frames' then frames[#frames + 1] = fn else later(time, mode, fn) end
+end
+-- Every block costs five milliseconds: one a frame, and no more.
+local ms = 0
+os.clock = function() return (ms + 0.5) / 1000 end
+local read = dfhack.maps.getBlock
+dfhack.maps.getBlock = function(...) ms = ms + 5 return read(...) end
+function frame() local due = frames frames = {} for _, fn in pairs(due) do fn() end end
+"""
+
+
+def test_the_scan_gives_way_to_every_frame(tmp_path):
+    play(tmp_path, URIST + SLOW + """
+        load_game() local before = map_reads
+        frame() assert(map_reads - before == 1, "more than its share of a frame")
+        for _ = 1, 9 do frame() end quit_game()""")
+    (event,) = told(sittings(tmp_path)[0], "ground_scanned")
+    assert (event["frames"], event["slowest_ms"]) == (6, 5)
+
+
+def test_quitting_halfway_leaves_no_half_map(tmp_path):
+    """Frame timers outlive the world, so the old scan does get called again."""
+    play(tmp_path, URIST + SLOW + """
+        load_game() frame() frame() local before = map_reads
+        quit_game() frame()
+        assert(map_reads == before, "it read a map that was gone")""")
+    assert list(tmp_path.glob("ground_*")) == []
+    assert not told(sittings(tmp_path)[0], "ground_scanned")
+
+
+def test_a_season_on_the_map_is_read_again(tmp_path):
+    play(tmp_path, URIST + "load_game() pass(1200 * 84) quit_game()")
+    assert len(told(sittings(tmp_path)[0], "ground_scanned")) == 2
+    ground_of(tmp_path)
+
+
+def test_a_map_that_cannot_be_read_costs_only_the_map(tmp_path):
+    play(tmp_path, URIST + """
+        block = function() return struct{map_pos = {x = 0, y = 0, z = 0}} end
+        load_game() pass(1200) quit_game()""")
+    (log,) = sittings(tmp_path)
+    assert "ground" in [p["capture"] for p in told(log, "capture_failed")]
+    assert told(log, "citizen_census") and list(tmp_path.glob("ground_*")) == []
+
+
+def test_a_map_that_fails_at_the_last_step_leaves_nothing(tmp_path):
+    play(tmp_path, URIST + """
+        dfhack.maps.isTileVisible = function() error("gone") end
+        load_game()""")  # no quitting: that would tidy up by itself
+    assert list(tmp_path.glob("ground_*")) == []

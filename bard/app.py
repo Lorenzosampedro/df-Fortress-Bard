@@ -37,6 +37,7 @@ from textual.theme import Theme
 
 from analysis.beasts import build_bestiary
 from analysis.chronicle import SEASONS, build_chronicle
+from analysis.ground import scans
 from analysis.logfiles import log_stem, session_files
 from analysis.moods import build_moods
 from analysis.nemesis import build_nemesis
@@ -1075,6 +1076,7 @@ class BardApp(App):
                 "nemesis": build_nemesis(timeline),
                 "people": build_people(timeline),
                 "moods": build_moods(timeline),
+                "scans": scans(timeline, source["files"]),
             }
             if not paint(self._apply_fort_state, state):
                 return
@@ -1210,6 +1212,7 @@ class BardApp(App):
         self.query_one("#nemesis", NemesisPanel).show_nemesis(
             self.nemesis, self.bestiary, self.source["label"])
         self.moods = state["moods"]
+        self.scans = state["scans"]
         self.query_one("#moods", MoodsPanel).show_moods(
             self.moods, self.source["label"])
         self._refresh_mark()
@@ -2055,7 +2058,7 @@ class BardApp(App):
              "bestiary": self.bestiary, "overview": self.overview,
              "places": self.places, "chronicle": self.chronicle,
              "nemesis": self.nemesis, "people": self.people,
-             "moods": self.moods,
+             "moods": self.moods, "scans": self.scans,
              "indexes": {"attribution": self.attribution,
                          "unit_names": self.unit_names,
                          "first_read": self.first_read,

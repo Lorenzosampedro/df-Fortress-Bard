@@ -300,6 +300,11 @@ local function payload_to_utf8(value)
 end
 
 
+-- One JSON object on one line, for a file that is not made of events.
+function encode_line(data)
+    return require('json').encode(payload_to_utf8(data), {pretty = false})
+end
+
 function encode_event(event_type, payload)
     local json = require('json')
 

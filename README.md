@@ -157,6 +157,8 @@ dfhack_script/   Lua running inside DFHack — the capture half
   fortress_logger_art.lua      artifact decorations and engraved scenes
   fortress_logger_terrain.lua  the map and its biomes
   fortress_logger_census.lua   citizen stress and level activity
+  fortress_logger_lives.lua    families, dreams, wealth, the world's records
+  fortress_logger_ground.lua   the map itself, tile by tile
   gui/bard.lua, gui/bard-note.lua   player-run commands
 analysis/        Python ingestion and schema. Presentation-agnostic.
 bard/            The terminal app. Depends on analysis/, never the reverse.

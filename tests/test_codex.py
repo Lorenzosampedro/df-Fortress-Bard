@@ -273,3 +273,30 @@ def test_the_world_leads_only_to_chapters_the_page_has_and_its_key_is_free():
     led = set(re.findall(r"go\('(\w+)'\)", world))
     assert led and led <= ids, led - ids
     assert "w" not in keys
+
+
+def test_a_move_of_no_length_is_never_divided_by():
+    """Coming back to the fort puts the reader where they were in no time at
+    all, and 0 / 0 turned every number of the camera into NaN: a black page,
+    with nothing in the console. Whatever divides by a length says what no
+    length does first.
+    """
+    page = codex.page({})
+    body = page[page.index("function carry(to, long"):]
+    assert "/ long" in body
+    assert "!long" in body[:body.index("/ long")]
+
+
+def test_a_fort_in_its_own_rock_is_sent_nowhere_but_the_rock():
+    """Every way to a place goes through `locate`, which knows whether this
+    fort has rock to stand in. A link that opened the Map by itself would
+    open a chapter a scanned fort's menu does not have.
+    """
+    page = codex.page({})
+    opens = [line.strip() for line in page.splitlines() if "go('map')" in line]
+    assert len(opens) == 2, opens
+    assert any(line.startswith("function locate(") for line in opens)
+    assert any("reckongo" in line for line in opens)  # go() itself turns it aside
+    assert "if (id === 'map' && rocky) return World.open()" in page
+    # And if the rock cannot be drawn after all, the Map comes back.
+    assert re.search(r"rocky = false;.*data-id=map\]'\)\.hidden = false", page)
