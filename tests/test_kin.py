@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from analysis import ingest, kin
+from analysis import fort_views, ingest, kin
 from analysis.losses import build_losses
 from analysis.seasons import build_seasons
 from bard import fort_state, notes
@@ -48,11 +48,11 @@ def test_the_agreed_page():
 def test_a_death_older_than_the_ids_is_joined_by_its_stone():
     """Nish died in 113, before deaths carried a figure; the slab has both."""
     timeline = ingest.load_timeline(FIGHT)
-    (grave,) = ingest.build_cemetery(timeline)["graves"]
+    (grave,) = fort_views.build_cemetery(timeline)["graves"]
     assert fort_state.grave_kin(grave) == (
         "Child of Vabôk Batôkåblel Nekik, the militia commander.")
     assert "    Child of Vabôk" in "\n".join(
-        fort_state.render_cemetery(ingest.build_cemetery(timeline)))
+        fort_state.render_cemetery(fort_views.build_cemetery(timeline)))
 
 
 def test_a_name_alone_never_joins_two_dwarves():

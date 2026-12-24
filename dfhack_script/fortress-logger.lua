@@ -2,7 +2,7 @@
 -- DFHack script: hooks eventful/EventManager to log notable fort events
 -- as JSONL. Phase 2: unit_arrival + unit_death. Phase 4: artifact_creation,
 -- onReport-based events (moods/combat/tantrums/nobility/trade), and
--- onInvasion added (see CLAUDE.md and plan.md for the phased build plan).
+-- onInvasion added (see CLAUDE.md and IMPLEMENTED.md for the phased build plan).
 -- Phase 5: LOG_DIR/envelope-building/current-session-path moved into
 -- fortress_logger_common.lua (loaded via reqscript, not require -- see
 -- that file's header comment) so gui/bard.lua can share them without
@@ -164,7 +164,7 @@ local artifact_image_seen = {}
 --
 -- A slab is engraved once and its text never changes, so "have I seen this
 -- building id" IS the whole delta logic -- which is why the cemetery is the
--- right first census subject and `unit_roster` was not (see plan.md: ~540
+-- right first census subject and `unit_roster` was not (see IMPLEMENTED.md: ~540
 -- units per snapshot, and a readable name embeds the profession, so it
 -- changes on promotion).
 --
@@ -198,7 +198,7 @@ local terrain_surveyed = false
 local level_seen = {}
 local level_sample_count = 0
 -- Total ms spent sampling since the last flush, so the cost of the new
--- timer is a measurement rather than the estimate in plan.md.
+-- timer is a measurement rather than the estimate in IMPLEMENTED.md.
 local level_sample_ms = 0
 -- Has this session printed its one level-sampling timing line? Same
 -- reasoning as sweep_reported below: an unconditional positive reading is
@@ -316,7 +316,7 @@ function start_new_session_log()
         common.LOG_DIR, common.fort_log_key(identity),
         os.date('%Y%m%d-%H%M%S'), session_id:sub(-8))
 
-    log_file = io.open(path, 'a')
+    log_file = common.have_log_dir() and io.open(path, 'a') or nil
     if not log_file then
         dfhack.printerr('fortress-logger: could not open log file at ' .. path)
     else
@@ -1607,7 +1607,7 @@ function flush_level_activity(reason)
     write_event('level_activity', {
         samples = level_sample_count,
         reason = reason,
-        -- Measured, not estimated. plan.md predicted "under 2 ms per day"
+        -- Measured, not estimated. IMPLEMENTED.md predicted "under 2 ms per day"
         -- for this sampler and a prediction in a plan is not a number: this
         -- puts the real cost in the log, where verify_playtest can read it.
         sample_ms = level_sample_ms,
@@ -1828,7 +1828,7 @@ end
 -- Source: docs/dev/Lua API.rst, "Events from EventManager" #10:
 -- onReport(reportId) -- "Gets called when a report happens. This happens
 -- more often than you probably think, even if it doesn't show up in the
--- announcements." Design settled via a /grilling pass (see plan.md phase
+-- announcements." Design settled via a /grilling pass (see IMPLEMENTED.md phase
 -- 4): rather than researching a separate EventManager hook per category
 -- (moods, combat, tantrums, nobility, trade), all of them turn out to be
 -- specific categories of this ONE event, distinguished by `report.type`.
@@ -1868,7 +1868,7 @@ eventful.enableEvent(eventful.eventType.REPORT, 1)
 -- The whitelist was also the wrong SHAPE of decision for this file to be
 -- making. Choosing which categories matter is interpretation, and this
 -- script is deliberately dumb (see CLAUDE.md); Python can revise that
--- choice against forts already recorded, and Lua cannot. See plan.md
+-- choice against forts already recorded, and Lua cannot. See IMPLEMENTED.md
 -- phase 7.
 --
 -- Listed here as the record of what phase 4 had curated, since those names
@@ -1921,7 +1921,7 @@ end
 -- the report categories signals "a siege/invasion force has arrived" as
 -- a macro event (AMBUSH_*/MEGABEAST_ARRIVAL/BEAST_AMBUSH are about
 -- individual notable creatures, not a coordinated wave). onUnitAttack
--- was considered and dropped instead (see plan.md) -- its C++
+-- was considered and dropped instead (see IMPLEMENTED.md) -- its C++
 -- (manageUnitAttackEvent) scans the same report list our
 -- combat_strike/combat_grab_tear categories already cover directly.
 --

@@ -19,7 +19,8 @@ Presentation-agnostic, like the rest of `analysis/`.
 import collections
 import re
 
-from .ingest import TICKS_PER_YEAR, _records_of, build_unit_names
+from .fort_views import build_unit_names, records_of
+from .ingest import TICKS_PER_YEAR
 from .schema import _present
 
 # How many of the fort's own a named creature has to kill to be a foe worth
@@ -113,7 +114,7 @@ def build_bestiary(events):
     if events is None or getattr(events, "empty", True):
         return empty
     names = build_unit_names(events)
-    rows = _records_of(events, "unit_arrival", "unit_death", "memorial_slab",
+    rows = records_of(events, "unit_arrival", "unit_death", "memorial_slab",
                        "player_note", *ANNOUNCED)
     rows = [row for row in rows if isinstance(row["payload"], dict)]
 

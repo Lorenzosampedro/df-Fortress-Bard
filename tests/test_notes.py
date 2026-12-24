@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 from textual.widgets import ListView
 
-from analysis.seasons import build_seasons, season_slices
+from analysis.seasons import _untitled, build_seasons, season_slices
 from bard import curate, notes
 from bard.app import BardApp
 from tests.test_app_loading import settle
@@ -65,7 +65,7 @@ def test_a_killing_is_told_as_one_story():
         "Urist Bo, a peasant, killed two goblins and then bled to death. "
         "The dwarves killed four goblins in all. "
         "Kol Ax and Id Oz died as well. "
-        "Grish Doom the Red was killed by a dwarf."]
+        "Grish was killed by a dwarf."]
 
 
 def test_two_counts_of_one_dwarfs_kills_never_disagree():
@@ -318,3 +318,130 @@ def test_a_fort_the_logger_joined_late_is_not_founded_again():
         {**row, "absolute_tick": row["absolute_tick"] + SUMMER, "tick": SUMMER + 5,
          "season": "summer"} for row in _founded()]
     assert not any("founded" in notes.render(s, 500) for s in seasons(*later))
+
+
+# -- a long fort, read start to finish ---------------------------------
+
+BEAST = "forgotten beast"
+
+
+def _came(tick, unit, name):
+    return event(tick, "unit_arrival", unit_id=unit, name=f"{name}, Forgotten Beast",
+                 race_name=BEAST)
+
+
+def _wild(tick, unit, race, killer, **extra):
+    return dies(tick, unit, race.title(), race, killer, BEAST,
+                **{"is_animal": True, "civ_id": -1, **extra})
+
+
+def _drills(tick):
+    return event(tick, "report_attribution", category="Sparring")
+
+
+def test_routine_is_told_only_by_a_season_with_nothing_else():
+    dull = [_drills(day(1)), said(day(2), "new_mandate", "A mandate.")]
+    assert "A mandate was given and the drills went on." in told(*dull)
+    busy = told(*dull, dies(day(3), 1, "Urist Bo, Miner"))
+    assert "drills" not in busy and "mandate" not in busy and "Also" not in busy
+
+
+def test_animals_are_news_from_ten_up():
+    def herd(n):
+        return told(dies(1, 999, "Urist Bo, Miner"), *(
+            dies(day(1) + i, i, "Horse Foal (tame)", "horse", is_animal=True, civ_id=2)
+            for i in range(n)))
+    assert "animals died" not in herd(9) and "Ten animals died." in herd(10)
+
+
+def _crowded():
+    """A season with more to tell than there is room for."""
+    return [dies(day(1), 1, "Urist Bo, Miner"),
+            *(said(day(2 + n), "strange_mood", f"Kol A{n}, Cook is taken by a fey mood!")
+              for n in range(5)),
+            said(day(10), "caravan_arrival", "A caravan."),
+            said(day(11), "stressed_citizen", "Id Oz, Cook has slipped into depression..."),
+            said(day(12), "citizen_tantrum", "Id Oz, Cook is throwing a tantrum!")]
+
+
+def test_the_least_goes_first_and_a_death_never_does():
+    built = seasons(*_crowded())
+    season = {**built[0], "learned": [("Ast Ur", 112)]}
+    aside = " ".join(notes.compose(season)["aside"])
+    assert "Ast Ur was found to have died in 112." in aside
+    assert "caravan" not in aside and "close to breaking" not in aside
+    # Told after the caravan would have been, and worth more than it.
+    assert aside.count("fey mood") == 5 and "Id Oz, a cook, threw a tantrum." in aside
+
+
+def test_seasons_led_by_beasts_are_told_apart():
+    omot, kulur, simo = 'Omot Ax "Waves"', 'Kulur Bo "The Ash"', "Simo"
+    built = seasons(
+        _came(day(1), 1, omot), _came(day(1), 2, kulur),
+        dies(day(2), 1, f"{omot}, Forgotten Beast", BEAST, 2, BEAST),
+        _came(SUMMER, 3, simo),
+        dies(AUTUMN, 3, f"{simo}, Forgotten Beast", BEAST, 2, BEAST))
+    assert [notes.compose(s)["gist"] for s in built] == [
+        "the end of Omot Waves", "the coming of Simo", "the end of Simo"]
+    first = notes.compose(built[0])["paragraphs"][0]
+    assert first.startswith("Two forgotten beasts came: ") and "; and " in first
+    # Whole once, then by the first name.
+    assert first.count("Omot Waves") == 1 and first.endswith("Kulur killed another, Omot.")
+
+
+def test_a_title_too_long_for_its_line_counts_them():
+    names = [f'{first} Ax "{first}breaker the Everlasting"' for first in ("Ab", "Ec", "Id")]
+    page = notes.compose(seasons(
+        *(_came(day(1), n, name) for n, name in enumerate(names)),
+        *(dies(day(2), n, f"{name}, Forgotten Beast", BEAST)
+          for n, name in enumerate(names)))[0])
+    assert page["gist"] == "the end of three forgotten beasts"
+
+
+def test_a_pet_or_a_visitor_is_never_told_as_hunting():
+    came = _came(day(1), 1, "Simo")
+    assert "crundle" not in told(came, _wild(day(2), 5, "crundle", 1))
+    assert "killed ten crundles" in told(
+        came, *(_wild(day(2), 5 + n, "crundle", 1) for n in range(10)))
+    assert "killed a dog" in told(came, _wild(day(2), 5, "dog", 1, civ_id=2))
+    assert "killed a human" in told(came, _wild(day(2), 5, "human", 1, is_animal=False))
+    # With nothing else to its name, what it hunts is the news.
+    later = told(came, _wild(SUMMER, 5, "crundle", 1), season=1)
+    assert "The forgotten beast Simo killed a crundle." in later
+
+
+HERO = 'Rakust Sital Urthaz Emäth "Gird the Brazen Bog"'
+
+
+def _hero(*more):
+    return [dies(day(1), 1, f"{HERO}, Spearmaster"), dies(day(2), 2, "Kol Ax, Cook"), *more]
+
+
+def test_an_earned_title_is_left_to_the_life_it_heads():
+    page = notes.compose(seasons(*_hero())[0])
+    assert page["gist"] == "the deaths of Rakust Sital and Kol Ax"
+    assert page["paragraphs"][0].startswith("Rakust Sital, a spearmaster, was")
+    # Two of that name, so the short one would not say which.
+    shared = notes.compose(seasons(*_hero(
+        dies(SUMMER, 3, "Rakust Sital, Cook")))[0])
+    assert "Rakust Sital Urthaz Emäth" in shared["gist"]
+
+
+def test_a_nickname_stands_for_as_much_of_the_name_as_it_replaced():
+    named = {1: '`Asmel Bane\' Atol Stib "True the Cave", champion',
+             2: '`Tust\' Vathez Ked Ard "Mines the Naught", Miner',
+             3: '`Olin\' Shor "Goldhand", Miner'}
+    assert _untitled(named) == {"`Asmel Bane' Atol Stib": "`Asmel Bane'",
+                                "`Tust' Vathez Ked Ard": "`Tust' Vathez"}
+
+
+def test_the_dead_who_walk_share_a_sentence():
+    season = seasons(dies(day(1), 9, "Urist Bo, Miner"))[0]
+    beats = [{"kind": "howled", "ghost": "Ast Ur", "tick": 1},
+             {"kind": "followed", "ghost": "Kol Ax", "who": "Id Oz", "tick": 2},
+             {"kind": "rested", "ghost": "Ast Ur", "tick": 3}]
+    assert notes._ghosts({**season, "beats": beats}) == [
+        "Two ghosts walked: Ast Ur howled through the fortress, and Kol Ax followed Id Oz.",
+        "The ghost of Ast Ur was put to rest."]
+    assert notes._ghosts({**season, "beats": [beats[1], beats[2]]}) == [
+        "The ghost of Kol Ax followed Id Oz, and that of Ast Ur was put to rest."]

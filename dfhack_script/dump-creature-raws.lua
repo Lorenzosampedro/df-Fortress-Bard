@@ -47,9 +47,7 @@ if not dfhack.isWorldLoaded() then
     return
 end
 
-if not dfhack.filesystem.isdir(common.LOG_DIR) then
-    dfhack.printerr('dump-creature-raws: LOG_DIR does not exist: ' .. common.LOG_DIR)
-    dfhack.printerr('dump-creature-raws: edit LOG_DIR in dfhack_script/fortress_logger_common.lua')
+if not common.have_log_dir() then
     return
 end
 

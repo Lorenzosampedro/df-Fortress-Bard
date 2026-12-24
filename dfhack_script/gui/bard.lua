@@ -1,10 +1,10 @@
 -- gui/bard.lua
--- The Bard's trigger command (plan.md Phase 5). Player-run only -- typed
+-- The Bard's trigger command (IMPLEMENTED.md Phase 5). Player-run only -- typed
 -- as `gui/bard` in the DFHack console, or bound to a hotkey via DFHack's
 -- own `gui/hotkeys` menu (no extra code needed for that part). Not
 -- automatic on session end: the player decides when the bard performs,
 -- confirmed as the safer, fully-precedented design after researching
--- what real DFHack scripts do (see plan.md's /grilling notes on this
+-- what real DFHack scripts do (see IMPLEMENTED.md's /grilling notes on this
 -- phase).
 --
 -- Source: library/lua/gui/dialogs.lua, showYesNoPrompt(title, text,

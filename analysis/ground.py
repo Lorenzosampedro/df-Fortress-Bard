@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .ingest import _records_of
+from .fort_views import records_of
 from .logfiles import find_named, open_log
 
 BLOCK = 16
@@ -26,7 +26,7 @@ def scans(timeline, files):
     """[(path, year, tick)] of every map the fort's history holds, newest first."""
     folders = list(dict.fromkeys(Path(file).parent for file in files))
     found = []
-    for row in reversed(_records_of(timeline, "ground_scanned")):
+    for row in reversed(records_of(timeline, "ground_scanned")):
         payload = row.get("payload")
         name = payload.get("file") if isinstance(payload, dict) else None
         if not isinstance(name, str):

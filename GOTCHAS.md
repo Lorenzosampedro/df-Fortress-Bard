@@ -360,7 +360,7 @@ pipeline; add an entry here immediately whenever a new one turns up.
   and the Bard printed the fort's entire back catalogue of engravings: 21
   `✦ The engraving on … was read.` blocks, which would then have reappeared
   at the top of every session forever. Fixed with a whole-fort index
-  (`ingest.build_artifact_scene_reads`), the same shape as
+  (`fort_views.build_artifact_scene_reads`), the same shape as
   `build_report_attribution` and `build_unit_names` and for the same reason:
   the question spans sessions and cannot be answered inside one. Key it on
   ticks rather than row identity — `to_dict("records")` builds fresh dicts
@@ -855,7 +855,7 @@ pipeline; add an entry here immediately whenever a new one turns up.
   lookup at logging time; getting "which dwarf had this mood" means
   either parsing `report.text` (fragile) or correlating against other
   logged events by tick/position downstream in Python. Deliberately left
-  unsolved at the Lua layer, see `plan.md` phase 4/5.
+  unsolved at the Lua layer, see `IMPLEMENTED.md` phase 4/5.
 - **`coord` fields default to `-30000`** (`x`/`y`/`z` on `df.report.pos`,
   `df.dfhack.xml` line 606-609) as DF's "unset/invalid" sentinel — a
   report with no real location logs this rather than `nil`. Don't treat
@@ -865,7 +865,7 @@ pipeline; add an entry here immediately whenever a new one turns up.
   `print(io.popen)` both returned `nil`), not just an absence of
   precedent in the source. This rules out having a Lua script shell out
   to run the Python analysis pipeline directly. Design consequence (see
-  `plan.md` Phase 5): a DFHack-side trigger can only *record* that the
+  `IMPLEMENTED.md` Phase 5): a DFHack-side trigger can only *record* that the
   player wants something (as a normal logged event), never run Python
   itself — the Python side has to be run separately, by the player, on
   its own schedule.
@@ -1417,6 +1417,12 @@ noted, "Peasant" for a working stonecutter. Drop what follows the last comma.
 - **Under the hook, tests run beside four others, so a test may not race a clock.**
   Hold the thing being observed on an event, as `held_reader` does in
   `tests/test_app_loading.py`; a 0.6 s sleep lost that race.
+- **A stuck worker thread outlives the test that gave up on it.** `settle()` raises,
+  then `asyncio.run` waits for the thread, so the failure is never reported and the
+  hook runs out of time, which blocks nothing. The hook now has pytest end any test
+  past 100 s (`faulthandler_exit_on_timeout`, pytest 9).
+- **The first load in a process imports `lifelines`, about 5 s of CPU.** Inside a timed
+  wait it took up to 63 s on a full machine. `tests/test_app_loading.py` imports it first.
 - **The game's own wealth figures are guesses until the broker can appraise.** They
   appear when pointing at the fort's name. At appraisal 1 every line read "2000 ?";
   at 20, all nine equalled `plotinfo.tasks.wealth`. Seen in the running game.
@@ -1426,6 +1432,15 @@ noted, "Peasant" for a working stonecutter. Drop what follows the last comma.
 - **To read a DF tooltip from Lua, set the pointer and draw in the same call**:
   `gps.mouse_*`, then `vs:logic()`, `vs:render(0)`, then `dfhack.screen.readTile`.
   A pointer set and left is put back before the next frame. Tried in a copy only.
+
+## Inside the game, paths are UTF-8, but `os.getenv` is not
+
+For a player called Dórin, `os.getenv('USERPROFILE')` gives the one byte `F3`
+(Windows' old encoding), and `dfhack.filesystem.*`, `io.open` and `os.rename` all
+want UTF-8: the first **raise** (`No mapping for the Unicode character`), the
+others fail. `dfhack.filesystem.listdir` answers in UTF-8, so the logger finds the
+real spelling in the folder above (`as_on_disk`). Tried in 53.17-r1, 2026-12-23.
+`tools/playtest.py --installed` plays with such a name.
 
 ## Measuring text on a canvas changes that canvas
 

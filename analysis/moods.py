@@ -11,8 +11,8 @@ Facts only; the words are `bard/moods.py`'s.
 import collections
 
 from .chronicle import plain
-from .ingest import _STRESS_NAMES as NAMES
-from .ingest import _records_of, _stress_category
+from .fort_views import STRESS_NAMES as NAMES
+from .fort_views import records_of, stress_category
 from .kin import READS, build_kin
 from .kin import of as kin_of
 from .losses import build_losses, payloads, text
@@ -30,7 +30,7 @@ TOLD = ("tantrum", "possessed", "depression", "oblivious", "mood", "made", "foun
 def standing(stress, cutoffs):
     """How high somebody stands, 0 to 7: the whole part is the mood (0 is
     Miserable, 6 Ecstatic), the rest how near they are to the one above."""
-    level = _stress_category(stress, cutoffs)
+    level = stress_category(stress, cutoffs)
     top, floor = cutoffs[level - 1] if level else WORST, cutoffs[level]
     return level + min(.99, max(0, (top - stress) / (top - floor)))
 
@@ -66,7 +66,7 @@ def _who(events):
 
     for tick, kind, payload in rows:
         person, name = who(payload.get("unit_id"), tick), text(payload.get("name"))
-        # A name out of a fight is the weakest: see `ingest.build_unit_names`.
+        # A name out of a fight is the weakest: see `fort_views.build_unit_names`.
         if name and (kind != "report_attribution" or person not in names):
             names[person] = name
         if kind == "citizen_life" and payload.get("hist_figure_id") is not None:
@@ -100,7 +100,7 @@ def build_moods(events):
             lines[who(unit, tick)][n] = high
 
     losses = build_losses(events)
-    kin = build_kin(_records_of(events, *READS))
+    kin = build_kin(records_of(events, *READS))
     # DF's announcements give a name and no id. Two of one name, and neither
     # may be told what one of them did.
     called = collections.Counter(plain(name) for name in names.values())

@@ -8,7 +8,7 @@ pytest
 ```
 
 From the repo root. `tests/conftest.py` puts the root on `sys.path`, so
-nothing needs installing beyond `requirements.txt`.
+nothing needs installing beyond `pip install .[test]`.
 
 The suite covers the two places where a bug is invisible rather than loud:
 
@@ -35,6 +35,15 @@ The suite covers the two places where a bug is invisible rather than loud:
 - **`tools/playtest.py`** — not a test in the suite but the real game, played
   by script in a throwaway copy on a copy of a save, then graded. Run it when
   the Lua changes or DFHack updates; six minutes and 1.4 GB of disk.
+  `--installed` sets the copy up as `docs/setup.md` tells a player to, with an
+  accent in their name.
+- **`tests/test_log_folder.py`** — the logger and the Bard work out the same log
+  folder, each in its own language.
+- **`tests/test_demo.py`** — the bundled fort is one fort, has its rock, and says
+  nothing about whose computer it came from.
+- **`tests/test_seams.py`** — `ingest.py` and `fort_views.py` do not import each other.
+- **`tests/test_readme.py`** — the README quotes what the demo really prints, names
+  options that exist, and every link and picture in it and in `docs/` is there.
 - **`tests/test_lineage.py`** — which sittings are the fort's history, logs
   that have been compressed, and the playtest checks themselves.
 

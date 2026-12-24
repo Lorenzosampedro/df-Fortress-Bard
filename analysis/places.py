@@ -20,10 +20,13 @@ import bisect
 import collections
 import re
 
-from .ingest import (
-    TICKS_PER_YEAR, _records_of, build_depths, build_report_attribution,
+from .fort_views import (
+    build_depths,
+    build_report_attribution,
     build_terrain,
+    records_of,
 )
+from .ingest import TICKS_PER_YEAR
 
 TICKS_PER_DAY = 1200
 TICKS_PER_QUARTER = TICKS_PER_YEAR // 4
@@ -137,7 +140,7 @@ def build_places(events, attribution=None, depths=None):
         return int((tick - first * TICKS_PER_YEAR) // TICKS_PER_QUARTER)
 
     deaths, unplaced, units = [], collections.Counter(), {}
-    for row in _records_of(events, "unit_death", "unit_arrival"):
+    for row in records_of(events, "unit_death", "unit_arrival"):
         payload = row["payload"]
         if not isinstance(payload, dict):
             continue
@@ -180,7 +183,7 @@ def build_places(events, attribution=None, depths=None):
 
     # Every sweep re-emits every standing slab; the newest row wins.
     slabs = {}
-    for row in _records_of(events, "memorial_slab"):
+    for row in records_of(events, "memorial_slab"):
         payload = row["payload"]
         if isinstance(payload, dict) and payload.get("x") is not None:
             slabs[payload.get("building_id")] = payload

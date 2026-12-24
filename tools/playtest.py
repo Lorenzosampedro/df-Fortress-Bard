@@ -2,11 +2,16 @@
 
     python tools/playtest.py                 # the fort you saved last
     python tools/playtest.py --save region4  # another one
+    python tools/playtest.py --installed     # set up as docs/setup.md says
 
 Copies Dwarf Fortress (about 1.4 GB, once) and one save into a folder of its
 own, starts that copy, and plays: a day, a save, a dwarf who dies unsaved, the
 game killed, the save loaded again, eight days, another death. Then it says
 what the log got right. About six minutes; a game window opens meanwhile.
+
+`--installed` copies the scripts into the game's own folders, as a player would,
+instead of registering this repo, and gives the game a home folder with an accent
+in its name. The logger has to find where to write by itself.
 
 Your install, your saves and `logs/raw` are only ever read. DFHack itself is
 used from where Steam put it.
@@ -31,6 +36,7 @@ from analysis.ingest import list_log_sources, load_timeline  # noqa: E402
 STEAM = Path("C:/Program Files (x86)/Steam/steamapps/common")
 PORT = "5123"  # not DFHack's usual 5000: a game you have open is left alone
 DAY = 1200
+INIT = REPO / "dfhack_init" / "onMapLoad.fortress-bard.init"
 
 
 def redirect(common, log_dir):
@@ -54,7 +60,7 @@ def newest_save(saves):
     return max(found, key=lambda path: path.stat().st_mtime).name
 
 
-def build(work, game, save):
+def build(work, game, save, installed=False):
     """The throwaway game. The big part is kept between runs."""
     copy = work / "game"
     if not (copy / "ready").exists():
@@ -77,15 +83,22 @@ def build(work, game, save):
     shutil.copytree(game / "save" / save, copy / "save" / "playtest")
     (work / "logs").mkdir()
 
-    scripts = work / "scripts"
+    config = copy / "dfhack-config"
+    # Whatever an earlier run left there.
+    shutil.rmtree(config / "scripts", ignore_errors=True)
+    (config / "init" / INIT.name).unlink(missing_ok=True)
+    scripts = config / "scripts" if installed else work / "scripts"
     shutil.copytree(REPO / "dfhack_script", scripts)
     shutil.copy2(REPO / "tools" / "playtest.lua", scripts)
-    common = scripts / "fortress_logger_common.lua"
-    common.write_text(redirect(common.read_text("utf-8"), work / "logs"), "utf-8")
-    (copy / "dfhack-config" / "script-paths.txt").write_text(
-        f"+{scripts.as_posix()}\n", "utf-8")
-    (copy / "dfhack-config" / "init" / "onMapLoad.init").write_text(
-        "fortress-logger\n")
+    if installed:
+        shutil.copy2(INIT, config / "init")
+    else:
+        common = scripts / "fortress_logger_common.lua"
+        common.write_text(redirect(common.read_text("utf-8"), work / "logs"), "utf-8")
+    (config / "script-paths.txt").write_text(
+        "" if installed else f"+{scripts.as_posix()}\n", "utf-8")
+    (config / "init" / "onMapLoad.init").write_text(
+        "" if installed else "fortress-logger\n")
 
     init = copy / "prefs" / "init.txt"
     text = init.read_text("latin-1")
@@ -99,9 +112,10 @@ def build(work, game, save):
 class Game:
     """One run of the copy, driven through DFHack's own remote console."""
 
-    def __init__(self, copy, hack):
+    def __init__(self, copy, hack, home=None):
         self.root = copy
-        self.env = {**os.environ, "DFHACK_PORT": PORT,
+        self.env = {**os.environ, **({"USERPROFILE": str(home)} if home else {}),
+                    "DFHACK_PORT": PORT,
                     "DFHACK_DISABLE_CONSOLE": "1"}
         self.remote = hack / "dfhack-run.exe"
         self.process = subprocess.Popen(
@@ -169,6 +183,8 @@ def main(argv=None):
     parser.add_argument("--save", help="folder under the game's save/")
     parser.add_argument("--days", type=float, default=8,
                         help="after the reload; 7 is a full round of lives")
+    parser.add_argument("--installed", action="store_true",
+                        help="copy the scripts in, as a player would")
     parser.add_argument("--steam", type=Path, default=STEAM)
     parser.add_argument("--work", type=Path,
                         default=Path(tempfile.gettempdir()) / "bard-playtest")
@@ -176,21 +192,27 @@ def main(argv=None):
     game, hack = args.steam / "Dwarf Fortress", args.steam / "DFHack" / "hack"
     save = args.save or newest_save(game / "save")
     print(f"Playing a copy of '{save}' in {args.work}", flush=True)
-    copy = build(args.work, game, save)
+    copy = build(args.work, game, save, args.installed)
+    home, logs = None, args.work / "logs"
+    if args.installed:
+        home = args.work / "Dórin"
+        shutil.rmtree(home, ignore_errors=True)
+        home.mkdir()
+        logs = home / "Fortress-Bard" / "logs"
 
-    with Game(copy, hack) as run:
+    with Game(copy, hack, home) as run:
         run.load("playtest")
         run.play(1.1)
         saved = run.save()
         undone = run.kill()
         run.play(1.1)
     print(f"Saved, played on, killed the game. Loading '{saved}'...", flush=True)
-    with Game(copy, hack) as run:
+    with Game(copy, hack, home) as run:
         run.load(saved)
         kept = run.kill()
         run.play(args.days)
 
-    logs = args.work / "logs"
+    print(f"The log is in {logs}")
     timeline = load_timeline(list_log_sources(logs)[0])
     told = timeline[timeline["event_type"] == "unit_death"]
     dead = [payload["unit_id"] for payload in told["payload"]]

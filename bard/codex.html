@@ -234,6 +234,17 @@ body:has(#world:not([hidden])) { overflow:hidden }
 #world.real #worldout { right:266px } body:has(#world:not([hidden])) #tip { z-index:30 }
 @media (max-width:800px) { #world.real #worldrail,#rockhint { display:none } #rockhands,#world.real #worldout { right:74px } #world.real #worldcard { right:76px; left:12px; bottom:12px; max-height:40vh } #rocktop { top:40px; left:20px; right:70px; max-width:none } #rockshow { gap:2px 12px } #rocktime { flex-wrap:wrap; gap:0 10px } #rockwhen { min-width:0 } }
 
+/* the rock opened into floors: a name beside each piece, and nothing else over them */
+#rockfloors { position:absolute; inset:0; margin:0; padding:0; list-style:none; pointer-events:none; opacity:0; visibility:hidden; transition:opacity .35s, visibility .35s } #world.stairs #rockfloors { opacity:1; visibility:visible; transition-delay:.45s }
+#rockfloors li { position:absolute; left:0; top:0; width:264px } #rockfloors button { pointer-events:auto; display:block; width:100%; padding:2px 12px 2px 0; text-align:right; line-height:1.35; border-right:2px solid var(--c,var(--dim)); text-shadow:0 0 6px #000,0 0 2px #000 }
+#rockfloors .life { --c:var(--gold) } #rockfloors .death { --c:var(--death) } #rockfloors .grave { --c:var(--grave) } #rockfloors .beast { --c:var(--beast) }
+#rockfloors b { display:block; font-weight:400; color:var(--lit) } #rockfloors small { display:block; font-size:12px; color:var(--ink); white-space:nowrap } #rockfloors .on button { background:linear-gradient(90deg,transparent,rgba(220,166,56,.18)) } #rockfloors .on b { color:var(--gold) }
+#rockopen { position:absolute; left:calc(50% - 125px); transform:translateX(-50%); bottom:46px; padding:9px 22px; background:var(--gold); color:#1a1206; font-weight:600 } #rockopen:hover { background:#f0bd52 } #rockopen[hidden], #world:not(.real) :is(#rockopen,#rockfloors) { display:none }
+#rockover.pick { cursor:pointer } #world :is(#worldruler,#worldrail,#rockhands) { transition:opacity .35s, visibility .35s } #world.stairs :is(#worldruler,#worldrail,#rockhands) { opacity:0; visibility:hidden }
+#world.real.stairs #worldout { right:18px } #world.real.stairs #worldcard { max-width:320px } #world.stairs #rockhint { left:auto; right:18px; transform:none } #worldcard .aside { color:var(--dim); font-size:12px }
+@media (max-width:1240px) { #world.real.stairs #worldcard { left:12px; bottom:12px; width:250px; max-height:none; padding:12px 14px } }
+@media (max-width:800px) { #world.real.stairs #worldcard { width:auto; right:12px; max-height:170px } #rockfloors li { width:150px } #rockfloors b { font-size:12px } #rockfloors small { display:none } #rockopen { left:calc(50% - 32px); bottom:calc(40vh + 24px) } }
+
 /* the threshold: the land flown over, the name, a torch; then the gate */
 #threshold { position:fixed; inset:0; z-index:30; background:var(--black); cursor:pointer; overflow:hidden; transition:opacity .7s ease }
 body:has(#threshold:not([hidden])) { overflow:hidden }
@@ -314,12 +325,14 @@ body:has(#threshold:not([hidden])) { overflow:hidden }
   <canvas id="worldsheet" role="img" aria-label="The fort as a mountain cut open. The card says what is in the hall that is lit."></canvas>
   <div id="worldlight" aria-hidden="true"></div>
   <canvas id="rockgl" aria-hidden="true"></canvas>
-  <canvas id="rockover" tabindex="0" role="img" aria-label="The fort's own rock. X cuts it open. Arrows up and down go from hall to hall, left and right turn it, shift and an arrow pans, plus and minus zoom."></canvas>
+  <canvas id="rockover" tabindex="0" role="img" aria-label="The fort's own rock. X opens it into floors: up and down choose one, Enter goes inside, Escape goes back. Arrows up and down go from hall to hall, left and right turn it, shift and an arrow pans, plus and minus zoom."></canvas>
   <p id="worldlevel" aria-hidden="true"></p>
   <div id="rocktop"><div id="rockshow" role="group" aria-label="What is marked"></div>
     <div id="rocktime"><button class="link" id="rockplay">Play</button><input id="rockuntil" type="range" min="0" aria-label="Show what happened up to this season"><span id="rockwhen"></span><button class="link" id="rockall" hidden>All seasons</button><span id="rockscan"></span></div></div>
   <p id="worldhint">scroll, or ↑ ↓, to travel · Esc for the pages</p>
-  <p id="rockhint">drag to turn · shift + drag to pan · wheel to zoom<span id="rocksaw"> · x cuts it open</span> · 1 3 7 saw here · ↑ ↓ halls · [ ] levels</p>
+  <ol id="rockfloors" aria-label="The floors, from the top down"></ol>
+  <button id="rockopen" hidden>Open the floors</button>
+  <p id="rockhint"></p>
   <div id="rockhands"><canvas id="rockball" title="Drag to turn. A letter saws the fort from that side."></canvas>
     <button id="rockpan" title="Drag to pan (or shift + drag, or the right button)" aria-label="Pan: drag, or use the arrows">✥</button><button id="rockzoom" title="Drag to zoom (or the wheel)" aria-label="Zoom: drag up or down">↕</button></div>
   <canvas id="worldruler" aria-hidden="true"></canvas>
@@ -440,7 +453,7 @@ function linked(text, but) { const box = document.createDocumentFragment(); let 
 const SOLID = { grave:n => ({ name:D.graves[n].name, build:() => carve(D.graves[n], 44), says:[D.graves[n].name.split(/ ["`]|, /)[0], 'the stone'] }), work:n => ({ name:D.works[n].name, build:() => mount(D.works[n], false), says:[D.works[n].title, D.works[n].noun.toLowerCase() || 'work'] }), beast:n => ({ name:D.beasts[n].name, build:() => pedestal(D.beasts[n], false), says:[D.beasts[n].title, D.beasts[n].species] }) };
 function named(texts) { const seen = new Map(); for (const t of texts) for (const [m] of t.matchAll(NAMED)) for (const to of NAMES.get(m)) if (SOLID[to.kind]) seen.set(to.kind + to.n, { ...SOLID[to.kind](to.n), go:() => FOLLOW[to.kind](to.n) }); return [...seen.values()]; }
 function display(box, texts, most = 10) { const things = named(texts).slice(0, most); if (!things.length) return; const yard = make('div', 'yard'); box.append(make('h3', 'rule', 'Named here'), yard); shelf(yard, things, () => null, t => t.build(), t => t.says, t => t.go()); for (const b of yard.children) b.removeAttribute('aria-pressed'); }
-const inLife = l => [l.family, ...l.beats.map(b => b[1])], inSeason = n => [...n.paragraphs, n.aside];
+const inLife = l => [l.family, ...l.beats.map(b => b[1])], inSeason = n => [...n.paragraphs, ...n.aside];
 // Where the notes name a thing: its own life, the seasons, the lives of others.
 function refs(kind, n, q) { const own = [...NAMES].filter(([, to]) => to.some(t => t.kind === kind && t.n === n)).map(([name]) => name), says = t => [...t.matchAll(NAMED)].some(([m]) => own.includes(m));
   const life = D.lives.findIndex(l => own.includes(l.who)), out = life < 0 ? [] : [['the life of ' + D.lives[life].who, 'l' + life]];
@@ -475,7 +488,7 @@ function season(box, n) { const k = D.notes.indexOf(n), links = make('div', 'lin
   heading(box, n.season, raised(titled(n)), detail ? n.tally : n.gist);
   if (detail) { if (!events(box, n, '')) box.append(make('p', 'aside', 'Nothing of the kinds ticked above happened in this season.')); }
   else { for (const t of n.paragraphs) { const p = make('p', 'prose'); p.append(linked(t)); box.append(p); } for (const i of n.lives) box.append(lived(D.lives[i], i));
-    if (n.aside) { if (n.paragraphs.length) box.append(make('h3', 'rule', 'Also this season')); const p = make('p', 'prose rest'); p.append(linked(n.aside)); box.append(p); }
+    if (n.aside.length) { if (n.paragraphs.length) box.append(make('h3', 'rule', 'Also this season')); for (const t of n.aside) { const p = make('p', 'prose rest'); p.append(linked(t)); box.append(p); } }
     if (n.undone) box.append(make('p', 'aside', 'Some of this was undone by a later reload; the list of every event marks which.'));
     display(box, [...n.lives.flatMap(i => [D.lives[i].who, ...inLife(D.lives[i])]), ...inSeason(n)]);
     const others = D.lives.map((l, i) => [l, i]).filter(([l, i]) => !n.lives.includes(i) && l.beats.some(b => b[0] === titled(n)));
@@ -1365,7 +1378,8 @@ function massif() {
 /* ---------- the rock ----------
    Phase 44c. The fort as it stands in the save, one voxel a tile, for a fort
    scanned by logger 19. A fragment shader walks each ray through the tiles, so
-   there is no mesh to build and any cut costs the same. Three saws: `top` lifts
+   there is no mesh to build and any cut costs the same. Opened, the block parts
+   into floors that stand like a stair, and one of them is gone into. Three saws: `top` lifts
    the roof off, `front` and `east` take away what is nearer than a plane.
    Letters are only ever things (a bed is a Θ), never shade, and what happened
    is laid over the rock on a second canvas.
@@ -1412,7 +1426,7 @@ async function hew(rock, told) {
   const tile = (x, y, z) => x < 0 || y < 0 || z < 0 || x >= NX || y >= NY || z >= NZ ? 0 : V[x + NX * (y + NY * z)];
 
   /* ----- the drawing ----- */
-  const canvas = $('rockgl'), over = $('rockover'), ink = over.getContext('2d'); let gl, where;
+  const MOST = 9, canvas = $('rockgl'), over = $('rockover'), ink = over.getContext('2d'); let gl, where;
   const VERTEX = `#version 300 es
 void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;gl_Position=vec4(p,0.,1.);}`;
   // Every constant is written as a float: one integer among them and the driver
@@ -1420,21 +1434,22 @@ void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;gl_Position=vec4(p,0
   const FRAGMENT = `#version 300 es
 precision highp float;precision highp int;precision highp usampler3D;precision highp sampler3D;precision highp usampler2D;
 uniform usampler3D V,K;uniform sampler3D L;uniform usampler2D H;uniform sampler2D S,A,T;
-uniform vec2 res,off;uniform vec3 at,rt,up,dir;uniform float unit,topz,front,east;out vec4 o;
+uniform vec2 res,off;uniform vec3 at,rt,up,dir;uniform float unit,east,shaft;uniform int many;
+uniform vec4 P[${MOST}],Q[${MOST}];uniform float W[${MOST}]; // P: lowest level, highest, slid by, stands at. Q: fold, front, lit, parted. W: gone
+out vec4 o;
 const vec3 N=vec3(${NX}.,${NY}.,${NZ}.);const float KINDS=${max(1, rock.buildings.length)}.;
 float rnd(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
 float vn(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(rnd(i),rnd(i+vec3(1.,0.,0.)),f.x),mix(rnd(i+vec3(0.,1.,0.)),rnd(i+vec3(1.,1.,0.)),f.x),f.y),mix(mix(rnd(i+vec3(0.,0.,1.)),rnd(i+vec3(1.,0.,1.)),f.x),mix(rnd(i+vec3(0.,1.,1.)),rnd(i+vec3(1.,1.,1.)),f.x),f.y),f.z);}
 uint vx(ivec3 c){return any(lessThan(c,ivec3(0)))||any(greaterThanEqual(c,ivec3(N)))?0u:texelFetch(V,c,0).r;}
 bool rock(uint c){return c>0u&&c<7u||c==30u;}
+bool hit,slab;uint c;ivec3 ic;vec3 hn;float th;int k;
+// Rock beside a tile of a cut face; past the piece's own top and foot it counts as more of the same.
+bool more(ivec3 q){return q.z>=0&&q.z<int(N.z)&&(q.z<int(P[k].x)||q.z>=int(P[k].y))&&abs(hn.z)<.5||rock(vx(q));}
 bool box(vec3 ro,vec3 rd,vec3 a,vec3 b,out float t,out vec3 n){vec3 q=(a-ro)/rd,w=(b-ro)/rd,lo=min(q,w),hi=max(q,w);t=max(lo.x,max(lo.y,lo.z));float f=min(hi.x,min(hi.y,hi.z));if(t>f||f<0.)return false;n=t==lo.x?vec3(-sign(rd.x),0.,0.):t==lo.y?vec3(0.,-sign(rd.y),0.):vec3(0.,0.,-sign(rd.z));return true;}
 float sun(vec3 p){vec3 l=normalize(vec3(-.55,.5,.75));for(int i=1;i<26;i++){vec3 q=p+l*float(i)*1.1;if(q.x<0.||q.y<0.||q.x>=N.x||q.y>=N.y)break;if(q.z<float(texelFetch(H,ivec2(q.xy),0).r))return 0.;}return 1.;}
-void main(){
- vec2 uv=(gl_FragCoord.xy-res*.5+off)*unit;vec3 rd=dir+vec3(1e-5,2e-5,3e-5),ro=at+rt*uv.x+up*uv.y-dir*900.;
- vec3 lim=vec3(min(east,N.x),min(front,N.y),min(topz,N.z));float te;vec3 n;
- vec3 bg=mix(vec3(.036,.036,.045),vec3(.06,.055,.075),gl_FragCoord.y/res.y);
- if(!box(ro,rd,vec3(0.),lim,te,n)){o=vec4(bg,1.);return;}
- float t=max(te,0.);bool hit=false;uint c=0u;ivec3 ic;vec3 hn=n;float th=t;bool slab=false;
- for(int i=0;i<900;i++){vec3 p=ro+rd*(t+2e-3);if(any(lessThan(p,vec3(0.)))||any(greaterThanEqual(p,lim)))break;ic=ivec3(p);
+void march(vec3 ro,vec3 rd,vec3 low,vec3 lim,float te,vec3 n){
+ float t=max(te,0.);hit=false;slab=false;c=0u;hn=n;th=t;
+ for(int i=0;i<900;i++){vec3 p=ro+rd*(t+2e-3);if(any(lessThan(p,low))||any(greaterThanEqual(p,lim)))break;ic=ivec3(p);
   float s=texelFetch(K,ic>>3,0).r==0u?8.:1.;vec3 cell=floor(p/s)*s;
   if(s==1.){c=vx(ic);if(c>0u){vec3 a=cell,b=cell+1.;
    if(c<7u||c==30u||c==31u){hit=true;th=t;break;}
@@ -1445,35 +1460,53 @@ void main(){
    if(F){hit=true;slab=true;th=max(tf,te);hn=tf<te?n:nf;break;}
   }}
   vec3 q=(cell+step(vec3(0.),rd)*s-ro)/rd;float tn=min(q.x,min(q.y,q.z));hn=tn==q.x?vec3(-sign(rd.x),0.,0.):tn==q.y?vec3(0.,-sign(rd.y),0.):vec3(0.,0.,-sign(rd.z));t=max(tn,t+1e-4);}
+}
+void main(){
+ vec2 uv=(gl_FragCoord.xy-res*.5+off)*unit;vec3 RD=dir+vec3(1e-5,2e-5,3e-5),RO=at+rt*uv.x+up*uv.y-dir*900.;
+ vec3 bg=mix(vec3(.036,.036,.045),vec3(.06,.055,.075),gl_FragCoord.y/res.y);
+ // The pieces never overlap, so the box a ray enters first is the one in front.
+ float T0[${MOST}];vec3 N0[${MOST}];for(int i=0;i<${MOST};i++)T0[i]=1e9;
+ for(int i=0;i<many;i++){if(W[i]>.5)continue;vec3 ro=vec3(RO.x,RO.y-P[i].z,(RO.z-P[i].w)/Q[i].x+P[i].x),rd=vec3(RD.xy,RD.z/Q[i].x);float t;vec3 n;if(box(ro,rd,vec3(0.,0.,P[i].x),vec3(min(east,N.x),Q[i].y,P[i].y),t,n)){T0[i]=t;N0[i]=n;}}
+ k=-1;vec3 ro,rd;float te;vec3 lim;hit=false;
+ for(int j=0;j<many;j++){int b=-1;float t=1e8;for(int i=0;i<many;i++)if(T0[i]<t){t=T0[i];b=i;}if(b<0)break;T0[b]=1e9;
+  ro=vec3(RO.x,RO.y-P[b].z,(RO.z-P[b].w)/Q[b].x+P[b].x);rd=vec3(RD.xy,RD.z/Q[b].x);te=t;lim=vec3(min(east,N.x),Q[b].y,P[b].y);march(ro,rd,vec3(0.,0.,P[b].x),lim,t,N0[b]);if(hit){k=b;break;}}
  if(!hit){o=vec4(bg,1.);return;}
- vec3 p=ro+rd*th;bool cut=abs(th-te)<4e-3&&(hn.z>.5?topz<N.z:abs(hn.z)<.5); // the edge of the map is a cut as well
- vec4 k=texelFetch(T,ivec2(slab&&c>=20u?(c>=50u?11:c==32u?14:10):int(c),0),0);vec3 col=k.rgb,str=texelFetch(S,ivec2(ic.z,0),0).rgb;
+ float topz=P[k].y,apart=min(1.,Q[k].w);bool parted=apart>.004,lifted=topz<N.z&&(parted||many==1);
+ vec3 p=ro+rd*th;bool cut=abs(th-te)<4e-3&&(hn.z>.5?lifted:abs(hn.z)<.5); // the edge of the map is a cut as well
+ vec4 kk=texelFetch(T,ivec2(slab&&c>=20u?(c>=50u?11:c==32u?14:10):int(c),0),0);vec3 col=kk.rgb,str=texelFetch(S,ivec2(ic.z,0),0).rgb;
  float r=rnd(vec3(ic));vec3 fr=p-vec3(ic);
  if(c==1u||c==2u||(c==10u||c==20u||c==21u))col=mix(col,str,.55);
  col*=.86+.28*r;
- // Daylight on a wall is asked of the tile it faces, or every cliff is a cellar.
  bool wall=abs(hn.z)<.5;ivec2 by=clamp(ic.xy+(wall?ivec2(hn.xy):ivec2(0)),ivec2(0),ivec2(N.xy)-1);float outside=p.z+hn.z*.1>=float(texelFetch(H,by,0).r)-(wall?.01:1.01)?1.:0.;
  vec4 l=textureLod(L,(p+hn*.6)/N,0.);float open=textureLod(L,(p+hn*1.1)/N,0.).b;
  float face=hn.z>.5?1.:hn.y>.5?.72:.52;
  vec3 lit;
- if(cut&&rock(c)){ // the sawn rock itself: quiet, so what is hollow reads first
+ if(cut&&rock(c)){
   bool plan=hn.z>.5;vec3 e1=abs(hn.x)>.5?vec3(0.,1.,0.):vec3(1.,0.,0.),e2=plan?vec3(0.,1.,0.):vec3(0.,0.,1.);vec2 f=plan?fr.xy:abs(hn.x)>.5?fr.yz:fr.xz;
-  float w=c==1u?(plan?.12:.3):c==3u?.36:.24;col*=w;if(!plan)col*=.72+.5*vn(vec3((p.x+p.y)*.035,3.,p.z*.42+vn(vec3((p.x+p.y)*.03,1.,1.))*3.));if(c==1u)col*=.8+.35*step(.93,r)*step(.35,f.x)*step(f.x,.65)*step(.35,f.y)*step(f.y,.65)*3.;
+  float w=c==1u?(plan?mix(.12,.17,apart):.3):c==3u?.36:.24;col*=w;if(!plan)col*=.72+.5*vn(vec3((p.x+p.y)*.035,3.,p.z*.42+vn(vec3((p.x+p.y)*.03,1.,1.))*3.));if(c==1u)col*=.8+.35*step(.93,r)*step(.35,f.x)*step(f.x,.65)*step(.35,f.y)*step(f.y,.65)*3.;
+  if(!plan&&hn.y<.5)col*=1.-.3*apart;
   float d=9.;ivec3 i1=ivec3(e1),i2=ivec3(e2);
-  if(!rock(vx(ic-i1)))d=min(d,f.x);if(!rock(vx(ic+i1)))d=min(d,1.-f.x);if(!rock(vx(ic-i2)))d=min(d,f.y);if(!rock(vx(ic+i2)))d=min(d,1.-f.y);
-  if(!rock(vx(ic-i1-i2)))d=min(d,max(f.x,f.y));if(!rock(vx(ic+i1+i2)))d=min(d,1.-min(f.x,f.y));if(!rock(vx(ic+i1-i2)))d=min(d,max(1.-f.x,f.y));if(!rock(vx(ic-i1+i2)))d=min(d,max(f.x,1.-f.y));
-  if(d<max(.22,1.3*unit))col=mix(str,vec3(.9,.84,.72),.55)*.8;lit=vec3(1.);
+  if(!more(ic-i1))d=min(d,f.x);if(!more(ic+i1))d=min(d,1.-f.x);if(!more(ic-i2))d=min(d,f.y);if(!more(ic+i2))d=min(d,1.-f.y);
+  if(!more(ic-i1-i2))d=min(d,max(f.x,f.y));if(!more(ic+i1+i2))d=min(d,1.-min(f.x,f.y));if(!more(ic+i1-i2))d=min(d,max(1.-f.x,f.y));if(!more(ic-i1+i2))d=min(d,max(f.x,1.-f.y));
+  if(d<max(.22,1.3*unit))col=mix(str,vec3(.9,.84,.72),.55)*(unit>.3?.8-.3*apart:.8);lit=vec3(1.);
  }else if(outside>.5){float s=max(0.,dot(hn,normalize(vec3(-.55,.5,.75))));lit=vec3(.34,.38,.5)*(.5+.5*open)+vec3(.95,.85,.68)*s*sun(p+hn*.05);}
- else{lit=vec3(.17,.18,.25)*face*(.25+.75*open)+vec3(1.25,.82,.42)*pow(l.r,1.3)*face*(.45+.55*open)+vec3(1.5,.42,.1)*pow(l.g,1.5)*face;}
+ else{lit=vec3(.17,.18,.25)*face*(.25+.75*open)+vec3(1.25,.82,.42)*pow(l.r,1.3)*face*(.45+.55*open)+vec3(1.5,.42,.1)*pow(l.g,1.5)*face;
+  // From far off, what is dug has to read against what is not, and a shaft holds no torch.
+  lit+=vec3(.2,.19,.18)*face*max(4.*shaft,apart*(Q[k].y<N.y?4.:unit>.12?1.:0.));}
  col*=lit;
  if(c==41u&&!slab){float w=rnd(floor(vec3(p.xy*2.,float(ic.z))));vec3 q=vec3(p.xy,float(ic.z))*vec3(.22,.22,.13);float m=.6*vn(q)+.4*vn(q*2.7+9.);m=smoothstep(.3,.75,m);col=mix(vec3(.42,.07,.03),vec3(.98,.38,.07),m*m*.8+.2*w);col=mix(col,vec3(1.,.78,.3),step(.965,w)*m);}
- if(!slab&&hn.z>.5&&c>=50u&&unit<.143){float a=textureLod(A,vec2((float(c-50u)+fr.x)/KINDS,fr.y),0.).r;col=mix(col*.5,k.rgb*(.75+lit*.4),a);}
- if(topz<N.z)col*=1.-.72*clamp((topz-1.-p.z)/60.,0.,1.);
+ if(!slab&&hn.z>.5&&c>=50u&&unit<.143){float a=textureLod(A,vec2((float(c-50u)+fr.x)/KINDS,fr.y),0.).r;col=mix(col*.5,kk.rgb*(.75+lit*.4),a);}
+ if(lifted)col*=1.-.72*clamp((topz-1.-p.z)/60.,0.,1.);
+ // The piece above throws its shadow on this one.
+ if(parted&&k>0&&W[k-1]<.5&&hn.z>-.5){float y=p.y+P[k].z-P[k-1].z,z=(p.z-P[k].x)*Q[k].x+P[k].w,gap=max(0.,P[k-1].w-z),in_=min(min(p.x,N.x-p.x)+10.,min(y,Q[k-1].y-y));col*=1.-.7*apart*smoothstep(-4.-gap*.3,8.+gap*.3,in_)*exp(-gap/130.);}
+ col*=mix(1.,mix(.62,1.18,Q[k].z),clamp(Q[k].w,0.,1.));
+ if(parted&&abs(th-te)<4e-3&&unit>.12){float d=hn.z>.5?min(min(p.x,N.x-p.x),min(p.y,Q[k].y-p.y)):min((P[k].y-p.z)*Q[k].x,(p.z-P[k].x)*Q[k].x);
+  float w=1.-smoothstep(1.1*unit,2.2*unit,d);col=mix(col,mix(vec3(.3,.28,.27),vec3(.95,.7,.24),Q[k].z*step(.5,Q[k].z)),w*(.35+.65*Q[k].z)*min(1.,Q[k].w));}
  o=vec4(pow(col,vec3(.86)),1.);}`;
   function build() { gl = canvas.getContext('webgl2', { antialias:false, alpha:false }); if (!gl) throw Error('no WebGL 2');
     const compiled = (kind, text) => { const s = gl.createShader(kind); gl.shaderSource(s, text); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)); return s; }, program = gl.createProgram();
     gl.attachShader(program, compiled(gl.VERTEX_SHADER, VERTEX)); gl.attachShader(program, compiled(gl.FRAGMENT_SHADER, FRAGMENT)); gl.linkProgram(program); if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program)); gl.useProgram(program);
-    where = Object.fromEntries(['res','off','at','rt','up','dir','unit','topz','front','east'].map(n => [n, gl.getUniformLocation(program, n)])); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); let slot = 0;
+    where = Object.fromEntries(['res','off','at','rt','up','dir','unit','east','shaft','many','P','Q','W'].map(n => [n, gl.getUniformLocation(program, n)])); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); let slot = 0;
     const T2 = gl.TEXTURE_2D, T3 = gl.TEXTURE_3D, UB = gl.UNSIGNED_BYTE, texture = (name, kind, filter, put) => { gl.activeTexture(gl.TEXTURE0 + slot); gl.bindTexture(kind, gl.createTexture()); for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(kind, w, gl.CLAMP_TO_EDGE); gl.texParameteri(kind, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(kind, gl.TEXTURE_MAG_FILTER, filter); put(); gl.uniform1i(gl.getUniformLocation(program, name), slot++); };
     texture('V', T3, gl.NEAREST, () => gl.texImage3D(T3, 0, gl.R8UI, NX, NY, NZ, 0, gl.RED_INTEGER, UB, V)); texture('K', T3, gl.NEAREST, () => gl.texImage3D(T3, 0, gl.R8UI, ...G, 0, gl.RED_INTEGER, UB, K));
     texture('L', T3, gl.LINEAR, () => gl.texImage3D(T3, 0, gl.RGBA8, NX, NY, NZ, 0, gl.RGBA, UB, L)); texture('H', T2, gl.NEAREST, () => gl.texImage2D(T2, 0, gl.R8UI, NX, NY, 0, gl.RED_INTEGER, UB, roof));
@@ -1485,22 +1518,69 @@ void main(){
   /* ----- where the reader stands -----
      Turntable, no perspective, as Blender's numpad views. (x, y, z) is the tile
      in the middle of the view and `unit` the tiles one pixel covers. */
-  const RULER = () => innerWidth > 800 ? 250 : 64, middle = () => { const w = innerWidth - RULER(); return w / 2 + max(0, min(170, (w - 700) * .28)); }, all = () => { const w = innerWidth - RULER(), h = innerHeight; return max(NX * 1.3 / w, NZ * 1.24 / h); };
+  const RULER = () => innerWidth > 800 ? 250 : 64, small = () => innerWidth <= 800, middle = () => { const w = innerWidth - RULER(), of = cam?.room || 0, [l, , r] = room(); return (w / 2 + max(0, min(170, (w - 700) * .28))) * (1 - of) + (l + r) / 2 * of; }, all = () => { const w = innerWidth - RULER(), h = innerHeight; return max(NX * 1.3 / w, NZ * 1.24 / h); };
   let cam = null, scale = 1, moving = 0, sharpen = 0, asked = 0;
   const axes = (c = cam) => { const cy = cos(c.yaw), sy = sin(c.yaw), cp = cos(c.pitch), sp = sin(c.pitch); return { rt:[cy, sy, 0], dir:[sy * cp, -cy * cp, -sp], up:[sy * sp, -cy * sp, cp] }; };
   const block = () => max((NX * cos(.42) + NY * sin(.42)) * 1.08 / (innerWidth - RULER()), (NZ * cos(.42) + (NX * sin(.42) + NY * cos(.42)) * sin(.42)) / (innerHeight - 70)); // all of it in sight
-  const whole = open => ({ x:NX / 2, y:NY / 2, z:NZ * (open ? .47 : .5), yaw:.42, pitch:.42, unit:open ? all() : block(), top:NZ, front:open ? seam : NY, east:NX });
-  const onto = (x, y, z, span, deep = span) => ({ x, y, z, yaw:.16, pitch:.98, unit:max(span * 1.25 / (innerWidth - RULER()), deep * .95 / innerHeight), top:z + 1, front:NY, east:NX });
+  const whole = () => ({ x:NX / 2, y:NY / 2, z:NZ * .5, yaw:.42, pitch:.42, unit:block(), top:NZ, front:NY, east:NX, room:0, shaft:0 });
+  const onto = (x, y, z, span, deep = span) => ({ x, y, z, yaw:.16, pitch:.98, unit:max(span * 1.25 / (innerWidth - RULER()), deep * .95 / innerHeight), top:z + 1, front:NY, east:NX, room:0, shaft:0 });
   const fine = () => { const d = min(2, devicePixelRatio || 1); return min(d, Math.sqrt(5e6 / (innerWidth * innerHeight))); };
   function portray() { if (!cam || !gl || gl.isContextLost()) return; const w = max(1, round(innerWidth * scale)), h = max(1, round(innerHeight * scale)), b = axes(); if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } gl.viewport(0, 0, w, h);
     gl.uniform2f(where.res, w, h); gl.uniform2f(where.off, (innerWidth / 2 - middle()) * scale, 0); gl.uniform3f(where.at, cam.x, cam.y, cam.z); for (const n of ['rt', 'up', 'dir']) gl.uniform3f(where[n], ...b[n]);
-    gl.uniform1f(where.unit, cam.unit / scale); gl.uniform1f(where.topz, cam.top); gl.uniform1f(where.front, cam.front); gl.uniform1f(where.east, cam.east); gl.drawArrays(gl.TRIANGLES, 0, 3); signs(b); ball(b); told.drawn(cam); }
+    const p = standing(); gl.uniform1f(where.unit, cam.unit / scale); gl.uniform1f(where.east, cam.east); gl.uniform1f(where.shaft, cam.shaft); gl.uniform1i(where.many, p.length);
+    gl.uniform4fv(where.P, p.flatMap(p => [p.lo, p.hi, p.slid + p.out, p.stands])); gl.uniform4fv(where.Q, p.flatMap(p => [p.fold, p.front, p.lit, p.parted])); gl.uniform1fv(where.W, p.map(p => p.gone)); gl.drawArrays(gl.TRIANGLES, 0, 3); signs(b); ball(b); told.drawn(cam); }
   // Half as sharp while it moves, one picture a frame however many events come.
   const redraw = () => { cancelAnimationFrame(asked); asked = requestAnimationFrame(() => { scale = .5; portray(); }); clearTimeout(sharpen); sharpen = setTimeout(() => { scale = fine(); portray(); }, 140); };
+  /* ----- the floors -----
+     The rock parts at the top of every hall, so taking off what stands above a
+     piece shows its floor; together the pieces are the whole block. Each is a
+     box of its own that can be moved, and folded thinner where it is mostly
+     undug. `stood` holds where they are while they are apart, or on their way.
+     Inside a floor there is one block again, cut at that floor, which is the
+     view a hall has always had: levels, saws and hands know nothing of pieces. */
+  const floors = told.halls.map((h, i, all) => ({ ...h, lo:all[i + 1] ? all[i + 1].high + 1 : 0, hi:h.high + 1, most:h.stair ? 40 : 14 }));
+  if (floors.length && V.subarray(floors[0].hi * LAY).some(c => c)) floors.unshift({ peak:true, station:0, lo:floors[0].hi, hi:NZ, most:60 });
+  for (const f of floors) f.fold = min(1, f.most / (f.hi - f.lo));
+  const STAIR = { step:62, gap:18, pull:64, yaw:.66, pitch:.5 }, holds = z => floors.findIndex(f => z >= f.lo && z < f.hi);
+  let stood = null, stairs = false, chosen = -1, drift = null, flowing = 0;
+  const PIECE = { lo:0, hi:NZ, slid:0, out:0, stands:0, fold:1, front:NY, lit:.5, parted:0, gone:0 }, standing = () => stood || [{ ...PIECE, hi:cam.top, front:cam.front }];
+  const shut = () => floors.map(f => ({ ...PIECE, lo:f.lo, hi:f.hi, stands:f.lo }));
+  const apart_ = sel => { const up = []; let z = 0; for (let i = floors.length - 1; i >= 0; i--) { up[i] = z; z += (floors[i].hi - floors[i].lo) * floors[i].fold + STAIR.gap; }
+    return floors.map((f, i) => ({ ...PIECE, lo:f.lo, hi:f.hi, slid:i * STAIR.step, out:i === sel ? STAIR.pull : 0, stands:up[i], fold:f.fold, front:f.stair ? f.stair[1] + 1 : NY, lit:sel < 0 ? .55 : i === sel ? 1 : .3, parted:1 })); };
+  // The others gone up and down out of sight, and this one the block it will be seen as.
+  const inside = (i, to) => floors.map((f, j) => j === i ? { ...PIECE, hi:to.top, front:to.front, lit:.6, parted:.005 } : { ...PIECE, lo:f.lo, hi:f.hi, stands:f.lo + (j < i ? 420 : -420), fold:f.fold, lit:.2, parted:1, gone:1 });
+  // The part of the window the stair has to itself: left, top, right, foot.
+  const room = () => { const over = $('rocktop'), top = over.offsetTop + over.offsetHeight + 14; return small() ? [110, top, innerWidth - 12, innerHeight - 190] : [innerWidth * .1 + 160, top, innerWidth - 50, innerHeight - 44]; };
+  function framed() { const { yaw, pitch } = STAIR, b = axes({ yaw, pitch }), on = (a, v) => a[0] * v[0] + a[1] * v[1] + a[2] * v[2], pose = apart_(-1), us = [], vs = []; for (const p of pose) for (const x of [0, NX]) for (const y of [p.slid, p.slid + p.front]) for (const z of [p.stands, p.stands + (p.hi - p.lo) * p.fold]) { us.push(on(b.rt, [x, y, z])); vs.push(on(b.up, [x, y, z])); }
+    const [l, t, r, d] = room(), u0 = min(...us), u1 = max(...us), v0 = min(...vs), v1 = max(...vs), unit = max((u1 - u0) / (r - l), (v1 - v0) / (d - t)), u = (u0 + u1) / 2, v = (v0 + v1) / 2 + ((t + d) / 2 - innerHeight / 2) * unit, w = on(b.dir, [NX / 2, (pose.length - 1) * STAIR.step / 2 + NY / 2, 60]), at = i => b.rt[i] * u + b.up[i] * v + b.dir[i] * w;
+    return { x:at(0), y:at(1), z:at(2), yaw, pitch, unit, room:1, shaft:0, east:NX }; }
+  // Moves the pieces. Each number has its own [length, wait]; a hand that changes
+  // its mind half way starts from where they are.
+  function stir(to, timing, done, soft) { drift = { from:stood.map((p, i) => ({ ...p, gone:0 })), to, done, soft, began:performance.now(), timing:floors.map((_, i) => Object.fromEntries(Object.keys(PIECE).map(k => [k, timing(k, i)]))) }; if (still) return rush(); stood = drift.from.map(p => ({ ...p })); if (!flowing) flowing = requestAnimationFrame(flow); }
+  function rush() { if (!drift) return; const { to, done } = drift; stood = to; drift = null; done?.(); }
+  function flow(now) { flowing = 0; if (!drift) return; let going = false; const { from, to, timing, soft, began } = drift;
+    stood.forEach((p, i) => { for (const k in p) { const [long, wait] = timing[i][k], e = min(1, max(0, (now - began - wait) / max(1, long))); going ||= e < 1; p[k] = from[i][k] + (to[i][k] - from[i][k]) * (soft ? 1 - (1 - e) ** 3 : e < .5 ? 4 * e ** 3 : 1 - (-2 * e + 2) ** 3 / 2); } });
+    if (!going) rush(); if (!moving) { scale = drift ? .5 : fine(); portray(); } if (drift) flowing = requestAnimationFrame(flow); }
+  // One block again, at once: for whatever looks at a place without the stair.
+  const land = () => { rush(); stood = null; stairs = false; chosen = -1; };
+  function part(sel, long = 1) { if (floors.length < 2) return; rush(); const from = !stood, uncut = cam.top >= NZ && !cam.shaft;
+    if (from) { stood = uncut ? shut().map(p => ({ ...p, front:cam.front })) : inside(max(0, holds(cam.top < NZ ? round(cam.top) - 1 : floor(cam.z))), { top:cam.top, front:cam.front }); cam.top = NZ; cam.front = NY; }
+    stairs = true; chosen = sel; carry(framed(), long && (from && uncut ? 1700 : 900)); // from the whole: apart first, from the top down, and only then out
+    if (!long) { stood = apart_(sel); drift = null; portray(); } else stir(apart_(sel), from && uncut ? (k, i) => k === 'slid' || k === 'out' ? [900, 750 + i * 70] : k === 'parted' ? [60, 0] : k === 'lit' ? [500, 0] : k === 'gone' ? [1, 0] : [950, i * 40] : k => k === 'gone' ? [1, 0] : [900, 0]); }
+  function shutter() { rush(); if (!stood) return; stairs = false; chosen = -1; carry(whole(), 1300); stir(shut(), k => k === 'slid' || k === 'out' ? [800, 0] : k === 'parted' ? [100, 1300] : k === 'gone' ? [1, 0] : [800, 500], () => { stood = null; }); if (still) portray(); }
+  function goDown(i, to) { rush(); if (!stood) return; stairs = false; chosen = -1; sought = null; const { top, front, east, ...eye } = to; carry(eye, 1100); stir(inside(i, to), k => k === 'gone' ? [1, 850] : [1100, 0], () => { stood = null; Object.assign(cam, { top, front, east }); }); if (still) portray(); }
+  function choose(i) { if (!stairs || i === chosen || drift && !drift.soft) return; chosen = i; stir(apart_(i), () => [420, 0], null, true); if (still) portray(); told.chose(i); }
+  const peak = () => ({ ...whole(), z:floors[0].lo + 12, yaw:.3, pitch:.62, unit:max(NX * 1.32 / (innerWidth - RULER()), NY * 1.1 / (innerHeight - 90)) });
+  // The names hang beside their pieces by a line, where the piece rests: a name
+  // that followed its piece out would slide from under the pointer.
+  function names(b) { const list = $('rockfloors').children, wide = small() ? 150 : 264, tall = small() ? 26 : 44, ends = stood.map(p => { let best = null; for (const [x, y] of [[0, 0], [NX, 0], [0, p.front], [NX, p.front]]) { const z = p.stands + (p.hi - p.lo) * p.fold, s = spot(b, x, y + p.slid, z); if (!best || s[0] < best[0]) { best = s; best.tip = spot(b, x, y + p.slid + p.out, z); } } return best; }), y = ends.map(p => p[1]);
+    y[0] = max(y[0], room()[1] + tall / 2); for (let i = 1; i < y.length; i++) y[i] = max(y[i], y[i - 1] + tall); let lim = innerHeight - 30; for (let i = y.length - 1; i >= 0; i--) { y[i] = min(y[i], lim); lim = y[i] - tall; }
+    ends.forEach((p, i) => { const x = max(small() ? 4 : 12, p[0] - 34 - wide); list[i].style.transform = `translate(${x.toFixed(1)}px,${(y[i] - tall / 2).toFixed(1)}px)`; if (drift && !drift.soft) return; ink.globalAlpha = i === chosen ? 1 : .5; ink.strokeStyle = i === chosen ? C.gold : C.dim; ink.lineWidth = 1; ink.beginPath(); ink.moveTo(x + wide + 2, y[i]); ink.lineTo(p[0] - 10, y[i]); ink.lineTo(p[0], p[1]); ink.lineTo(...p.tip); ink.stroke(); ink.globalAlpha = 1; }); }
+
   const halt = () => { cancelAnimationFrame(moving); moving = 0; };
   function carry(to, long = 1300) { halt(); clearTimeout(sharpen); cancelAnimationFrame(asked); if (!cam || still || !long) { /* No length to divide by: 0 / 0 once lost the reader's place, and with it the picture. */ cam = { ...cam, ...to }; scale = fine(); portray(); return; } const from = { ...cam }, began = performance.now(), deep = abs((to.top ?? cam.top) - from.top);
     if ('yaw' in to) from.yaw += round((to.yaw - from.yaw) / (2 * PI)) * 2 * PI; // the short way round
-    const tick = now => { const k = min(1, max(0, now - began) / long), e = k < .5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2; for (const q in to) cam[q] = from[q] + (to[q] - from[q]) * e; if (k < 1) { cam.unit *= 1 + sin(PI * e) * min(.7, deep / 110); scale = .5; portray(); moving = requestAnimationFrame(tick); } else { moving = 0; scale = fine(); portray(); } }; moving = requestAnimationFrame(tick); }
+    const tick = now => { const k = min(1, max(0, now - began) / long), e = k < .5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2; for (const q in to) cam[q] = from[q] + (to[q] - from[q]) * e; if (k < 1) { cam.unit *= 1 + sin(PI * e) * min(.7, deep / 110); scale = .5; portray(); moving = requestAnimationFrame(tick); } else { moving = 0; scale = drift ? .5 : fine(); portray(); } }; moving = requestAnimationFrame(tick); }
 
   // With no perspective, sliding the middle along the line of sight changes
   // nothing on the screen. So it is slid onto the face of the cut before a turn:
@@ -1510,39 +1590,47 @@ void main(){
     // Nothing is cut: about the heart of the fort, or, from close by, about the ground in view.
     else { const seen = cam.unit < all() * .6 && pick(middle(), innerHeight / 2)?.at, to = seen || [NX / 2, NY / 2, NZ * .47], t = dir[0] * (to[0] - cam.x) + dir[1] * (to[1] - cam.y) + dir[2] * (to[2] - cam.z); cam.x += dir[0] * t; cam.y += dir[1] * t; cam.z += dir[2] * t; } }
   const hold = () => { alight(); cam.x = max(0, min(NX, cam.x)); cam.y = max(0, min(NY, cam.y)); cam.z = max(0, min(NZ, cam.z)); };
-  const turn = (dx, dy) => { halt(); alight(); cam.yaw += dx; cam.pitch = max(0, min(PI / 2, cam.pitch + dy)); redraw(); };
+  const turn = (dx, dy) => { halt(); if (!stood) alight(); cam.yaw += dx; cam.pitch = max(0, min(PI / 2, cam.pitch + dy)); redraw(); };
   const slip = (dx, dy) => { const { rt, up } = axes(); ['x', 'y', 'z'].forEach((q, i) => cam[q] -= (rt[i] * dx - up[i] * dy) * cam.unit); };
-  const pan = (dx, dy) => { halt(); slip(dx, dy); hold(); redraw(); };
+  const pan = (dx, dy) => { if (stood) return; halt(); slip(dx, dy); hold(); redraw(); };
   // What is under the pointer stays under it.
-  const zoom = (by, x = middle(), y = innerHeight / 2) => { halt(); const was = cam.unit; cam.unit = max(.012, min(all() * 1.6, was * by)); const k = 1 - was / cam.unit; slip((x - middle()) * k, (y - innerHeight / 2) * k); hold(); redraw(); };
+  const zoom = (by, x = middle(), y = innerHeight / 2) => { if (stood) return; halt(); const was = cam.unit; cam.unit = max(.012, min(all() * 1.6, was * by)); const k = 1 - was / cam.unit; slip((x - middle()) * k, (y - innerHeight / 2) * k); hold(); redraw(); };
   // Blender's 1, 3 and 7, but through the fort: each saws at the middle of the view.
-  function saw(which) { halt(); alight(); const p = cam, from = { x:p.x, y:p.y, z:p.z, unit:p.unit }, broad = p.unit > all() * .7;
+  function saw(which) { if (stood) return; halt(); alight(); const p = cam, from = { x:p.x, y:p.y, z:p.z, unit:p.unit }, broad = p.unit > all() * .7;
     if (which === 'front') carry({ ...from, yaw:0, pitch:0, top:NZ, east:NX, front:p.front < NY ? p.front : broad ? seam : max(1, min(NY, floor(p.y) + 1)) }, 700);
     if (which === 'side') carry({ ...from, yaw:-PI / 2, pitch:0, top:NZ, front:NY, east:p.east < NX ? p.east : max(1, min(NX, floor(p.x) + 1)) }, 700);
     if (which === 'top') carry({ ...from, yaw:0, pitch:PI / 2, front:NY, east:NX, top:p.top < NZ ? p.top : broad ? NZ : max(1, min(NZ, floor(p.z) + 1)) }, 700); }
   const stand = () => cam.top < NZ ? round(cam.top) - 1 : floor(cam.z);
-  function level(z) { halt(); sought = null; z = max(0, min(NZ - 1, z)); if (cam.top >= NZ) { const wide = cam.unit > all() * .7; cam = { ...onto(wide ? NX / 2 : cam.x, wide ? NY / 2 : cam.y, z, NX), ...(wide ? {} : { unit:cam.unit }) }; } cam.top = z + 1; cam.front = NY; cam.east = NX; cam.z = z; hold(); redraw(); told.level(z); }
+  function level(z) { halt(); land(); sought = null; z = max(0, min(NZ - 1, z)); if (cam.top >= NZ) { const wide = cam.unit > all() * .7; cam = { ...onto(wide ? NX / 2 : cam.x, wide ? NY / 2 : cam.y, z, NX), ...(wide ? {} : { unit:cam.unit }) }; } cam.top = z + 1; cam.front = NY; cam.east = NX; cam.z = z; hold(); redraw(); told.level(z); }
 
   /* ----- what happened here, laid over the rock ----- */
   const shownSigns = { dwarf:true, grave:true, beast:true, other:false, blows:false, training:false }, struck = P.blows.map(b => ({ at:b.slice(0, 3), q:b[3], drill:b[4] === 'training', n:b[5] })); let spots = [], sought = null;
   const spot = (b, x, y, z) => { const d = [x - cam.x, y - cam.y, z - cam.z], on = a => a[0] * d[0] + a[1] * d[1] + a[2] * d[2]; return [middle() + on(b.rt) / cam.unit, innerHeight / 2 - on(b.up) / cam.unit]; };
   function signs(b) { const d = devicePixelRatio || 1, w = round(innerWidth * d), h = round(innerHeight * d); if (over.width !== w || over.height !== h) { over.width = w; over.height = h; } ink.setTransform(d, 0, 0, d, 0, 0); ink.clearRect(0, 0, innerWidth, innerHeight); ink.textAlign = 'center'; ink.textBaseline = 'middle'; ink.lineJoin = 'round'; spots = [];
+    if (stairs) names(b); if (stood && (drift || moving || !stairs)) return; // on their way, the pieces alone
     // On a lifted level only what lies on it; in a section, what is at the saw or just behind it; the fort whole, all of it: on the face of the cut at its own depth, or where it lies, seen faintly through the rock.
     const plan = cam.top < NZ, broad = cam.unit > all() * .7, near = p => plan ? p[2] < cam.top && p[2] > cam.top - 3.5 : broad || (cam.front >= NY || p[1] < cam.front + 3 && p[1] >= cam.front - 14) && (cam.east >= NX || p[0] < cam.east + 3 && p[0] >= cam.east - 14);
-    const put = (kind, rows, glyph, say, many) => { if (!shownSigns[kind]) return; const heaps = new Map(), size = plan ? 20 : 16; for (const r of rows) { if (!near(r.at)) continue; const [x, y] = spot(b, r.at[0] + .5, broad && cam.front < NY ? cam.front : r.at[1] + .5, r.at[2] + .6), key = `${round(x / size)},${round(y / size)}`; if (!heaps.has(key)) heaps.set(key, { x, y, of:[] }); heaps.get(key).of.push(r); }
-      for (const { x, y, of } of heaps.values()) { const n = of.reduce((s, r) => s + (r.n || 1), 0), tall = min(26, 15 + Math.log2(n) * 3), write = (text, px, x, y, hue, edge) => { ink.font = `${edge > 4 ? 'bold ' : ''}${px}px ${face}`; ink.lineWidth = edge; ink.strokeStyle = '#0b0b0d'; ink.strokeText(text, x, y); ink.fillStyle = hue; ink.fillText(text, x, y); };
-        const [px, py, pz] = of[0].at; ink.globalAlpha = !plan && cam.front >= NY && cam.east >= NX && pz < roof[px + NX * py] - 1 ? .5 : 1; write(glyph, tall, x, y, SIGN[kind], 5); if (n > 1) write(n, 12, x + tall * .62, y - tall * .42, '#f4efe2', 4); ink.globalAlpha = 1; spots.push({ x, y, at:of[0].at, say:n === 1 ? say(of[0]) : many(n) }); } };
+    const shows = (i, [, y]) => !floors[i].stair || y <= stood[i].front + 2 && y >= stood[i].front - 14, perch = (i, [x, y, z]) => { const p = stood[i]; return spot(b, x + .5, min(y + .5, p.front) + p.slid + p.out, p.stands + (z + .6 - p.lo) * p.fold); };
+    const put = (kind, rows, glyph, say, many) => { if (!shownSigns[kind]) return; const heaps = new Map(), size = stood ? 26 : plan ? 20 : 16; for (const r of rows) { const i = stood ? holds(r.at[2]) : 0; if (stood ? i < 0 || !shows(i, r.at) : !near(r.at)) continue; const [x, y] = stood ? perch(i, r.at) : spot(b, r.at[0] + .5, broad && cam.front < NY ? cam.front : r.at[1] + .5, r.at[2] + .6), key = `${i},${round(x / size)},${round(y / size)}`;
+      // A sign on a piece that another hides from here is not drawn.
+      if (!heaps.has(key)) { const seen = stood && pick(x, y, .6); heaps.set(key, seen && seen.i !== i ? null : { x, y, i, of:[] }); } heaps.get(key)?.of.push(r); }
+      for (const { x, y, i, of } of [...heaps.values()].filter(Boolean)) { const n = of.reduce((s, r) => s + (r.n || 1), 0), tall = min(26, 15 + Math.log2(n) * 3), write = (text, px, x, y, hue, edge) => { ink.font = `${edge > 4 ? 'bold ' : ''}${px}px ${face}`; ink.lineWidth = edge; ink.strokeStyle = '#0b0b0d'; ink.strokeText(text, x, y); ink.fillStyle = hue; ink.fillText(text, x, y); };
+        const [px, py, pz] = of[0].at; ink.globalAlpha = stood ? chosen < 0 || chosen === i ? 1 : .45 : !plan && cam.front >= NY && cam.east >= NX && pz < roof[px + NX * py] - 1 ? .5 : 1; write(glyph, tall, x, y, SIGN[kind], 5); if (n > 1) write(n, 12, x + tall * .62, y - tall * .42, '#f4efe2', 4); ink.globalAlpha = 1; spots.push({ x, y, i, at:of[0].at, say:n === 1 ? say(of[0]) : many(n) }); } };
     const of = rows => rows.filter(r => within(r.q)), slain = d => `${d.killer ? ', slain by ' + d.killer : ''}${d.how === 'inferred' ? ' (place inferred)' : ''}`;
     put('training', of(struck.filter(s => s.drill)), '+', () => 'One blow struck in training', n => `${fmt(n)} blows struck in training`); put('blows', of(struck.filter(s => !s.drill)), '*', () => 'One blow struck here', n => `${fmt(n)} blows struck here`);
     put('other', of(P.deaths.filter(d => !d.dwarf)), '•', d => `${d.name} died, ${d.season} ${d.year}${slain(d)}`, n => `${n} others died here`);
     put('beast', of(P.creatures), '&', c => c.text, n => `${n} creatures met here`); put('grave', P.graves.filter(laid), '∩', g => `Here lies ${g.name}`, n => `${n} graves`);
     put('dwarf', of(P.deaths.filter(d => d.dwarf)), 'X', d => `${d.name} died, ${d.season} ${d.year}${slain(d)}`, n => `${n} dwarves died here`);
     // What the reader was sent to find stands between four corners.
-    if (sought && near(sought)) { const [x, y] = spot(b, sought[0] + .5, sought[1] + .5, sought[2] + .6), s = max(17, .8 / cam.unit); for (const [hue, wide] of [['#0b0b0d', 6], [C.lit, 2.5]]) { ink.strokeStyle = hue; ink.lineWidth = wide; ink.beginPath(); for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ink.moveTo(x + i * s, y + j * s * .45); ink.lineTo(x + i * s, y + j * s); ink.lineTo(x + i * s * .45, y + j * s); } ink.stroke(); } } }
-  // The first tile a line through the pointer meets, as the shader would.
-  function pick(mx, my) { const b = axes(), u = (mx - middle()) * cam.unit, v = (innerHeight / 2 - my) * cam.unit, p = [cam.x, cam.y, cam.z].map((q, i) => q + b.rt[i] * u + b.up[i] * v - b.dir[i] * 900), lim = [cam.east, cam.front, cam.top]; let a = 0, z = 1e9;
-    for (let i = 0; i < 3; i++) { const d = b.dir[i] || 1e-9, q = -p[i] / d, w = (lim[i] - p[i]) / d; a = max(a, min(q, w)); z = min(z, max(q, w)); }
-    for (let t = a + .01; t < z; t += .12) { const at = p.map((q, i) => floor(q + b.dir[i] * t)), c = tile(...at); if (c && !(c > 9 && c < 20 && (p[2] + b.dir[2] * t) % 1 > .2)) return { c, at }; } return null; }
+    if (sought && !stood && near(sought)) { const [x, y] = spot(b, sought[0] + .5, sought[1] + .5, sought[2] + .6), s = max(17, .8 / cam.unit); for (const [hue, wide] of [['#0b0b0d', 6], [C.lit, 2.5]]) { ink.strokeStyle = hue; ink.lineWidth = wide; ink.beginPath(); for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ink.moveTo(x + i * s, y + j * s * .45); ink.lineTo(x + i * s, y + j * s); ink.lineTo(x + i * s * .45, y + j * s); } ink.stroke(); } } }
+  // The first tile a line through the pointer meets, as the shader would, and the piece it is in.
+  function pick(mx, my, by = .12, pose = standing()) { const b = axes(), u = (mx - middle()) * cam.unit, v = (innerHeight / 2 - my) * cam.unit, o = [cam.x, cam.y, cam.z].map((q, i) => q + b.rt[i] * u + b.up[i] * v - b.dir[i] * 900), met = [];
+    pose.forEach((p, i) => { if (p.gone > .5) return; const from = [o[0], o[1] - p.slid - p.out, (o[2] - p.stands) / p.fold + p.lo], dir = [b.dir[0], b.dir[1], b.dir[2] / p.fold], low = [0, 0, p.lo], lim = [cam.east, p.front, p.hi]; let a = 0, z = 1e9;
+      for (let j = 0; j < 3; j++) { const d = dir[j] || 1e-9, q = (low[j] - from[j]) / d, w = (lim[j] - from[j]) / d; a = max(a, min(q, w)); z = min(z, max(q, w)); } if (a < z) met.push({ i, a, z, from, dir, by:by * min(1, p.fold * 2) }); });
+    for (const m of met.sort((p, q) => p.a - q.a)) for (let t = m.a + .01; t < m.z; t += m.by) { const p = m.from.map((q, j) => q + m.dir[j] * t), at = p.map(floor), c = tile(...at); if (c && !(c > 9 && c < 20 && p[2] % 1 > .2)) return { c, at, i:m.i }; } return null; }
+  // The piece that is out stays out while the pointer is on it. Otherwise it is asked
+  // where the pieces rest, or one would slide from under the hand and back again.
+  const pointed = e => { const now = pick(e.clientX, e.clientY, .7); return now && now.i === chosen ? chosen : pick(e.clientX, e.clientY, .7, apart_(-1))?.i ?? now?.i ?? -1; };
 
   /* ----- the ball in the corner ----- */
   const globe = $('rockball'), arms = [['N', [0, -1, 0], 'front', '#6fae5a'], ['S', [0, 1, 0], 'front', '#6fae5a'], ['E', [1, 0, 0], 'side', '#d8604c'], ['W', [-1, 0, 0], 'side', '#d8604c'], ['', [0, 0, 1], 'top', '#6a9be0'], ['', [0, 0, -1], null, '#6a9be0']]; let knobs = [];
@@ -1556,26 +1644,32 @@ void main(){
   const act = (kind, dx, dy, x, y) => kind === 'pan' ? pan(dx, dy) : kind === 'zoom' ? zoom(Math.exp(dy * .008), x, y) : turn(dx * .007, dy * .007);
   drags(globe, 'turn', e => { const k = [...knobs].reverse().find(k => k.view && hypot(k.x - e.offsetX, k.y - e.offsetY) < 11); if (k) saw(k.view); }); drags($('rockpan'), 'pan'); drags($('rockzoom'), 'zoom');
   $('rockpan').onkeydown = e => { const k = { ArrowLeft:[40, 0], ArrowRight:[-40, 0], ArrowUp:[0, 40], ArrowDown:[0, -40] }[e.key]; if (k) { e.preventDefault(); e.stopPropagation(); pan(...k); } };
-  const down = new Map(), apart = () => { const [a, b] = [...down.values()]; return b ? max(20, hypot(a[0] - b[0], a[1] - b[1])) : 0; }; let doing = null, from = null, pinch = 0;
+  const down = new Map(), apart = () => { const [a, b] = [...down.values()]; return b ? max(20, hypot(a[0] - b[0], a[1] - b[1])) : 0; }; let doing = null, from = null, pinch = 0, far = 0, rolled = 0, rolling = 0;
   over.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); }); // or the browser starts its own scrolling
   over.oncontextmenu = e => e.preventDefault();
-  over.onpointerdown = e => { down.set(e.pointerId, [e.clientX, e.clientY]); over.setPointerCapture(e.pointerId); over.focus({ preventScroll:true }); halt(); tip(); from = [e.clientX, e.clientY]; doing = e.shiftKey || e.button === 2 ? 'pan' : e.ctrlKey || e.metaKey ? 'zoom' : 'turn'; pinch = apart(); over.className = doing; };
-  over.onpointermove = e => { if (!down.size) return hover(e); if (!down.has(e.pointerId)) return; const was = down.get(e.pointerId), dx = e.clientX - was[0], dy = e.clientY - was[1]; down.set(e.pointerId, [e.clientX, e.clientY]);
+  over.onpointerdown = e => { down.set(e.pointerId, [e.clientX, e.clientY]); over.setPointerCapture(e.pointerId); over.focus({ preventScroll:true }); halt(); tip(); from = [e.clientX, e.clientY]; far = 0; doing = stood ? 'turn' : e.shiftKey || e.button === 2 ? 'pan' : e.ctrlKey || e.metaKey ? 'zoom' : 'turn'; pinch = apart(); over.className = doing; };
+  over.onpointermove = e => { if (!down.size) return hover(e); if (!down.has(e.pointerId)) return; const was = down.get(e.pointerId), dx = e.clientX - was[0], dy = e.clientY - was[1]; down.set(e.pointerId, [e.clientX, e.clientY]); far += hypot(dx, dy); if (far < 4) return;
     if (down.size > 1) { const [a, b] = [...down.values()], wide = apart(); pan(dx / 2, dy / 2); zoom(pinch / wide, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); pinch = wide; } else if (dx || dy) act(doing, dx, dy, ...from); };
-  const up = e => { down.delete(e.pointerId); pinch = apart(); if (!down.size) over.className = ''; }; over.onpointerup = over.onpointercancel = up; over.onpointerleave = () => tip();
-  over.addEventListener('wheel', e => { e.preventDefault(); tip(); const lines = e.deltaMode ? 33 : 1, by = (e.deltaY || e.deltaX) * lines; if (e.altKey) level(stand() - Math.sign(by)); else if (e.shiftKey) pan(0, -by * .6); else zoom(Math.exp(max(-240, min(240, by)) * (e.ctrlKey ? .008 : .0016)), e.clientX, e.clientY); }, { passive:false });
+  const up = e => { down.delete(e.pointerId); pinch = apart(); if (!down.size) over.className = ''; }; over.onpointercancel = up;
+  over.onpointerup = e => { const tap = down.has(e.pointerId) && down.size === 1 && far < 4 && !e.button && !e.shiftKey && !e.ctrlKey; up(e); if (!tap || drift && !drift.soft) return;
+    if (stairs) { const i = pointed(e); if (i < 0 || e.pointerType === 'touch' && i !== chosen) choose(i); else told.enter(i); } else if (!stood && told.closed() && pick(e.clientX, e.clientY)) told.open(); }; over.onpointerleave = () => tip();
+  over.addEventListener('wheel', e => { e.preventDefault(); tip(); const lines = e.deltaMode ? 33 : 1, by = (e.deltaY || e.deltaX) * lines, now = performance.now();
+    // On the stair a notch is a floor; a trackpad's many small ones are added up first.
+    if (stood) { if (now - rolling < 180) return; rolled = Math.sign(rolled) === Math.sign(by) ? rolled + by : by; if (abs(rolled) >= 60) { rolling = now; rolled = 0; choose(max(0, min(floors.length - 1, chosen + Math.sign(by)))); } return; }
+    if (e.altKey) level(stand() - Math.sign(by)); else if (e.shiftKey) pan(0, -by * .6); else zoom(Math.exp(max(-240, min(240, by)) * (e.ctrlKey ? .008 : .0016)), e.clientX, e.clientY); }, { passive:false });
   const capital = s => s[0].toUpperCase() + s.slice(1), named = c => c.c > 49 ? thing(rock.buildings[c.c - 50])[3] : c.c === 2 && strata[c.at[2]][0] || TILE[c.c] || 'something';
-  function hover(e) { if (moving) return tip(); const s = spots.findLast(s => hypot(s.x - e.clientX, s.y - e.clientY) < 13); if (s) return tip(e, [s.say]); const p = pick(e.clientX, e.clientY); tip(e, p && [capital(named(p)), `${LEVEL} ${el(p.at[2])}`]); }
-  over.ondblclick = e => { const s = spots.findLast(s => hypot(s.x - e.clientX, s.y - e.clientY) < 13), at = s ? s.at : pick(e.clientX, e.clientY)?.at; if (!at) return; tip(); carry({ ...onto(at[0] + .5, at[1] + .5, at[2], 60), yaw:cam.yaw, unit:min(cam.unit, .05), pitch:max(cam.pitch, .9) }, 900); told.level(at[2]); };
+  function hover(e) { if (stairs) { if (drift && !drift.soft) return tip(); choose(pointed(e)); over.className = chosen < 0 ? '' : 'pick'; return tip(e, spots.filter(s => s.i === chosen && hypot(s.x - e.clientX, s.y - e.clientY) < 13).slice(-1).map(s => s.say)); } if (moving || stood) return tip(); over.className = floors.length > 1 && told.closed() && pick(e.clientX, e.clientY, 1) ? 'pick' : ''; const s = spots.findLast(s => hypot(s.x - e.clientX, s.y - e.clientY) < 13); if (s) return tip(e, [s.say]); const p = pick(e.clientX, e.clientY); tip(e, p && [capital(named(p)), `${LEVEL} ${el(p.at[2])}`]); }
+  over.ondblclick = e => { if (stood) return; const s = spots.findLast(s => hypot(s.x - e.clientX, s.y - e.clientY) < 13), at = s ? s.at : pick(e.clientX, e.clientY)?.at; if (!at) return; tip(); carry({ ...onto(at[0] + .5, at[1] + .5, at[2], 60), yaw:cam.yaw, unit:min(cam.unit, .05), pitch:max(cam.pitch, .9) }, 900); told.level(at[2]); };
   // True if the key was the rock's. Digits by their place on the board, so the number pad works with its lock off.
   function key(e) { const k = e.code.replace(/^(Numpad|Digit)/, ''), pad = e.code.startsWith('Numpad'), row = /^Digit\d$/.test(e.code) && !e.shiftKey, step = PI / 12;
+    if (stood) { if (/^Arrow(Left|Right)$/.test(e.key)) turn(e.key === 'ArrowLeft' ? -step / 2 : step / 2, 0); else if (/^[0.]$/.test(e.key)) told.again(); else return /^[\d\[\]+=-]$/.test(e.key); return true; }
     if (pad || row) { const f = { 1:() => saw('front'), 3:() => saw('side'), 7:() => saw('top'), 4:() => turn(-step, 0), 6:() => turn(step, 0), 8:() => turn(0, step), 2:() => turn(0, -step), 0:told.again, Decimal:told.again, Add:() => zoom(.8), Subtract:() => zoom(1.25) }[k]; if (f) return f(), true; if (pad) return false; }
     const f = { '[':() => level(stand() - 1), ']':() => level(stand() + 1), '+':() => zoom(.8), '=':() => zoom(.8), '-':() => zoom(1.25), '.':told.again, ArrowLeft:() => e.shiftKey ? pan(60, 0) : turn(-step / 2, 0), ArrowRight:() => e.shiftKey ? pan(-60, 0) : turn(step / 2, 0) }[e.key] || e.shiftKey && { ArrowUp:() => pan(0, 60), ArrowDown:() => pan(0, -60) }[e.key]; if (f) f(); return !!f; }
 
   build(); const things = []; for (let i = 0; i < V.length; i++) if (V[i] > 49) things.push([i % NX, floor(i / NX) % NY, floor(i / LAY)]);
-  return { level, key, redraw, strata, open:yes => { alight(); carry({ front:yes ? seam : NY, east:NX, top:NZ, ...(yes && cos(cam.yaw) < .6 ? { yaw:.42 } : {}) }, 900); }, sawn:() => cam.front < NY || cam.east < NX, high:NZ, width:RULER, signs:shownSigns, whole, stop:halt, get cam() { return cam; }, show:(to, long) => { sought = null; carry(to, long); }, find:at => { sought = at; carry(onto(at[0] + .5, at[1] + .5, at[2], 44)); }, resign:() => cam && signs(axes()), pick, saw,
+  return { level, key, redraw, strata, floors, holds, part, enter:goDown, choose, peak, close:shutter, get stairs() { return stairs; }, get chosen() { return chosen; }, high:NZ, width:RULER, signs:shownSigns, whole, stop:() => { halt(); rush(); }, get cam() { return cam; }, show:(to, long) => { land(); sought = null; carry(to, long); }, find:at => { land(); sought = at; carry(onto(at[0] + .5, at[1] + .5, at[2], 44)); }, resign:() => cam && !moving && !drift && signs(axes()), pick, saw,
     // A stair is seen from the side, sawn through its steps from top to bottom.
-    shaft(x, y, low, top) { const h = innerHeight, tall = top - low + 1; return { x:x + .5, y:y + 1, z:(low + top) / 2, yaw:0, pitch:.12, unit:max(tall * 1.16 / (h - 60), .02), top:NZ, front:y + 1, east:NX }; },
+    shaft(x, y, low, top) { const h = innerHeight, tall = top - low + 1; return { x:x + .5, y:y + 1, z:(low + top) / 2, yaw:0, pitch:.12, unit:max(tall * 1.16 / (h - 60), .02), top:NZ, front:y + 1, east:NX, room:0, shaft:1 }; },
     // Where on its levels a hall is: the busiest one, framed on the middle of what is there.
     hall(low, high, rows) { const by = {}; for (const r of [rows, things].find(a => a.some(p => p[2] >= low && p[2] <= high)) || []) if (r[2] >= low && r[2] <= high) (by[r[2]] ??= []).push(r); const z = Object.keys(by).sort((a, b) => by[b].length - by[a].length)[0]; if (z === undefined) return onto(NX / 2, NY / 2, high, NX);
       const of = (i, q) => by[z].map(p => p[i]).sort((a, b) => a - b)[round((by[z].length - 1) * q)], x0 = of(0, .06), x1 = of(0, .94), y0 = of(1, .06), y1 = of(1, .94), tight = max(34, x1 - x0 + 16); return onto((x0 + x1) / 2 + .5, (y0 + y1) / 2 + .5, +z, tight, max(tight * .6, (y1 - y0 + 16) * 1.25)); } }; }
@@ -1638,9 +1732,9 @@ const World = (() => {
   const say = s => { card.className = ''; card.replaceChildren(); if (!s) return;
     card.append(make('small', '', s.over), make('h3', '', s.name), ...s.says.filter(Boolean).map(l => make('p', '', l)));
     const door = s => { const b = make('button', 'link', `Step inside: ${s.lead[0]} →`); b.onclick = s.lead[1]; card.append(b); };
-    if (s.lead) door(s);
+    if (s.aside) card.append(make('p', 'aside', s.aside)); if (s.enter) { const b = make('button', 'link', 'Go inside →'); b.onclick = s.enter; card.append(b); } if (s.lead) door(s);
     for (const m of s.more || []) { card.append(make('h4', '', m.name), ...m.says.filter(Boolean).map(l => make('p', '', l))); door(m); }
-    if (s.onward && stations.length > 2) { const b = make('button', 'link', 'Go down ↓'); b.onclick = () => move(here + 1); card.append(b); }
+    if (s.onward && !real && stations.length > 2) { const b = make('button', 'link', 'Go down ↓'); b.onclick = () => move(here + 1); card.append(b); }
     requestAnimationFrame(() => card.className = 'on'); };
   const mark = () => rail.querySelectorAll('button').forEach((b, i) => b.toggleAttribute('aria-current', !loose && i === here));
   const glide = (from, to) => { cancelAnimationFrame(gliding); const t0 = performance.now(), long = still ? 0 : 700; say(null); shine(stations[to]);
@@ -1653,12 +1747,20 @@ const World = (() => {
 
   /* ----- in its own rock ----- */
   const ROWS = { life:() => [], grave:() => P.graves.map(g => g.at), death:() => P.deaths.filter(d => d.dwarf).map(d => d.at), beast:() => P.creatures.map(c => c.at) };
-  const aim = s => s.hall?.stair ? cut.shaft(...s.hall.stair) : s.hall ? cut.hall(s.hall.low, s.hall.high, ROWS[s.kind]()) : cut.whole(open_up);
-  // Whole until the reader asks for the cut, and as they left it when they come back.
-  let open_up = false, saw = null; const split = () => { open_up = !cut.sawn(); cut.open(open_up); }, only_whole = () => { if (saw) { saw.hidden = $('rocksaw').hidden = loose || here !== 0; tuck(); } };
-  function look(to, long) { here = to; loose = false; alone = null; only_whole(); mark(); say(stations[to]); cut.show(aim(stations[to]), long); }
+  const aim = s => s.hall?.stair ? cut.shaft(...s.hall.stair) : s.hall ? cut.hall(s.hall.low, s.hall.high, ROWS[s.kind]()) : cut.whole();
+  // Three places to be: the whole rock, its floors, and inside one. Esc goes back the
+  // way the reader came, and out for one who was sent straight to a hall.
+  let saw = null, climbed = false, posed = ''; const closed = () => here === 0 && !loose && !cut.stairs, many = () => cut.floors.length > 1;
+  const HINT = { whole:'drag to turn · shift + drag to pan · wheel to zoom · x opens the floors', stairs:'point at a floor to pull it out · click to go inside · ↑ ↓ or wheel, floor to floor · Esc closes', inside:'drag to turn · shift + drag to pan · wheel to zoom · 1 3 7 saw here · ↑ ↓ halls · [ ] levels' };
+  function posture() { if (!saw) return; const at = cut.stairs ? 'stairs' : closed() ? 'whole' : 'inside'; if (at === posed) return; posed = at; box.classList.toggle('stairs', at === 'stairs'); saw.set(at === 'stairs'); saw.hidden = !many(); $('rockopen').hidden = at !== 'whole' || !many(); $('rockhint').textContent = at === 'whole' && !many() ? HINT.inside : HINT[at]; tuck(); }
+  const floorCard = i => { const f = cut.floors[i]; if (!f) return null; const deep = f.hi - f.lo, s = f.peak ? { over:'Open sky and slopes', name:'the mountain above', says:[] } : stations[f.station]; return { over:s.over, name:s.name, says:s.says, aside:f.fold < 1 && `This piece is ${deep} levels deep, and drawn thinner here.`, enter:() => visitFloor(i) }; };
+  function chose(i) { [...$('rockfloors').children].forEach((li, j) => li.classList.toggle('on', j === i)); say(floorCard(i)); if (i >= 0) card.className = 'on'; }
+  function climb(long) { if (!many()) return; const i = !loose && here ? cut.floors.findIndex(f => f.station === here) : alone !== null ? cut.holds(alone) : -1; climbed = true; alone = null; cut.part(i, long); chose(i); posture(); }
+  function descend() { climbed = false; here = 0; loose = false; mark(); cut.close(); say(stations[0]); posture(); }
+  function visitFloor(i) { const f = cut.floors[i]; if (!f || !cut.stairs) return; alone = null; here = f.station; loose = !!f.peak; mark(); if (f.peak) { say({ ...floorCard(i), aside:null, enter:null }); cut.enter(i, cut.peak()); } else { say(stations[here]); cut.enter(i, aim(stations[here])); } posture(); $('rockover').focus({ preventScroll:true }); }
+  function look(to, long) { here = to; loose = false; alone = null; if (!to) climbed = false; mark(); say(stations[to]); cut.show(aim(stations[to]), long); }
   // A level the reader went to themselves: what the log holds of it.
-  let alone = null; function told(z) { loose = true; alone = z; only_whole(); mark(); const n = (rows, one, many) => { const k = rows.filter(r => r.at[2] === z && (one === 'grave' ? laid(r) : within(r.q))).length; return k && `${k} ${k === 1 ? one : many}`; }, part = P.levels.find(l => l[0] === z)?.[1] || 0;
+  let alone = null; function told(z) { loose = true; alone = z; mark(); const n = (rows, one, many) => { const k = rows.filter(r => r.at[2] === z && (one === 'grave' ? laid(r) : within(r.q))).length; return k && `${k} ${k === 1 ? one : many}`; }, part = P.levels.find(l => l[0] === z)?.[1] || 0;
     const says = [part >= .01 && `${round(part * 100)}% of daily life`, n(P.deaths.filter(d => d.dwarf), 'dwarf died', 'dwarves died'), n(P.graves, 'grave', 'graves'), n(P.creatures, 'creature met', 'creatures met')].filter(Boolean), blows = P.blows.reduce((s, b) => s + (b[2] === z && b[4] !== 'training' && within(b[3]) ? b[5] : 0), 0), stone = cut.strata[z][0];
     say({ over:'One level', name:`${LEVEL} ${el(z)}`, says:[...(says.length || blows ? says : ['Nothing was recorded here.']), blows && `${fmt(blows)} ${blows === 1 ? 'blow' : 'blows'} struck`, stone && `Cut through ${stone}.`] }); card.className = 'on'; }
   // The seasons shown, told to the marks, the slider and an open level's card.
@@ -1666,10 +1768,10 @@ const World = (() => {
   $('rockuntil').max = P.quarters - 1; $('rockuntil').oninput = e => { since = 0; until = +e.target.value; tune(); }; $('rockplay').onclick = () => roll($('rockplay'), tune); $('rockall').onclick = () => { if (playing) roll($('rockplay')); since = 0; until = P.quarters - 1; tune(); }; $('rocktime').hidden = P.quarters < 2;
   // Somewhere another chapter sent the reader: a tile, a hall, or where most died in some seasons.
   function arrive(want) { since = want.a ?? 0; until = want.b ?? P.quarters - 1;
-    if (want.at) { loose = true; alone = null; only_whole(); mark(); const c = want.card; say({ ...c, says:[...c.says, `${LEVEL} ${el(want.at[2])}`], lead:[c.lead[0], () => { leave(); go(c.lead[1]); }] }); cut.find(want.at); }
+    if (want.at) { loose = true; alone = null; mark(); const c = want.card; say({ ...c, says:[...c.says, `${LEVEL} ${el(want.at[2])}`], lead:[c.lead[0], () => { leave(); go(c.lead[1]); }] }); cut.find(want.at); }
     else { const z = 'low' in want ? want.low : deadliest(), i = z === null ? 0 : stations.findIndex(s => s.hall && z >= s.hall.low && z <= s.hall.high); look(max(0, i)); } }
   const deep = $('worldruler'), yOf = z => 60 + (1 - z / cut.high) * (innerHeight - 94);
-  function ruler(cam) { saw?.set(cut.sawn()); const d = devicePixelRatio || 1, w = cut.width(), h = innerHeight, x = deep.getContext('2d'), one = (h - 94) / cut.high; if (deep.width !== round(w * d) || deep.height !== round(h * d)) { deep.width = round(w * d); deep.height = round(h * d); deep.style.width = w + 'px'; } x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, w, h);
+  function ruler(cam) { posture(); const d = devicePixelRatio || 1, w = cut.width(), h = innerHeight, x = deep.getContext('2d'), one = (h - 94) / cut.high; if (deep.width !== round(w * d) || deep.height !== round(h * d)) { deep.width = round(w * d); deep.height = round(h * d); deep.style.width = w + 'px'; } x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, w, h);
     cut.strata.forEach((s, z) => { x.fillStyle = `rgb(${s[1].map(q => round(q * .36 + 14))})`; x.fillRect(38, yOf(z + 1), 6, one + .6); }); x.fillStyle = C.gold; for (const [z, s] of P.levels) x.fillRect(46, yOf(z + 1), max(s > .004 ? 2 : 0, s * (w > 100 ? 46 : 16)), max(2, one - .5));
     x.font = `11px ${css('type')}`; x.fillStyle = C.dim; x.textAlign = 'right'; x.textBaseline = 'middle'; for (let e = Math.ceil(off / 25) * 25; e < cut.high + off; e += 25) x.fillText(String(e).replace('-', '−'), 34, yOf(e - off));
     if (cam.top < cut.high - .5) { x.fillStyle = C.lit; x.fillRect(4, yOf(cam.top - .5) - 1, w > 100 ? 90 : w - 8, 2); level.replaceChildren(make('small', '', LEVEL), el(round(cam.top) - 1)); } else level.textContent = ''; }
@@ -1678,14 +1780,15 @@ const World = (() => {
   // What stands under the marks and the seasons, however many lines those take.
   const tuck = () => { const over = $('rocktop'), under = over.offsetTop + over.offsetHeight + 10; level.style.top = under + 'px'; $('rockhands').style.top = innerWidth > 800 ? '' : under + 'px'; };
   async function dig() { box.classList.add('real'); say({ over:'The mountain', name:D.fort, says:['Raising the rock…'] }); await new Promise(r => setTimeout(r, 60));
-    try { cut = await hew(D.rock, { drawn:ruler, level:told, again:() => look(here, 500) }); } catch (e) { console.error(e); real = rocky = false; cut = null; document.querySelector('nav [data-id=map]').hidden = false; box.classList.remove('real'); stations = drawn; here = 0; lay(); return; }
-    saw = tick('Cut open', false, C.gold, split); saw.title = 'x'; saw.setAttribute('aria-keyshortcuts', 'x');
-    $('rockscan').textContent = `The rock as scanned in ${D.rock.scanned}`; $('rockshow').replaceChildren(saw, ...[['dwarf','X Deaths',C.death],['grave','∩ Graves',C.grave],['beast','& Creatures','#9aa6ff'],['other','• Other deaths',C.death],['blows','* Blows',C.ochre],['training','+ Training',C.ink]].map(([k, label, hue]) => tick(label, cut.signs[k], hue, b => { cut.signs[k] = !cut.signs[k]; b.set(cut.signs[k]); cut.resign(); }))); only_whole(); }
+    try { cut = await hew(D.rock, { drawn:ruler, level:told, again:() => cut.stairs ? cut.part(cut.chosen) : look(here, 500), halls:stations.flatMap((s, i) => s.hall ? [{ high:s.hall.high, stair:s.hall.stair, station:i }] : []), chose, enter:visitFloor, open:() => climb(), closed }); } catch (e) { console.error(e); real = rocky = false; cut = null; document.querySelector('nav [data-id=map]').hidden = false; box.classList.remove('real'); stations = drawn; here = 0; lay(); return; }
+    $('rockfloors').replaceChildren(...cut.floors.map((f, i) => { const s = stations[f.station], li = make('li', f.peak ? '' : s.kind), b = make('button'); b.append(make('b', '', f.peak ? 'The mountain above' : raised(s.name)), make('small', '', f.peak ? 'Open sky and slopes' : `${s.hall.name.split(', ')[0]} · ${s.says[0]}`)); b.onclick = () => visitFloor(i); b.onfocus = b.onpointerenter = () => cut.choose(i); li.append(b); return li; })); $('rockopen').onclick = () => climb();
+    saw = tick('Floors', false, C.gold, () => cut.stairs ? descend() : climb()); saw.title = 'x'; saw.setAttribute('aria-keyshortcuts', 'x');
+    $('rockscan').textContent = `The rock as scanned in ${D.rock.scanned}`; $('rockshow').replaceChildren(saw, ...[['dwarf','X Deaths',C.death],['grave','∩ Graves',C.grave],['beast','& Creatures','#9aa6ff'],['other','• Other deaths',C.death],['blows','* Blows',C.ochre],['training','+ Training',C.ink]].map(([k, label, hue]) => tick(label, cut.signs[k], hue, b => { cut.signs[k] = !cut.signs[k]; b.set(cut.signs[k]); cut.resign(); }))); }
   const scrub = e => cut?.level(min(cut.high - 1, max(0, floor((1 - (e.clientY - 60) / (innerHeight - 94)) * cut.high)))); let scrubbing = false;
   deep.onpointerdown = e => { scrubbing = true; deep.setPointerCapture(e.pointerId); scrub(e); }; deep.onpointermove = e => scrubbing && scrub(e); deep.onpointerup = deep.onpointercancel = () => scrubbing = false;
   // Whoever leaves while the rock is being raised and comes back waits for the same rock.
   let digging = null, wanted = null; const seek = want => { wanted = want; if (box.hidden) open(); else if (cut) begin(); };
-  function begin() { const want = wanted; wanted = null; place(); if (want) arrive(want); else if (loose) cut.redraw(); else look(here, 0); tune(); $('rockover').focus({ preventScroll:true }); }
+  function begin() { const want = wanted; wanted = null; place(); if (want) { climbed = false; arrive(want); } else if (cut.stairs) cut.part(cut.chosen, 0); else if (loose) cut.redraw(); else look(here, 0); tune(); $('rockover').focus({ preventScroll:true }); }
   function open(from) { if (!box.hidden) return; if (location.hash !== '#world') history[from ? 'replaceState' : 'pushState'](null, '', '#world'); box.hidden = false; document.title = `${D.fort}, travelled`;
     if (real) { if (cut) begin(); else (digging ??= dig()).then(() => { if (box.hidden) return; if (cut) begin(); else if (wanted) { const want = wanted; wanted = null; leave(); locate(want); } else picture(); }); return; }
     picture(); }
@@ -1698,7 +1801,10 @@ const World = (() => {
   addEventListener('keydown', e => { if (box.hidden || e.ctrlKey || e.metaKey || e.altKey) return;
     if (rocky && e.key === 'm') { e.stopImmediatePropagation(); return; } // already here
     if (e.target.type === 'range' && /^(Arrow|Page|Home|End)/.test(e.key)) return; // the seasons' own keys
-    if (cut && e.key === 'x' && !saw.hidden) { e.preventDefault(); e.stopImmediatePropagation(); split(); return; }
+    if (cut && e.key === 'x' && many()) { e.preventDefault(); e.stopImmediatePropagation(); cut.stairs ? descend() : climb(); return; }
+    if (cut && e.key === 'Escape' && climbed) { e.preventDefault(); e.stopImmediatePropagation(); cut.stairs ? descend() : climb(); return; }
+    if (cut?.stairs) { const by = { ArrowDown:1, PageDown:1, ArrowUp:-1, PageUp:-1 }[e.key], go = by ? () => cut.choose(max(0, min(cut.floors.length - 1, cut.chosen + by))) : e.key === 'Home' ? descend : e.key === 'Enter' && e.target.tagName !== 'BUTTON' && cut.chosen >= 0 ? () => visitFloor(cut.chosen) : null; if (go) { e.preventDefault(); e.stopImmediatePropagation(); go(); return; } }
+    else if (cut && closed() && many() && !e.shiftKey && (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === 'Enter' && e.target.tagName !== 'BUTTON')) { e.preventDefault(); e.stopImmediatePropagation(); climb(); return; }
     if (cut) { const n = e.key === 'Home' && !e.code.startsWith('Numpad') ? -here : { ArrowDown:1, PageDown:1, ArrowUp:-1, PageUp:-1 }[e.key]; if (cut.key(e)) { e.preventDefault(); e.stopImmediatePropagation(); return; } if (n !== undefined && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); if (e.key === 'Home') look(0); else move(here + n); return; } }
     const k = real ? 0 : { ArrowDown:1, ArrowRight:1, PageDown:1, ' ':1, ArrowUp:-1, ArrowLeft:-1, PageUp:-1 }[e.key];
     if (k) { e.preventDefault(); e.stopImmediatePropagation(); move(here + k); } else if (e.key === 'Escape') { e.stopImmediatePropagation(); close(); }
@@ -1708,7 +1814,7 @@ const World = (() => {
   const under = e => stations.findIndex(s => { if (!s.room) return false; const [x, y, w, h] = spot(s.room); return e.offsetX > x && e.offsetX < x + w && e.offsetY > y && e.offsetY < y + h; });
   canvas.onclick = e => { const i = under(e); if (i >= 0) move(i); };
   canvas.onpointermove = e => { const i = under(e); canvas.style.cursor = i >= 0 ? 'pointer' : ''; tip(e, i >= 0 && [stations[i].name]); }; canvas.onpointerleave = () => tip();
-  addEventListener('resize', () => { if (cut) { place(); if (!box.hidden) cut.redraw(); } else if (!box.hidden && !real) { fit(); shine(stations[here]); } });
+  addEventListener('resize', () => { if (cut) { place(); if (!box.hidden) cut.stairs ? cut.part(cut.chosen, 0) : cut.redraw(); } else if (!box.hidden && !real) { fit(); shine(stations[here]); } });
   $('worldout').onclick = close;
   { const b = make('button', 'world', 'The fort, travelled'); b.setAttribute('aria-keyshortcuts', 'w'); b.onclick = () => open(); document.querySelector('nav .crest').after(b);
     addEventListener('keydown', e => { if (e.key === 'w' && box.hidden && !e.ctrlKey && !e.metaKey && !e.altKey && e.target.type !== 'search' && $('threshold').hidden) open(); }); }

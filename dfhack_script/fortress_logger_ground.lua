@@ -1,6 +1,6 @@
 -- fortress_logger_ground.lua
 -- The fort's own rock: what every explored tile is, for the Engraving to draw
--- (plan.md, phase 44). Written beside the log, not into it: it is a state, not
+-- (IMPLEMENTED.md, phase 44). Written beside the log, not into it: it is a state, not
 -- an event, and about a megabyte.
 --
 -- Reading the whole map at once froze the game for 25 s (GOTCHAS), so it is

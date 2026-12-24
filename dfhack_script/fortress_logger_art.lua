@@ -452,7 +452,7 @@ end
 -- success (losing the rest), re-emit itself as more arrive (making the
 -- reader merge partial records), or withhold everything until the last
 -- sibling resolves (one stuck scene hiding four readable ones). Per-scene
--- events make the retry per-improvement instead: see plan.md phase 11.
+-- events make the retry per-improvement instead: see IMPLEMENTED.md phase 11.
 --
 -- `name` rides along because the account may have to introduce the artifact
 -- itself. A scene read months later belongs on the artifact's line, and if

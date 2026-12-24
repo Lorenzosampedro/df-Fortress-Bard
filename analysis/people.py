@@ -8,7 +8,8 @@ guess: the one place in the Bard where cause may be told.
 Facts only, by historical figure; the words are `bard/people.py`'s.
 """
 
-from .ingest import TICKS_PER_YEAR, _records_of
+from .fort_views import records_of
+from .ingest import TICKS_PER_YEAR
 from .kin import READS, build_kin
 from .kin import of as kin_of
 
@@ -47,7 +48,7 @@ def build_people(events):
     `dreams` are {type, done, since}: `since` is the tick it was first read as
     come true, and None unless an earlier reading had it still to come.
     """
-    rows = _records_of(events, *READS)
+    rows = records_of(events, *READS)
     kin = build_kin(rows)
     dreams, memories, parents = {}, {}, set()
     for row in rows:

@@ -16,6 +16,16 @@ HOOK = ROOT / ".claude" / "hooks" / "run_tests.py"
 GOOD, BAD = "def test_a():\n    pass\n", "def test_b():\n    assert 'left' == 'right'\n"
 SLOW = "import time\ndef test_c():\n    time.sleep(60)\n"
 
+# What a load whose reader never returns looks like: the test has already
+# failed, and Python is waiting for the thread.
+STUCK = """import asyncio, threading
+def test_d():
+    async def load():
+        asyncio.get_running_loop().run_in_executor(None, threading.Event().wait)
+        raise AssertionError("the fort never finished loading")
+    asyncio.run(load())
+"""
+
 
 @pytest.fixture
 def gate(tmp_path, monkeypatch):
@@ -66,6 +76,15 @@ def test_running_out_of_time_never_hides_a_failure(gate, monkeypatch, capsys):
     monkeypatch.setattr(gate.hook, "run_suite", lambda _cwd: [late, failed])
     assert gate() == 2
     assert "it broke" in capsys.readouterr().err
+
+
+def test_a_stuck_thread_blocks_rather_than_running_out_the_clock(
+        gate, monkeypatch, capsys):
+    monkeypatch.setattr(gate.hook, "STUCK_SECONDS", 3)
+    monkeypatch.setattr(gate.hook, "TIMEOUT_SECONDS", 40)
+    assert gate(stuck=STUCK) == 2
+    said = capsys.readouterr().err
+    assert "Timeout" in said and "test_stuck.py" in said
 
 
 def test_a_part_that_never_ends_is_stopped(gate, tmp_path, monkeypatch):

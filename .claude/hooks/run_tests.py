@@ -36,6 +36,10 @@ TIMEOUT_SECONDS = 180
 # gate that times out lets everything through. Measured on 16 threads: eight at
 # once were slower than five.
 WORKERS = 5
+# One test running this long is stuck: pytest says where every thread was and
+# exits 1. Without it a stuck thread uses up TIMEOUT_SECONDS, which blocks
+# nothing. The slowest test on an overloaded machine took 82 s.
+STUCK_SECONDS = 100
 
 
 def parts_of(root):
@@ -57,6 +61,20 @@ def parts_of(root):
         for n in range(min(WORKERS, len(quick)))]
 
 
+def where_stuck(errors, cwd):
+    """Of a stuck test's threads, only the lines in this project's own files.
+
+    The whole dump is longer than the 40 lines `main` passes on, so what
+    mattered was cut off. Anything that is not such a dump is left as it is.
+    """
+    lines = errors.splitlines()
+    if not any(line.startswith("Timeout (") for line in lines):
+        return errors
+    ours = str(pathlib.Path(cwd)).lower()
+    return "\n" + "\n".join(line for line in lines if line.startswith("Timeout (")
+                            or ours in line.lower())
+
+
 def run_part(files, cwd, deadline):
     """(exit code, output) of pytest over these files; None if out of time."""
     left = deadline - time.monotonic()
@@ -66,13 +84,16 @@ def run_part(files, cwd, deadline):
         # No cache: the parts would all write the same one.
         done = subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "--no-header", "-x",
-             "-p", "no:cacheprovider", *files],
+             "-p", "no:cacheprovider",
+             "-o", f"faulthandler_timeout={STUCK_SECONDS}",
+             "-o", "faulthandler_exit_on_timeout=true", *files],
             cwd=cwd, capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=left,
             env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     except subprocess.TimeoutExpired:
         return None, ""
-    return done.returncode, done.stdout or done.stderr or ""
+    # Where a stuck test was goes to stderr, the rest of the report to stdout.
+    return done.returncode, (done.stdout or "") + where_stuck(done.stderr or "", cwd)
 
 
 def run_suite(cwd):

@@ -16,7 +16,8 @@ import re
 
 from .beasts import build_bestiary, own_name
 from .chronicle import build_chronicle, plain
-from .ingest import TICKS_PER_YEAR, _records_of, classify_arrival
+from .fort_views import records_of
+from .ingest import TICKS_PER_YEAR, classify_arrival
 from .kin import READS, build_kin
 from .kin import of as kin_of
 from .losses import build_losses, name_of, payloads, text
@@ -320,7 +321,8 @@ def build_seasons(events):
     `founded` is how many began the fort, in the season they did.
     `q` counts quarters from year 0. `learned` are deaths from before they were
     logged, (name, year); `latest` is the season still being played. `foes` is the fort's own kills {race: {total, best}}
-    this season; `beasts` are the creatures of renown that came, died or killed
+    this season; `short` is {name: that name without its earned title};
+    `beasts` are the creatures of renown that came, died or killed
     in it; `counts` is what is only worth a number.
     """
     chronicle = build_chronicle(events)
@@ -342,10 +344,11 @@ def build_seasons(events):
             kills[int(killer)].append({
                 "tick": tick, "race": text(payload.get("race_name")) or "creature",
                 "killer_race": text(payload.get("killer_race_name")),
-                "unit_id": payload.get("unit_id"), "name": text(payload.get("name"))})
+                "unit_id": payload.get("unit_id"), "name": text(payload.get("name")),
+                "wild": payload.get("is_animal") is True and payload.get("civ_id") == -1})
 
     late = _before_the_log(events)
-    kin = build_kin(_records_of(events, *READS))
+    kin = build_kin(records_of(events, *READS))
     deaths = _one_of_each([d for d in losses["deaths"] if d["unit_id"] not in late],
                           speech, kills, found, kin)
     learned = collections.defaultdict(list)
@@ -423,7 +426,7 @@ def build_seasons(events):
             ores[q].append(said.removeprefix("You have struck ").rstrip("!"))
         else:
             counts[q][kind] += 1
-    founded = _founding(events)
+    founded, short = _founding(events), _untitled(names)
     notes = collections.defaultdict(list)
     for tick, _kind, payload in payloads(events, "player_note"):
         notes[quarter(tick)].append(text(payload.get("text")))
@@ -460,7 +463,7 @@ def build_seasons(events):
             "founded": founded[1] if founded and quarter(founded[0]) == q else None,
             "migrants": migrants[q], "animals": animals[q],
             "counts": dict(counts[q]), "drilled": q in drilled,
-            "learned": learned[q], "undone": q in undone,
+            "learned": learned[q], "undone": q in undone, "short": short,
             "latest": row is chronicle["seasons"][-1]})
     return seasons
 
@@ -505,10 +508,36 @@ def _alarms(events, deaths):
     return said
 
 
+def _untitled(names):
+    """{a name as announcements write it: the same without its earned title}.
+
+    A dwarf of renown is "Rakust Sitalthob Urthazdudgoth Emäth", which DF puts
+    in English as "Westgirders the Brazen Bog of Bands": a surname, then a title.
+    One that two would then share is left whole.
+    """
+    short, uses = {}, collections.Counter()
+    for name in names.values():
+        if not own_name(name):
+            continue
+        full = plain(name)
+        nick, rest = re.match(r"(`[^']+'\s+)?(.*)", full).groups()
+        words = rest.split()
+        kept = full
+        if re.search(r'"[^"]* the [^"]*"', name) and len(words) > (1 if nick else 2):
+            # A nickname stands in for the first name, or for the whole of it.
+            kept = (nick.strip() if nick and " " in nick.strip() else
+                    nick + words[0] if nick else " ".join(words[:2]))
+            short[full] = kept
+        uses[kept] += 1
+    return {full: kept for full, kept in short.items() if uses[kept] == 1}
+
+
 def _beasts_of(q, great, kills, names, beasts):
     """The creatures of renown with something to tell in this season."""
     rows = []
     for beast in beasts:
+        wild = {k["race"] for k in kills.get(beast["unit_id"], ()) if k["wild"]}
+
         def then(when):
             return when is not None and (
                 when["year"] * 4 + SEASONS.index(when["season"]) == q)
@@ -521,5 +550,6 @@ def _beasts_of(q, great, kills, names, beasts):
         if then(beast["came"]) or then(beast["died"]) or slain or rivals:
             rows.append({**beast, "came_now": then(beast["came"]),
                          "died_now": then(beast["died"]),
-                         "slain": slain.most_common(), "rivals": rivals})
+                         "slain": slain.most_common(), "wild": wild,
+                         "rivals": rivals})
     return rows

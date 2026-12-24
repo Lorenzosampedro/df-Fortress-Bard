@@ -6,7 +6,7 @@ keeps the same computations reusable from
 analysis/notebooks/exploration.ipynb with plotly for deeper work.
 
 Charts are registered in CHARTS rather than hard-coded into the UI, per
-plan.md's "open slot, not a fixed pair" note -- adding a chart is adding a
+IMPLEMENTED.md's "open slot, not a fixed pair" note -- adding a chart is adding a
 builder function and one registry entry, with no UI changes. The UI builds
 its tab row from that registry too, so a new entry arrives as a new tab.
 
@@ -732,7 +732,7 @@ def build_all(dataframes, survival):
 
 # ---------------------------------------------------------- what each one says
 #
-# The rules, from plan.md phase 34: a ratio a person would say aloud, then the
+# The rules, from IMPLEMENTED.md phase 34: a ratio a person would say aloud, then the
 # exact count behind it; the denominator always there; never a bare
 # percentage, only one in brackets beside a word; one sentence, a second only
 # for a contrast that changes the reading.

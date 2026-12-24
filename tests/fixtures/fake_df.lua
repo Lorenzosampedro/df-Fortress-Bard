@@ -235,6 +235,7 @@ dfhack = {
     getDFHackVersion = function() return '53.15-r2' end,
     getSavePath = function() return loaded and 'save/region1' or nil end,
     isMapLoaded = function() return loaded end,
+    findScript = function(name) return SCRIPT_DIR .. '/' .. name .. '.lua' end,
     onStateChange = {},
     timeout = function(time, mode, fn)
         if mode == 'ticks' and not loaded then return nil end
@@ -243,7 +244,8 @@ dfhack = {
     end,
     filesystem = {
         mtime = function() return save_changed end,
-        listdir = function() return {} end, isdir = function() return true end},
+        listdir = function() return {} end, isdir = function() return true end,
+        mkdir_recursive = function() return true end},
     random = {new = function() return {random = function(_, n)
         drawn = (drawn or 0) + 1
         return (drawn * 7919) % n end} end},

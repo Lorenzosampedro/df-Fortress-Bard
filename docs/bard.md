@@ -7,14 +7,19 @@ happened. It never talks to the running game.
 
 
 ```bash
-python -m bard                    # newest log in logs/raw/
-python -m bard logs/raw/session_myfort.jsonl
+python -m bard                    # the fort you logged last
+python -m bard --demo             # a finished fort that comes with the Bard
+python -m bard D:/my/logs         # a folder of logs, or one log file
 python -m bard --notes            # print the liner notes of every season
-python -m bard --text             # print the curated log, no UI
-python -m bard --text --prompt    # ...wrapped in the LLM prompt template
+python -m bard --prompt           # print a prompt for any AI: a song of the latest season
+python -m bard --prompt --season "autumn 113"   # ...of that one
+python -m bard --prompt --whole-fort            # ...of every season
+python -m bard --text             # print every event of the latest sitting
 python -m bard --text --unremembered   # include discarded playthroughs
 python -m bard --fort             # print the State of the fort view
                                   #   (overview, depths, cemetery, bestiary, museum)
+python -m bard --engraving        # write the whole fort as a web page, and open it
+python -m bard --engraving --out fort.html   # ...save it there, open nothing
 ```
 
 A terminal app (built with `textual`) that reads the logs and tells you
@@ -22,6 +27,14 @@ what happened. It never talks to the running game — DFHack's Lua can't
 launch a process and there's no reverse bridge, so the JSONL file is the
 only channel between the two halves of this project. Run it during or
 after a session, whenever you like.
+
+Where the logs are looked for is in [Setup](setup.md#where-the-logs-go).
+
+`--demo` goes with every option here, such as `--demo --engraving`. The fort is
+Dangledmines, seven years of a real game. Its logs are as they were written. Its
+rock was scanned later, from a copy of its last save, so the 3D view shows the
+fort some three weeks before the log ends. Families and wealth are missing: the
+logger did not record them yet.
 
 ## Following a fort while you play
 
@@ -203,7 +216,7 @@ event-driven by design, so it captures change well and current state not at
 all; this tab is fed by census sweeps instead — the Lua walks the world once
 per in-game day and records what it finds standing.
 
-It holds five sections, each its own **sub-tab**, because they answer
+It holds six sections, each its own **sub-tab**, because they answer
 different questions and are dated by different sweeps — one shared "as of"
 line would have been right for at most one of them.
 
@@ -407,7 +420,7 @@ Dangledmines lives at elevation 13, dies at -106 and buries its dead at 14.
                         (the map)
 1 ─ life   2 x· deaths   3 ◆ beasts   4 ∩ graves   5 ⠿ blows
 489 of 664 deaths placed, 423 by the nearest blow. Life seen in 118-119.
-arrows turn · + - zoom · [ ] levels · space spin · 0 reset · o codex
+arrows turn · + - zoom · [ ] levels · space spin · 0 reset · o engraving
 ```
 
 `m` on the Chronicle opens the Map on a few seasons only, and the caption says
@@ -441,7 +454,8 @@ exists.
 
 - **Liner notes** — one page for each season you pick from the sidebar: what
   the season was about, told as one story, then the lives that run through it,
-  then everything else in a closing paragraph.
+  then the rest in up to three short paragraphs: the beasts, what was made and
+  who came, and the troubled and the dead who walk.
 
   ```
   Oddom Tangathzuglar, planter
@@ -457,6 +471,12 @@ exists.
   the order things happened in and never why. Two dwarves with the same name
   get no life, because DF's announcements do not say which one they mean.
 
+  So that a long fort can be read start to finish, the rest is six sentences at
+  most, and what matters least goes first. Drills and mandates are told only by a
+  season with nothing else, and animal deaths from ten up. A dwarf's death is
+  never what goes. A creature has its whole name once a page, and a dwarf's
+  earned title is left to the heading of their life. `d` has everything.
+
   Press `d` for **every event of the season**, and again to go back. This is
   the full log: combat collapses into a blow count, a roster of who fought
   whom and at most three quoted blows (see "Reading a battle" below), migrant
@@ -464,9 +484,14 @@ exists.
   own announcements are used word for word.
 
   `c` copies the page on screen, `p` copies it wrapped in a ready-made "dwarven
-  bard" prompt for whatever LLM you already use, and `s` saves both to
-  `logs/bard/`, named for the fort and the season
+  bard" prompt for whatever AI you already use, and `P` (shift) copies a prompt
+  for the whole fort, every season's notes in one. `s` saves all three to
+  `Fortress-Bard/bard/` in your home folder (`logs/bard/` if your logs are in
+  `logs/raw/`), named for the fort and the season
   (`Dangledmines_117-2-summer_liner_notes.txt`). Copies keep one line per fact.
+  `--prompt` prints the same prompts. To copy one on Windows use `p` or `P`: piping
+  it to `clip` spoils the accents in dwarven names. A prompt explains only what its account holds, such as the
+  overseer's own `✎` lines. The Bard never talks to an AI itself.
 - **Data** — opens on **the Chronicle** (below), then survival curves per race and cause/victim breakdowns, drawn
   inside the terminal with `plotext`. Always fort-wide across every session
   in the log (survival statistics fitted to a single sitting are too thin
@@ -650,10 +675,12 @@ deaths need logger 18.
 *(Called the Codex until phase 34b. The code still says `codex`:
 `bard/codex.py`, `bard/codex.html`.)*
 
-Press `o` on any tab. The Bard writes everything it knows about the fort on
-screen into one page, `logs/bard/<fort>_engraving.html`, and opens it in your
+Press `o` on any tab, click the box under the seasons, or run
+`python -m bard --engraving` without opening the app: all three write the same
+page. The Bard writes everything it knows about the fort on
+screen into one page, `<fort>_engraving.html` in that same folder, and opens it in your
 browser. It needs no server and no network, so it can be kept or sent to
-somebody. It is a snapshot: press `o` again for a newer one, which replaces it.
+somebody. It is a snapshot: write it again for a newer one, which replaces it.
 
 **The threshold.** Opened without a chapter in the address, the page first
 flies over the fort's own kind of country at night: pines for a conifer
@@ -686,11 +713,18 @@ true to scale: the whole fort as it stands, then each
 hall with everything above it lifted off. A letter is always a thing (`Θ` a bed,
 `╫` a door, `$` the depot), light and colour do the shading, and deaths, graves
 and creatures lie over it, each with its own switch. On the whole fort they are
-seen faintly through the rock. **Cut open** (or `x`) saws the
-whole fort through where it is most hollow and lays them on the face of the cut, at
-their own depth; again closes it. The stations stand on a ruler of
-the real depth; what shares a hall's place, its worst crisis or the works, is told
+seen faintly through the rock. The stations stand on a ruler of the real depth; what shares a hall's place, its worst crisis or the works, is told
 on that hall's card. Hover says what a tile is.
+
+**Open the floors** (`x`, ↓, or a click on the rock) parts the whole fort at the top of
+every hall. The pieces slide out below one another like a stair, each with its name
+beside it. Point at one, or use ↑ ↓ or the wheel, and it comes out toward you with its
+card; click it, or press Enter, and the others leave and the view goes down into it,
+where everything below works. Esc goes back up a step: the floors, then the whole fort,
+then out. The pieces are the whole block, nothing left out, but mostly undug ones are
+drawn thinner than they are, and their card says so. Inside, all is to scale. A long
+stair's piece is sawn through its steps. A fort with one hall opens in two; with none
+it stays whole.
 
 Under the switches, a slider shows everything up to a season, and **Play** runs
 through them; *All seasons* brings the rest back. Other deaths, blows struck and
@@ -711,6 +745,7 @@ Moving about is Blender's:
 | `1` `3` `7` | saw the fort from the front, from the side, or lift the roof off, at the middle of the view |
 | `4` `6` `8` `2`, `+` `-`, ← → | turn, zoom, turn; shift + an arrow pans |
 | `.` or `0`, Home | back to the hall, the whole fort |
+| `x`; Esc | open the floors, or close them; a step back up |
 | ↑ ↓; `[` `]`, alt + wheel, the ruler | the next hall; one level |
 | double-click | go to that tile |
 | the ball in the corner | drag turns, a letter saws from that side; the two buttons under it pan and zoom |

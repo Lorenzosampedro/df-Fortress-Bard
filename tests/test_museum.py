@@ -18,7 +18,7 @@ the fort holds, but knows only the engraving. Neither is a superset.
 
 import pandas as pd
 
-from analysis.ingest import build_museum
+from analysis.fort_views import build_museum
 from bard import fort_state
 
 
@@ -307,7 +307,7 @@ def test_the_museum_is_dated_by_its_own_sweep():
 
 def test_the_museum_is_as_new_as_its_newest_work():
     """It read "Census taken autumn 9" over a shield made in spring 10."""
-    from analysis.ingest import build_museum
+    from analysis.fort_views import build_museum
     rows = [{"absolute_tick": tick, "tick": tick, "year": year, "season": season,
              "event_type": kind, "payload": {"item_id": item, "description": "Rath"}}
             for tick, year, season, kind, item in (

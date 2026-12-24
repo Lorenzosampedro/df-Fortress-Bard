@@ -243,3 +243,8 @@ def days(days):
 def sentence(text):
     """`text` with its first letter raised and a full stop."""
     return text[:1].upper() + text[1:] + "."
+
+
+def slug(text):
+    """`text` as part of a file name: letters and digits, dashes between."""
+    return re.sub(r"[^\w]+", "-", str(text)).strip("-_") or "fort"

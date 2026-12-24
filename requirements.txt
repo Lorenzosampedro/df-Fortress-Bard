@@ -17,4 +17,4 @@ jupyter
 
 # Tests (tests/). Not needed to run the logger or the Bard, only to check
 # them -- see README "Running the tests".
-pytest
+pytest>=9

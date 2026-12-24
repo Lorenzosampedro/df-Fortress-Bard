@@ -192,7 +192,7 @@ first log that actually contained this data it is only half usable:
 The standing trade-off is unchanged and now compounded: `body_part_status`
 is **cumulative**, so a veteran's old missing finger is indistinguishable
 from a fresh wound. The account says what the body showed, never "the
-killing blow was". `eventful.onUnitAttack` (route B in `plan.md`) remains
+killing blow was". `eventful.onUnitAttack` (route B in `IMPLEMENTED.md`) remains
 the only route to a real killing blow, and this finding moves it from
 "unnecessary" back to "open".
 
@@ -416,7 +416,7 @@ A census of a live fort found 12 `GHOST_ATTACK`, 21 `STRESSED_CITIZEN`,
 4 `POSSESSED_TANTRUM`, 5 `MASTERPIECE_CRAFTED` and the
 `MOOD_BUILDING_CLAIMED` step of the mood arc sitting in DF's own log,
 none of which had ever been captured. Deciding in Python instead means
-the mapping can be revised against forts already recorded. See [plan.md](../plan.md)
+the mapping can be revised against forts already recorded. See [IMPLEMENTED.md](../IMPLEMENTED.md)
 phase 7.*
 
 **Resolving `report_type` → `event_type`** (`analysis/schema.py`): the
@@ -604,7 +604,7 @@ announcements. One real fort's group is "The Boat of Grooving" while its
 player calls it Dangledmines. `fort_entity_id` is what actually groups
 logs, since it's stable across saves and renames.
 
-**Known limitations, deliberately deferred (see `plan.md` phase 4):**
+**Known limitations, deliberately deferred (see `IMPLEMENTED.md` phase 4):**
 mood failure outcomes (insanity/ghosts) have no clean report category to
 key off; nobility *promotion* of an existing citizen isn't covered, only
 arrival; pairing a `combat_strike` report with the death it caused means

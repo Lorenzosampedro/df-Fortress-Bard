@@ -162,12 +162,18 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   `gui/bard-note.lua` (player-written `player_note` events), and
   `dump-creature-raws.lua` (one-shot race id → name dump, for logs written
   before `race_name` was logged inline).
-  The whole folder is installed into a DFHack install's script path
-  (symlinked, copied, or registered in `script-paths.txt` — see README).
+  A player copies it into `dfhack-config/scripts/`; here it is registered in
+  `script-paths.txt` (docs/setup.md).
+- `dfhack_init/` — the init file a player copies to start the logger.
+- `bard/demo/` — the fort `--demo` opens. Its logs are as written; only the map
+  scan was made later. `pyproject.toml` lists what a normal install needs.
 - `tools/` — `compress_logs.py`, the only thing that may replace a log, and
   `playtest.py` + `playtest.lua`, which play the real game in a copy.
 - `logs/raw/` — one `.jsonl` (or `.jsonl.gz`) per sitting; gitignored except `.gitkeep`.
-- `README.md` — the GitHub landing page: pitch, sample output, quickstart,
+  Anyone without logs here gets `Fortress-Bard/logs` in their home folder. The rule
+  is written twice, `default_log_dir` (Lua) and `log_folder` (`logfiles.py`).
+- `README.md` — the GitHub landing page: pitch, pictures (`docs/images/`, taken of
+  the demo fort's Engraving), a season of the demo's notes, quickstart,
   and a map of `docs/`. Deliberately short. The detail it used to hold now
   lives in `docs/`, split by audience question: `events.md` (every event type
   and payload field), `setup.md` (installing into DFHack), `analysis.md` (the
@@ -189,7 +195,9 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   nothing), so "tests pass" is a fact rather than a claim. It blocks twice and then steps aside: two attempts
   is enough for an oversight, and a third failure usually means a decision
   the agent shouldn't make alone.
-- `analysis/` — Python ingestion (`ingest.py`), schema/validation
+- `analysis/` — Python ingestion (`ingest.py`), what a whole fort's timeline
+  says: names, graves, works, ground, spirits, depths (`fort_views.py`; the two
+  never import each other, `tests/test_seams.py`), schema/validation
   (`schema.py`), where things happened (`places.py`), the creatures of
   renown (`beasts.py`), the fort by season and its crises (`chronicle.py`),
   which sittings are true (`lineage.py`), finding and opening logs
@@ -216,8 +224,8 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
     golden file enshrines the bug.
 - `bard/` — The Bard, a standalone `textual` terminal app
   (`python -m bard`): `curate.py` (mode a, the curated event log),
-  `charts.py` (mode b, chart data), `prompt.py` (the bundled LLM prompt
-  template), `notes.py` (the liner notes, a page per season), `fort_map.py` (the 3D map), `chronicle.py` (the
+  `charts.py` (mode b, chart data), `prompt.py` (the liner notes as a
+  prompt for any AI), `notes.py` (the liner notes, a page per season), `fort_map.py` (the 3D map), `chronicle.py` (the
   Chronicle's words, shared with the Engraving, and its widget), `nemesis.py` (the
   same for the killers), `moods.py` (the same for the living),
   `people.py` (the words
@@ -227,7 +235,8 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
   place a hall is, read off that map), `bodies.py` (which of 16
   standard bodies a creature has, and its parts), `codex.py` + `codex.html`
   + `reckoning.py` (the Engraving, formerly the Codex: the whole fort as one
-  offline web page; `reckoning.py` writes its Data chapter's opening scenes), `app.py` (the UI). Depends on `analysis/`, never the reverse.
+  offline web page; `reckoning.py` writes its Data chapter's opening scenes), `gather.py` (what a
+  fort's views are made from, shared by the app and `--engraving`), `app.py` (the UI). Depends on `analysis/`, never the reverse.
 
 ### Build phases
 This project is built incrementally, reviewed after each phase:
@@ -241,4 +250,4 @@ This project is built incrementally, reviewed after each phase:
 pip install -r requirements.txt
 ```
 Installing the Lua script into a local DFHack instance and running it
-in-game is documented in README.md.
+in-game is documented in docs/setup.md.

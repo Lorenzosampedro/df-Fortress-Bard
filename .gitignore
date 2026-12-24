@@ -26,6 +26,9 @@ analysis/notebooks/.ipynb_checkpoints/
 # Python
 __pycache__/
 *.pyc
+# What `pip install .` leaves behind.
+/build/
+*.egg-info/
 .pytest_cache/
 .venv/
 venv/

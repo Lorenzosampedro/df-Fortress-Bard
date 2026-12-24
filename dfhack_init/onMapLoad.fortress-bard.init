@@ -1,0 +1,3 @@
+# Starts the fortress logger whenever a map loads. It logs forts only.
+# Goes in dfhack-config/init/. Delete it there to stop logging.
+fortress-logger

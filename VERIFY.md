@@ -10,7 +10,7 @@ This file is the short version. The long version is code:
 python -m analysis.verify_playtest
 ```
 
-It reads the newest log in `logs/raw` and reports **PASS / FAIL / SKIP** per
+It reads the newest log and reports **PASS / FAIL / SKIP** per
 claim. `SKIP` means the fort never exercised it — not a pass. That
 distinction is the whole point: "verified" must not quietly come to mean
 "didn't crash".
@@ -24,6 +24,7 @@ fake failures.
 `python tools/playtest.py` plays a copy of your last save in a copy of the
 game, by itself, in about six minutes, and prints this same report. Your saves
 and logs are only read. What it leaves as `SKIP` is what is worth doing by hand.
+With `--installed` it sets the copy up as a new player would (phase 24).
 
 ## When to run it
 
@@ -339,7 +340,7 @@ does. That was an argument, not evidence. **It is now evidence.**
         `missing` is universal.
 
 **Route A is not the settled answer it looked like.** `onUnitAttack` (route
-B in `plan.md`) goes back on the table — it is the noisiest hook in the API
+B in `IMPLEMENTED.md`) goes back on the table — it is the noisiest hook in the API
 (~22,130 landed strikes on one measured fort), but it is the only source
 for an actual killing blow. Reading the body still costs nothing and still
 covers non-combat deaths, so this is a "both, for different questions"
@@ -609,7 +610,7 @@ every time a mood completes.
       the creation-time event did not: the envelope timestamps when the
       scene was *read*, not when the artifact was made, so the payload must
       carry the creation reference or the account will date artifacts
-      wrongly. Spec (with sample output) in `plan.md`.
+      wrongly. Spec (with sample output) in `IMPLEMENTED.md`.
 
 ### Remaining work on this, in order
 
@@ -950,7 +951,7 @@ citizens were, how many held a job, how many stood under open sky).
       `level sampling N.NN ms per pass`. A threshold-gated print cannot
       distinguish "fast" from "never executed" — see GOTCHAS.
 - [ ] `Phase 16 — sampling is cheap` **PASS, and read the number.** The
-      prediction in `plan.md` was under 2 ms per pass against a ~10 ms frame
+      prediction in `IMPLEMENTED.md` was under 2 ms per pass against a ~10 ms frame
       budget; the Lua logs `sample_ms` so this is graded rather than assumed.
       **If it FAILs, raise `LEVEL_SAMPLE_TICKS`** (fewer passes a day) before
       touching anything else.

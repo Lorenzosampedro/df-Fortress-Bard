@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from analysis import ingest
+from analysis import fort_views, ingest
 from analysis.losses import build_losses
 from analysis.places import build_places
 from bard import fort_state
@@ -37,7 +37,7 @@ def read(tmp_path):
 def test_no_count_holds_it(read):
     timeline = read["timeline"]
     losses = build_losses(timeline)
-    cemetery = ingest.build_cemetery(timeline)
+    cemetery = fort_views.build_cemetery(timeline)
     assert len(losses["deaths"]) == len(read["dataframes"]["deaths"]) == 2
     assert cemetery["race_deaths"] == 2 and cemetery["remembered"] == 0
     assert build_places(timeline)["unplaced"]["dwarf"] == 2
@@ -47,6 +47,6 @@ def test_it_is_still_in_the_log_and_told_as_what_it_is(read):
     timeline = read["timeline"]
     assert (timeline["event_type"] == "unit_death").sum() == 3
     assert [d["year"] for d in build_losses(timeline)["earlier"]] == [112]
-    (grave,) = ingest.build_cemetery(timeline)["graves"]
+    (grave,) = fort_views.build_cemetery(timeline)["graves"]
     assert fort_state.ledger_line(grave["death"], grave["death_season"],
                                   stone_speaks=True) == "died before this log began"

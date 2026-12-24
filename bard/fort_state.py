@@ -322,7 +322,7 @@ def render_museum(museum):
     lines.append("")
     # "have been seen", not "are held". The sweep suppresses re-emission
     # within a session, so unlike a slab an artifact that was stolen or
-    # traded away goes on appearing -- see ingest.build_museum. The header
+    # traded away goes on appearing -- see fort_views.build_museum. The header
     # is where that limit gets stated, in the sentence a reader starts on.
     lines.append(f"  {phrasing.count(len(pieces), 'work')} "
                  f"{'has' if len(pieces) == 1 else 'have'} been seen in this "

@@ -45,7 +45,7 @@ from tests.test_app_switching import write_fort
 
 # -- 1. the status bar -------------------------------------------------
 #
-# These strings are the phase's agreed output spec, copied from plan.md.
+# These strings are the phase's agreed output spec, copied from IMPLEMENTED.md.
 # Changing one here without changing it there is the thing this catches.
 
 def test_live_line():

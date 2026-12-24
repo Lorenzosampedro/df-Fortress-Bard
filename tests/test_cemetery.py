@@ -13,7 +13,7 @@ and obvious on the first render.
 
 import pandas as pd
 
-from analysis.ingest import build_cemetery
+from analysis.fort_views import build_cemetery
 from bard import fort_state
 
 

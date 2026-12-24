@@ -45,7 +45,7 @@ BAND_LEVELS = 12
 TEXT_ROWS = 4
 
 KEYS = ("arrows turn · + - zoom · [ ] levels · space spin · 0 reset · "
-        "o codex")
+        "o engraving")
 
 # The smallest pane worth drawing in.
 MIN_WIDTH, MIN_HEIGHT = 30, TEXT_ROWS + 5

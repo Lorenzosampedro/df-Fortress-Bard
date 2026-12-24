@@ -1,0 +1,28 @@
+{
+  "_comment": [
+    "The fort `python -m bard --demo` opens: Dangledmines, played by the author",
+    "over a fortnight in 2026. The logs are as the logger wrote them, only",
+    "compressed. They come from before it signed its files, so this file says that",
+    "they are one fort.",
+    "",
+    "The map was scanned later, by today's logger, from a copy of the fort's last",
+    "save (spring 119, some three weeks before the log ends). session_map_scan",
+    "holds the one line that announces it. Nothing else from that run is here."
+  ],
+  "groups": [
+    {
+      "label": "Dangledmines",
+      "files": [
+        "session_region4.jsonl",
+        "session_autosave_2.jsonl",
+        "session_drain.jsonl",
+        "session_gabbro_floodgate.jsonl",
+        "session_dig.jsonl",
+        "session_autosave_1.jsonl",
+        "session_The_Boat_of_Grooving_425.jsonl",
+        "session_Dangledmines_425.jsonl",
+        "session_map_scan.jsonl"
+      ]
+    }
+  ]
+}

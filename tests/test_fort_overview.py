@@ -17,9 +17,13 @@ fort.
 
 import pandas as pd
 
-from analysis.ingest import (
-    _STRESS_CUTOFFS, _stress_category, build_depths, build_overview,
-    build_spirits, build_terrain,
+from analysis.fort_views import (
+    _STRESS_CUTOFFS,
+    build_depths,
+    build_overview,
+    build_spirits,
+    build_terrain,
+    stress_category,
 )
 from bard import fort_state
 
@@ -79,8 +83,8 @@ def test_zero_is_the_most_stressed_end_of_the_scale():
     renders as blissful and nothing raises — the whole panel would be a lie
     that looks like good news.
     """
-    assert _stress_category(60000, _STRESS_CUTOFFS) == 0
-    assert _stress_category(-200000, _STRESS_CUTOFFS) == 6
+    assert stress_category(60000, _STRESS_CUTOFFS) == 0
+    assert stress_category(-200000, _STRESS_CUTOFFS) == 6
 
 
 def test_every_cutoff_boundary_falls_on_the_documented_side():
@@ -88,13 +92,13 @@ def test_every_cutoff_boundary_falls_on_the_documented_side():
     belongs to the MORE stressed band. Off by one here misfiles a whole
     band's worth of dwarves and the histogram still adds up."""
     for index, cutoff in enumerate(_STRESS_CUTOFFS):
-        assert _stress_category(cutoff, _STRESS_CUTOFFS) == index
+        assert stress_category(cutoff, _STRESS_CUTOFFS) == index
     # Seven cutoffs make seven categories, 0-6: the last one is the floor
     # rather than a boundary into an eighth, so anything below it stays there.
     for index, cutoff in enumerate(_STRESS_CUTOFFS[:-1]):
-        assert _stress_category(cutoff - 1, _STRESS_CUTOFFS) == index + 1
+        assert stress_category(cutoff - 1, _STRESS_CUTOFFS) == index + 1
     last = len(_STRESS_CUTOFFS) - 1
-    assert _stress_category(_STRESS_CUTOFFS[-1] - 1, _STRESS_CUTOFFS) == last
+    assert stress_category(_STRESS_CUTOFFS[-1] - 1, _STRESS_CUTOFFS) == last
 
 
 def test_names_follow_dfhacks_own_words():

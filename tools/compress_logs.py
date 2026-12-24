@@ -25,9 +25,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from analysis.logfiles import log_stem  # noqa: E402
+from analysis.logfiles import log_folder, log_stem  # noqa: E402
 
-LOG_DIR = Path(__file__).resolve().parent.parent / "logs" / "raw"
 QUIET_SECONDS = 3600
 
 
@@ -77,7 +76,7 @@ def compress(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("directory", nargs="?", default=LOG_DIR, type=Path)
+    parser.add_argument("directory", nargs="?", default=log_folder(), type=Path)
     parser.add_argument("--do-it", action="store_true",
                         help="really replace the files")
     args = parser.parse_args(argv)

@@ -22,12 +22,10 @@ Built in phases:
    in, (c) ⬜ tentative stretch — an actual AI-generated song, still
    undecided pending an API/cost decision, and deliberately optional:
    (a)'s copy-paste workflow gets the same result at no cost.
-6. 🟡 Naming the fighters — `report_attribution`, so combat is joined to
+6. ✅ Naming the fighters — `report_attribution`, so combat is joined to
    real `unit_id`s instead of DF's reassignable job titles. Capture, the
-   sparring filter and whole-fort indexes are done; names on the
-   attribution payload have landed in code but are still unconfirmed on
-   real data (every existing event predates the field), and partial-pair
-   labelling is deferred. See `plan.md`.
+   sparring filter, whole-fort indexes and names on the attribution payload
+   are done: 76 of 76 fighters of a real fort are named. See `IMPLEMENTED.md`.
 7. ✅ Log every announcement — the Lua's 33-of-357 category allow-list was
    dropping ghosts, stress warnings, masterworks and the workshop-claim
    step of the mood arc, permanently. (a) ✅ capture: whitelist removed,
@@ -151,7 +149,7 @@ Built in phases:
    overlap, the planned fix is to **retry on the existing daily snapshot**
    for any artifact whose scene isn't captured yet — DF reopens the chunk
    every time it does artifact work, so a retry converts a narrow window
-   into "eventually". See [VERIFY.md](../VERIFY.md) and [plan.md](../plan.md).
+   into "eventually". See [VERIFY.md](../VERIFY.md) and [IMPLEMENTED.md](../IMPLEMENTED.md).
 
 16. 🟡 The Overview and the Depths — the State of the fort tab could say what
    the fort *had* (artifacts, graves) and nothing about what it *is*. Three
@@ -299,3 +297,26 @@ Built in phases:
    came in and never added up across groups; a new fort's first season tells its
    founding; and the smaller findings of the QA fort. Works on old logs, but the
    founding needs a logger 19 log. See `IMPLEMENTED.md`.
+43. ✅ Phase A of the audit of 2026-12-23, an Engraving you can find —
+   `python -m bard --engraving` writes it without opening the app, and a box under
+   the seasons says what `o` is for. Python only; works on old logs.
+44. ✅ Phase B of the same audit, one AI prompt made of the liner notes — the app
+   and `python -m bard --prompt` give the same words, for a season or the whole
+   fort. Plain `--text` still prints every event. Works on old logs.
+45. ✅ Phase C of the same audit, notes you can read for years — routine is told only
+   when it is news, the rest of a season is grouped and ranked, seasons of beasts
+   have titles of their own, and long names are shortened. In the terminal, the
+   Engraving and the AI prompts. Python and page only; works on old logs.
+46. ✅ Phase D of the same audit (phase 24), something a stranger can open —
+   `pip install .`, `python -m bard --demo` with a real fort and its rock, and a
+   logger installed by copying, with nothing to edit. Logs already in `logs/raw`
+   stay there.
+47. ✅ Phase E of the same audit, a README that shows it — pictures of the demo
+   fort, a season of its notes, and how to try it. The details it held are in
+   `docs/`, and a test keeps its quotes, commands and links true.
+48. ✅ Phase F of the same audit, housekeeping — `plan.md` holds only what is live,
+   and the whole-fort views left `ingest.py` for `fort_views.py`. Nothing printed
+   changed.
+49. ✅ The rock opens into floors — a scanned fort parts at its halls into a stair of
+   pieces, each pulled out and gone into. It replaces *Cut open*. Page only; works on
+   old logs.

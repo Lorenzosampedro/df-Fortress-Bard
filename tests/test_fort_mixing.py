@@ -8,8 +8,8 @@ out again to every copy of a world and after every reload.
 
 import json
 
-from analysis.ingest import (
-    build_report_attribution, list_log_sources, load_fort, load_timeline)
+from analysis.fort_views import build_report_attribution
+from analysis.ingest import list_log_sources, load_fort, load_timeline
 
 
 def event(kind, year, tick, **payload):

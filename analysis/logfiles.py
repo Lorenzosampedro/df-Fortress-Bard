@@ -10,6 +10,19 @@ import gzip
 from pathlib import Path
 
 SUFFIXES = (".jsonl", ".jsonl.gz")
+BESIDE = Path(__file__).resolve().parent.parent / "logs" / "raw"
+
+
+def log_folder(beside=BESIDE):
+    """Where the logger puts its logs, by the logger's own rule: beside the
+    code if some are there already, else in the player's home folder.
+
+    `default_log_dir` in dfhack_script/fortress_logger_common.lua is the other
+    half: change both.
+    """
+    if session_files(beside):
+        return Path(beside)
+    return Path.home() / "Fortress-Bard" / "logs"
 
 
 def session_files(directory):

@@ -14,7 +14,7 @@ REQUIRED_ENVELOPE_FIELDS = ("tick", "year", "season", "event_type", "payload")
 
 # The envelope the Lua script writes for every announcement it sees. It says
 # only "this is a report"; which KIND of event it is lives in
-# payload["report_type"] and is decided here instead. See plan.md phase 7.
+# payload["report_type"] and is decided here instead. See IMPLEMENTED.md phase 7.
 RAW_REPORT_EVENT = "report"
 
 # Deliberate consolidations, and nothing else.
@@ -275,10 +275,10 @@ def classify_death(row):
 # reshaping beyond that. It used to be a whitelist, and that was a second
 # silent filter sitting behind the Lua one -- an event could survive
 # capture and still vanish on the way into pandas, which would have made
-# fixing the Lua alone look like it had changed nothing (plan.md phase 7).
+# fixing the Lua alone look like it had changed nothing (IMPLEMENTED.md phase 7).
 #
 # Phase 4's report-based event types (moods/combat/tantrums/nobility/trade,
-# see plan.md and README) and artifact_creation all use the generic
+# see IMPLEMENTED.md and README) and artifact_creation all use the generic
 # _flatten directly -- none of them need special reshaping yet, unlike
 # unit_arrival/unit_death which have dedicated parser functions as a
 # placeholder for reshaping that hasn't been needed so far either, but

@@ -18,11 +18,24 @@ writing a DFHack call.
 | any event type, `onReport`, invasions | Phase 4, Phase 7 |
 | the Bard TUI, curation, charts, the LLM prompt | Phase 5 |
 | the Bard feeling slow, or the staged load | Opening a large fort |
-| combat attribution, naming fighters, sparring | Phase 6 (live in `plan.md`) |
+| combat attribution, naming fighters, sparring | Phase 6 |
 | announcement coverage, noise filtering | Phase 7 |
-| artifacts, improvements, art images | Phase 4, Phase 8 |
-| death causes, the autopsy, butchery | Phase 9 |
+| artifacts, improvements, art images | Phase 4, Phase 8, Phases 11 and 15 |
+| death causes, the autopsy, butchery | Phases 9 and 10, Phase 46 |
 | encoding / CP437 | Phase 8 (and `GOTCHAS.md`) |
+| State of the fort: cemetery, museum, overview, depths, bestiary | Phases 13, 14, 16 and 27, Next — "State of the fort" |
+| charts and their tabs, survival | Phase 19, Phases 31 and 32 |
+| Chronicle, Nemesis, Moods, Wealth | Phases 29, 30, 31 and 43 |
+| following a running game | Phase 20 |
+| the Map, and the scanned rock | Phases 21, 44, 45 and 49 |
+| the Engraving, called the Codex at first | Phases 25, 26, 28, 33 to 35, and 38; Phase A |
+| which saves and sittings are true | Phase 36a, Logger 18 |
+| the liner notes | Phases 37, 46 and 47, Phase C |
+| the prompt for an AI | Phase 5, Phase B |
+| kin, dreams, a dwarf's page | Phases 41 and 42 |
+| installing, the demo, where logs go, the README | Phase D (24), Phase E |
+| splitting a file, moving code | Phase 17, Phase F |
+| the test gate | Phase G |
 
 Chronological below, oldest first, since later phases reference earlier ones.
 
@@ -615,6 +628,164 @@ different change wearing a disguise.
 unchanged fort near-instant, and matters more as logs grow (this one reached
 24.8 MB in a week). Not built: correctness risk (a stale cache shows the
 wrong fort) against a 1.9s prize, when the visible wait is already 0.2s.
+
+## Phase 6 — Naming the fighters (done; a save made by hand is still to be tried)
+
+Combat reports carry no unit id, so the account can only name job titles.
+That's not cosmetic: "Spearmaster" is a *role*, reassigned when its holder
+dies and held by several dwarves at once. One real siege logged 1,031
+strikes crediting a "Spearmaster" after the only dwarf with that title had
+died, and DF's own wording used both "his" and "her" for it beforehand.
+The same gap keeps combat out of the survival analysis entirely, since
+`unit_death` has a `unit_id` and combat has nothing to join on.
+
+Done:
+- **Attribution capture** (`report_attribution`). Lua snapshots each unit's
+  `reports.log` on a timer; Python inverts it into
+  `report_id -> {unit_ids, category}`. Chosen over per-report lookup and
+  per-frame batching after measuring all three — 5.17 ms per in-game day
+  against 2.77 ms *per report*. See GOTCHAS and `probe-report-units.lua`.
+- **Sparring filter.** DF emits identical `COMBAT_STRIKE_DETAILS` text for
+  weapon drill and for a siege; the per-unit log category is the only
+  thing that separates them. Training no longer reads as battle.
+- **Whole-fort indexes.** `curate()` now takes `attribution`/`unit_names`
+  built from the entire fort rather than the session being rendered. Both
+  are keyed by world-global ids while a session is a slice, so a
+  session-scoped index dropped joins the log already contained.
+
+### Remaining
+
+**B — name on the attribution payload. DONE and CONFIRMED 2026-08-10.**
+Both halves landed: `flush_unit_reports` writes `name` (built lazily, since
+most flushes emit nothing), and `build_unit_names` now reads
+`report_attribution` as a weaker source than `unit_arrival`/`unit_death` —
+arrival/death wins where it exists, and among attribution names the
+*latest* wins, because a promotion is a new fact rather than a duplicate.
+
+**Measured on the whole Dangledmines fort: 76 of 76 combat units named,
+none unnamed.** The baseline was 15 of 19, with `[408, 544, 560, 717]`
+unnameable — the bookkeeper, champion, Spearmaster and militia commander,
+i.e. the entire military, all of whom predated the logger and therefore had
+no `unit_arrival` or `unit_death` to carry a name. All four now resolve:
+
+```
+408  Nish Likottôsed "Inkystops", bookkeeper
+544  `Asmel Giantbane' … "Truepaddled the Primitive Cave of Distance", champion
+560  Nomal åblelokun Esästdumed "Bustshrines the Evaporated Fortification", Spearmaster
+717  Vabôk Batôkåblel Nekik "Problembust the Cold", militia commander
+```
+
+The measurement could not move until the logger was reloaded and played,
+because every `report_attribution` event written before the field carries no
+name — the sequencing hazard noted below, seen through.
+
+Note the sequencing hazard this exposed — a capture-side change is only
+verifiable by playing, so `pytest` passing says nothing about whether it
+works. See the `fortress_entity` entry in GOTCHAS.md, where a capture bug
+sat undetected for a day precisely because nothing in the Python suite
+could see it.
+
+Original rationale, kept for the record:
+
+Names only enter the log through
+`unit_arrival`/`unit_death`, so any unit that predates the logger has no
+name anywhere in it. In the current fort that is exactly the military —
+the Spearmaster, champion, militia commander and bookkeeper are all
+unnameable, which is why their rosters still read as roles. Fix: add
+`name` to the `report_attribution` payload. `flush_unit_reports` already
+iterates precisely the units involved and already emits one event per
+unit, so this is one field, no new event type, no extra pass, no new
+timer.
+
+A separate `unit_roster` stream was considered and rejected as over-built:
+it would emit ~540 units per snapshot (needing its own delta logic), and
+a readable name embeds the profession, so it changes on promotion — once-
+only emission freezes a stale name while emit-on-change needs per-unit
+string comparison. Worth revisiting only if population-level analysis over
+non-combatants is ever wanted, which is not currently planned.
+
+**Provenance + branch detection — DONE.** Every event now carries
+`source_file` and `branch`. A fort's history is a tree of saves, and the
+append-only log was flattening it into a line, so a reloaded fort held two
+versions of the same period and the account told both. Detection uses the
+one signal that exists: game time running backwards, visible only in file
+order — which is why tagging runs *before* the sort that previously
+destroyed it. Measured on Region4: 5 reloads, 146 abandoned events, 4
+deaths that never happened (including a named dwarf, Aban Gusilolon
+"Coppergear", Clothier, who is alive in the canonical history). It also
+corrected a survival-analysis error nobody would have seen — a unit whose
+death was recorded from the abandoned branch, 46 in-game days early.
+
+**Save markers + unremembered history — DONE.** `world_saved` events now
+record when the save folder on disk changes, via `dfhack.getSavePath()` and
+the newest `dfhack.filesystem.mtime()` across it, checked on the existing
+once-per-in-game-day timer and again at world unload. That makes "events
+after the last save were never written to disk" decidable, exposed as a
+`saved` column (True/False/None-for-unknown, independent of `branch`).
+The Bard gained `u` / `--unremembered`, which curates the discarded
+playthroughs *separately* and marks them `✧` — blending them would be the
+same failure branch detection exists to prevent. Ten such lines on Region4.
+
+Verified in-game only as far as the logger loading cleanly; the save
+detection itself has NOT been exercised yet — it needs a real save, an
+autosave and a save-as to confirm all three register.
+
+**Bug found while building it: `split_sessions` was dropping 1,034 events
+(5% of Region4) — fixed.** Events falling between one session's end marker
+and the next session's start were covered by nothing. Invisible because a
+fort isn't played between sessions — except that once several files load
+as one timeline and sort by game time, one file's events land inside
+another file's gap. The invariant test had eleven arrangements and none
+had that shape. Two now do.
+
+**Fort naming corrected.** `fort_name` was the fortress ENTITY's name
+(`your_site_civ`, the group of dwarves) rather than the fortress site's —
+so a fort the player calls Dangledmines was logged as "The Boat of
+Grooving". Now reads `plotinfo.main.fortress_site.name`, keeping the
+entity's name as `group_name`. Future logs become
+`session_Dangledmines_425.jsonl`; that rename does not re-fragment the
+fort because grouping keys on `fort_entity_id`, and the manifest lists the
+future filename in advance.
+
+Also folded the year-116 log into the Dangledmines group. It turned out
+not to be a new fort at all: same years, 4 identical `(unit_id, name)`
+pairs with the legacy files, and 4 more ids matching with names that
+changed by aging (Ghostly Mechanic → Mechanic, Horse Foal → Horse) —
+continuity evidence rather than contradiction.
+
+**Third item — partial-pair labelling. NOT NEEDED, measured 2026-08-10.**
+`_attributed_pair` requires BOTH units to be named or it falls back entirely
+to prose, so one unknown combatant hides a known one. This was deliberately
+deferred until B landed, on the reasoning that if B named nearly everyone the
+case would mostly disappear. It disappeared completely:
+
+```
+blows                                 12,117
+  reach attribution with a unit pair  11,920
+  both units named (real ids)         11,920
+  fell back to prose labels                0
+```
+
+So the heuristic never has to be written, and the difficulty that made it
+worth deferring — a blow gives an unordered pair of ids and an unordered pair
+of text labels, with nothing saying which belongs to which — never has to be
+guessed at. Worth keeping as the case for deferring rather than building:
+the feature was designed, costed, and then deleted by a measurement.
+
+Revisit only if a fort ever produces named-vs-unnamed pairs at volume, which
+would mean units fighting who never arrived, never died, and never appeared
+in an attribution snapshot.
+
+**Still unproven in-game.** The `unit_death` flush and the
+invader-arrives-and-dies-same-day path have never been exercised: the only
+attribution data so far is sparring, where nothing dies. Real
+`Combat`-category volume is 15 reports. Keep `probe-report-units` handy
+for a siege, but do NOT leave it running during one — it costs ~2.77 ms
+per report against a ~10 ms frame budget.
+
+**Save detection still unexercised.** `world_saved` needs a real save, an
+autosave and a save-as to confirm all three register. This is the last thing
+in phase 6 that has never been tested.
 
 ## Phase 7 — Log every announcement (planned, not started)
 
@@ -1842,6 +2013,67 @@ unusually for this project, there is nothing to check next playtest.
 
 ---
 
+## Next — "State of the fort" (two sections, room for more)
+
+**The cemetery shipped 2026-08-10**, and **the museum the same day**, at
+which point the tab became a tab *of* tabs — see `IMPLEMENTED.md` (phases 13
+and 14) for both specs, the decisions and what reading the output changed.
+Fort-wide, fed by census sweeps rather than events, reachable as the third
+TUI tab or `python -m bard --fort`.
+
+What the two occupants have taught, worth applying to whatever goes in next:
+
+- **A census section has to be dated, and dated by its OWN sweep.** The
+  cemetery alone made this look like a page-level fact; the museum proved it
+  is a section-level one, since the slab sweep and the artifact sweep
+  succeed at different moments and one shared "as of" would be right for at
+  most one of them.
+- **Sections do not stack, they sit side by side.** One section scrolled
+  fine. Two of comparable length turn the view into a document you have to
+  travel through to reach half of. Sub-tabs from here on.
+- **Re-emitting the whole census every sitting is right**, and needs none of
+  the machinery `artifact_image` needed, because nothing narrates it
+  chronologically. Newest row per id, and "still standing" comes free.
+  **But only where the sweep actually re-emits** — the artifact sweep
+  suppresses re-emission within a session, so the museum gets no equivalent
+  of "still standing" and must not imply one.
+- **Resolve every id to a readable string in Lua**, at capture. A section
+  that degrades to "historical figure #3497" has not degraded, it has
+  broken.
+- **The line worth building a section around is the one that joins two
+  streams** — *"81 dwarves have died here; 7 are named in stone"* is the
+  cemetery, and it needed a field on `unit_death` to exist at all. The
+  museum's is *"6 the fort was seen to make; 23 arrived some other way"*,
+  and it needed no new field at all: the join was already on disk between
+  `artifact_creation` and the daily sweep, unnoticed.
+- **A section's ledger should say as little as it can.** "This fort never
+  logged its making" is true of 23 of 29 works and, printed on each, stops
+  being information. Put the count in the header; let absence carry the
+  rest.
+
+Still open for the tab: what else belongs in it. Candidates worth costing
+before choosing — the fort's rooms and their quality, the stockpile/food
+situation, standing military and their equipment, current nobles and
+mandates. Each is a census of a `world.buildings.other.*` or an entity
+vector, so each is the same shape of work as the cemetery. **Coffins
+(`world.buildings.other.COFFIN`, one line from SLAB in the same vector) are
+the obvious neighbour** and were deliberately left out: pairing a coffin's
+occupant to a slab is a second feature, and a memorial slab is often raised
+precisely *because* there is no body.
+
+### Original intent, kept
+
+Lorenzo's stated goal, 2026-08-07: an overview of the fort's *current*
+condition, displayed transversally to the per-session liner notes rather
+than inside one. Two open questions, both to be settled before any code:
+what data it contains, and how it surfaces in the TUI. Likely needs
+census-style hooks that sweep world state on load rather than reacting to
+events — the artifact census above is the natural first piece. The logger
+is event-driven by design, so it captures *change* well and *current
+state* not at all.
+
+---
+
 ## Phase 15 — What the engraving commemorates (SHIPPED 2026-08-11, UNVERIFIED in-game)
 
 **Question it answers:** an engraving says it commemorates "a death in the
@@ -2629,6 +2861,199 @@ whole fort drew a single cell for every level except the one holding 64% —
 true, and showing nothing. Bars now scale to the busiest level, the same rule
 the Spirits histogram already used.
 
+## Phase 16 — VERIFIED IN-GAME 2026-08-11
+
+Spec, sample output and decisions are in `IMPLEMENTED.md`. All four checks
+PASS on the first sitting; both genuinely uncertain calls resolved
+(`df.biome_type.attrs[id].caption` and the `region_id` vector index), and the
+sampler measured **0.27 ms per pass** — ~3.2 ms per in-game day, against the
+2 ms/pass budget and the report snapshot's existing 5.17 ms/day.
+
+Reading the output found one bug the checks could not: temperature rendered as
+**"-5528 °C on average"**, because `region_map_entry.temperature` is a 0-100
+worldgen slider and its own df-structures comment claims Urists. Fixed; see
+GOTCHAS.
+
+### The level-numbering bug, and what it retired
+
+**Playtest reported the fort's busiest level as 142; the player's own screen
+calls it 13.** `unit.pos.z` is a raw map index and DF's UI shows
+`z + region_z - 100` (DFHack prospector.cpp:654-655, aquifer.cpp:178-184).
+Fixed by logging `region_x`/`region_y`/`region_z` on `fort_terrain`
+(`LOGGER_VERSION` 17) and labelling every level with DF's own elevation. See
+GOTCHAS — a whole-table constant offset is close to invisible, because the
+shape, the ranking and the percentages all stay right.
+
+**This retired the surface-datum question rather than answering it.** The
+Depths no longer prints depth-below-a-derived-surface at all: DF's own numbers
+carry it (13 against -106 needs no annotation), and the derived surface was
+chosen by *where dwarves happened to walk outdoors*, so it could move between
+sittings and silently renumber every row. What replaced it is a fact rather
+than a datum — *"Open sky was seen at elevation 10 up to 13."*
+
+`surface_z` and `depth` remain in `build_depths` and are still used, but only
+on the fallback path for logs written before `region_z`, where a raw index
+needs something beside it to mean anything.
+
+### Next playtest needs
+
+- **`LOGGER_VERSION` 17** and one `fort_terrain` carrying `region_z`, after
+  which the Depths prints elevations. `verify_playtest` grades this.
+- Save, autosave and save-as, to exercise `world_saved` — still outstanding
+  from phase 6.
+
+## Phase 17 — Cleanup: one seam in Python, one in Lua
+
+A maintainability pass, not a feature. Scope was chosen from a survey of
+the whole tree against current practice; the parts deliberately **not**
+done are listed at the end so they read as decisions rather than misses.
+
+The output spec for a refactor is unusual and worth stating plainly:
+**the acceptance criterion is that nothing changes.** `render()` output
+is the product, so the golden file in `tests/fixtures/` is the contract —
+if `git diff` touches it, the refactor was wrong and gets reverted, not
+re-blessed. (CLAUDE.md's "never bless output you know is wrong" applies
+doubly here: a snapshot diff during a pure move is *evidence of a bug*,
+and blessing it would destroy the only signal the phase has.)
+
+### 17a — `bard/phrasing.py` — SHIPPED
+
+**Question it answers:** where does a sentence-fragment helper live, when
+three modules need it?
+
+**The defect that motivated it,** which is the interesting part. `curate`
+and `fort_state` had each grown their own `_article()`:
+
+```
+curate:      article("unicorn") -> "a"    # knows "uni-" opens on a consonant
+fort_state:  article("unicorn") -> "an"
+```
+
+Both were correct against their own tests. Neither test could see the
+other. That is precisely the composition failure CLAUDE.md says unit tests
+are blind to — and it was reachable in the product, since `fort_state`'s
+copy spells the biome line ("A untamed wilds") while `curate`'s spells the
+casualty list.
+
+Underneath it was a layering problem, not a duplication problem:
+`fort_state.py` **and** `app.py` were both importing `curate`'s
+underscore-private helpers by name. Three modules deep in one module's
+privates means the seam was already there and simply undrawn.
+
+**What moved** — the helpers that are about *English* rather than about DF
+events: `race_label`, `who`, `is_named_individual`, `pluralize`,
+`race_plural`, `article`, `readable_cause`, `join`, `count`,
+`tidy_df_text`, `named`. The test for the naming heuristic moved with it.
+
+**What deliberately did not move:** the `_fmt_*` event formatters.
+`fort_state` reuses four of them so the museum and the liner notes can
+never word one artifact differently — a documented dependency, not a leak.
+What was wrong was expressing it through the underscore, so `curate` now
+ends with a short block of public aliases that names its intended external
+surface. Aliases rather than renames: those four sit in a row of thirty-odd
+sibling formatters registered in `FORMATTERS`, and renaming only the four
+with an outside caller would make them look special inside the file, when
+what is special about them is outside it.
+
+**Verified:** golden snapshot byte-identical (`git diff` empty), 504/504.
+
+### 17b — splitting `fortress-logger.lua` — SHIPPED, VERIFIED IN-GAME 2026-08-14
+
+2,720 lines to 1,859, across three new `reqscript` modules.
+
+**Verified on a real fort, 2026-08-14.** `Phase 18 — split modules reported`
+PASS with `citizen_census x23, level_activity x23` (the counts climbing
+across re-runs is what proves the timers *rescheduled* rather than firing
+once), `fort_terrain x1` as designed, and 62 artifact_image across 32
+artifacts. Every moved subsystem executed: `terrain.survey()` returned a
+captioned and named region, `census.sample_into` accumulated 149 levels,
+`art.artifact_image_payloads` resolved 62/62 scenes, and
+`art.commemoration_into` resolved 11/11 across five event subtypes
+including `HIST_FIGURE_DIED` and `ARTIFACT_CREATED` — the two resolvers
+that call the relocated `common.race_name_of` and `artifact_record_name`.
+DFHack console clean at load: no "Could not find script", no "attempt to
+call a nil value". Sampling cost 0.86 ms/pass, so the module indirection
+is not measurable.
+
+**The seam moved once the code was measured, and the measurement is the
+interesting part.** The plan above assumed whole subsystems would move,
+with their state, and that the risk was the state. A dependency scan showed
+something better: `write_event` and the mutable tables are touched **only**
+inside the sweeps, never in the computation underneath them. So the split
+is not "art moves out" but *"the pure lookup moves out and the sweep that
+owns something stays"*:
+
+| module | lines | owns |
+|---|---|---|
+| `fortress_logger_art.lua` | 576 | nothing — pure lookups |
+| `fortress_logger_terrain.lua` | 244 | nothing |
+| `fortress_logger_census.lua` | 145 | nothing |
+| `fortress-logger.lua` | 1,859 | the file handle, every counter, every `_seen` table |
+
+That makes the GOTCHAS reqscript hazard structurally unreachable for the
+new modules rather than merely avoided: a module holding no state cannot
+have state silently reset by a reload, and the worst an environment rebuild
+can cost is re-running some function definitions.
+
+Three consequences worth recording:
+
+- `survey_terrain()` became `terrain.survey()` **returning** a payload
+  instead of logging one, with `nil` for "map not ready". The
+  once-per-session flag stays with the caller, which is what keeps the
+  "not now is never not ever" retry honest.
+- `sample_into(level_seen)` takes the accumulator **as an argument**. Level
+  activity genuinely accumulates across twelve passes, so the table stays
+  owned by the script that clears it on a world change; Lua passes tables
+  by reference, so the counting still happens in the module.
+- `race_name_of` moved to `fortress_logger_common.lua`. Five call sites in
+  three files now need it, and injecting a DF-raws lookup into three
+  signatures to avoid one shared pure function was the worse trade.
+
+**`LOGGER_VERSION` stays 17.** No payload changed, so bumping it would
+falsely tell a reader the log's shape moved.
+
+**What replaces the Lua interpreter this machine doesn't have:**
+`tests/test_lua_modules.py` (11 tests) asserts the module contract that
+block-counting cannot see — every `--@module = true` present and
+column-anchored, every `art.foo()` call resolving to a real global in that
+module's file, and **no module declaring chunk-scope mutable state**. That
+last one enforces the design rule rather than documenting it; a later
+`local seen = {}` added to a module would look innocent in review and
+reintroduce exactly the hazard the split was shaped around. Both checks
+were confirmed to fail against a deliberately broken file before being
+kept — an export demoted back to `local`, and a table added to a module.
+
+`analysis/verify_playtest.py` gains `check_module_split`, which is built
+not to SKIP: `fort_terrain`, `citizen_census` and `level_activity` fire on
+timers rather than on player action, so their absence is a FAIL for any
+session of real length. The art module has no timer, so it is judged only
+when the session proves a decorated artifact existed — stated in the detail
+line rather than hidden.
+
+**Not moved:** the memorial-slab sweep (~115 lines). It is the same shape
+as the others and would split the same way; it was outside the three
+modules agreed here, and bundling it in would have widened an already
+unverifiable change.
+
+### Surveyed and deliberately not done
+
+- **`src/` layout.** Its purpose is to stop a distributed library
+  importing its working copy instead of the installed one. This is an app
+  run from the checkout; flat is the right call and migrating would be
+  churn for a problem the project does not have.
+- **A blanket type-hint pass.** 0 of ~250 functions are annotated, but the
+  docstrings genuinely carry the weight here. Worth doing only at the
+  layer boundaries (`ingest.build_*` returns), where "what shape is this"
+  is a real question — not as a sweep.
+- **`pyproject.toml` / ruff / CI.** The right next cleanup, and the lowest
+  risk of any of them: it would also retire the `sys.path` insert in
+  `tests/conftest.py`, which is the pattern pytest's own docs steer away
+  from (`pythonpath` ini option or an editable install instead).
+- **Splitting `ingest.py`** (2,049 lines; source discovery / envelope
+  reading / eight `build_*` view builders that share almost nothing).
+- **The docs archive.** `IMPLEMENTED.md` is 2,630 lines — it is now what
+  `plan.md` was before the split that CLAUDE.md records.
+
 ## Phase 19 — The Data tab becomes tabs (SHIPPED 2026-08-15)
 
 **Question it answers:** can I read one chart at a time, and can I choose
@@ -2896,6 +3321,33 @@ it — tab and focus together. `#state-tabs.active` reads `tab-overview` at
 the end of a failing run. The test now waits for that default to land, which
 returns it to the pre-existing rate; the underlying bug is real, is in
 GOTCHAS, and is deliberately left open in `plan.md` rather than papered over.
+
+## Closing the project — audit and phases 22 and 24 (PROPOSED 2026-12-16)
+
+Audited by running the real app on the 96,958-event Dangledmines fort at
+120x36 and 80x24 and reading every screen.
+
+Phases 21, 23, 25 and 26 have shipped and are in `IMPLEMENTED.md`. Phase 23 fixed
+fifteen of the sixteen findings.
+Still open, and part of phase 24: the README has no screenshot, and a fresh
+clone has no log to open, because `logs/raw` is gitignored.
+
+### Phase 22 — Positions at the source (Lua, needs a playtest)
+
+**The places are built** (logger 18). The 16x16 blocks are not.
+
+`x`/`y`/`z` on `unit_death` and `unit_arrival`, and citizen presence per 16x16
+block beside each level. Gives real movement heatmaps and exact places for
+every death, hunger included. `dfhack.units.getPosition` is already cited in
+`fortress_logger_census.lua` (Lua API.rst:1736); whether it still answers
+inside `onUnitDeath` is **UNVERIFIED** and needs a one-line console test.
+
+```
+{"event_type": "unit_death", "payload": {"unit_id": 42, "x": 88, "y": 144, "z": 23, ...}}
+```
+
+**Suggested order:** 24 (release), then 22 whenever the
+next playtest happens.
 
 ## Phase 23 — The audit fixes (SHIPPED 2026-12-16)
 
@@ -3377,6 +3829,78 @@ needed them. Every chronicle, real and invented, came out identical after it.
 - "Marks its kills on the Chronicle" is a row of its own under `lost`, named
   `of those`.
 
+## Phases 31 and 32 — Charts that say what happened (PROPOSED 2026-12-17)
+
+Direction agreed with Lorenzo: a Chronicle of the population, a way to record
+chained crises, Nemesis, mood per dwarf, and wealth in total and per dwarf,
+interactive in both the TUI and the Codex. Phases 29 and 30, the Chronicle and
+Nemesis, shipped 2026-12-17 and are in `IMPLEMENTED.md`. Every chart has to work for any fort the logger
+runs on, not only the one the samples come from. Every figure is measured
+on the whole Dangledmines fort (all its files, years 113 to 119, loaded with
+`ingest.load_fort`, so abandoned playthroughs are already out).
+
+### One interaction, shared by all of them
+
+A chart here is a way into the story, not a picture of it. **One moment is
+selected at a time, and every chart marks that same moment.**
+
+| | TUI | Codex |
+|---|---|---|
+| move through time | `←` `→`, one season | hover, or drag along the axis |
+| next or previous crisis | `[` `]` | click its number |
+| open what is selected | `Enter` | click |
+| go to the account of it | `g` | "Read this in the notes" |
+| see where it happened | `m` | "Show it on the map" |
+
+The last two reuse what exists: the Liner notes' sittings, and the Map, whose
+Codex version already has a season slider. Keys act only while a chart has
+focus, as the Map's do. The computation is shared, in `analysis/`; each
+surface only draws.
+
+### Phase 31 — Moods: SHIPPED 2026-12-22, see `IMPLEMENTED.md`.
+
+### Phase 32 — Wealth: SHIPPED 2026-12-22 with phase 43, see `IMPLEMENTED.md`.
+
+### Today's six charts stay
+
+Decided by Lorenzo, 2026-12-17: none of them goes.
+
+## Phases 33 to 35 — A Codex with its own face (PROPOSED 2026-12-17)
+
+Lorenzo's brief: the Codex should not look like a generic AI-made page. Three
+references: sumslab.com (data made human-readable, one thread drawn down the
+page as you scroll), unhued.4wide.jp (a title screen you pass through into the
+world), and mingshendu.com (a world you steer through, each island a section
+with a card and "Step inside").
+
+**What already gives the Codex an identity, and stays:** the uncial letters
+cut on a nine-row grid, lampblack and gold, one monospace face, and the ASCII
+renderer (`paint`/`slate`) that draws the mountain, the tombs, the beasts and
+the museum pieces. Each phase grows from those. None adds a library or a web
+font: the Codex stays one offline file.
+
+**The idea that ties them together:** what you see is *this* fort's, not a
+backdrop. The land you fly over comes from the fort's own region (`D.ground`:
+biome, vegetation, savagery, evil), the mountain you enter is the one
+`massif()` already builds from its halls, and the numbers are its own.
+
+
+### Phase 33 — The threshold: SHIPPED 2026-12-17, see `IMPLEMENTED.md`.
+
+### Phase 34 — Numbers that land: SHIPPED 2026-12-17, see `IMPLEMENTED.md`.
+
+### Phase 34b — The Reckoning: SHIPPED 2026-12-17, see `IMPLEMENTED.md`.
+
+### Phase 35 — The world: SHIPPED 2026-12-17, see `IMPLEMENTED.md`.
+
+Still open from its sample, for a phase of their own if wanted:
+- The museum and the worst crisis as stations of their own, at the level
+  where most of it happened.
+- One line from the Chronicle on a hall's card (the killing ground: "the
+  olm men in autumn 113 took 40 of 59"), by matching crises to halls by level.
+
+**Order:** nothing queued; the two open items above, the wealth event in the logger, or the new scenes' sentences in the Bard.
+
 ## Phase 33 — The threshold (SHIPPED 2026-12-17)
 
 **Question it answers:** whose fort is this, and what is it known for, before
@@ -3785,6 +4309,65 @@ grow into B.
 
 
 ---
+
+## Phases 36 to 40 — Audit of 2026-12-22 (all built and checked)
+
+Measured on `logs/raw`, on DFHack source at 53.15-r2 and 53.18-r1, and on the
+saved Engraving in a browser. 785 tests pass; none of the faults below fails one.
+
+### Phase 36 — One fort, one history
+
+**Question it answers:** can two forts, or two saves of one fort, ever be told
+as one?
+
+Today they can:
+
+| Fault | Evidence |
+|---|---|
+| Two forts from copies of one world share an entity id, so they are grouped as one and the later one is marked abandoned | reproduced with synthetic logs: one fort's dead vanish |
+| Same fort name and entity id in two worlds write to ONE file (the name has no world in it) | reproduced: same loss |
+| `_drop_repeat_events` treats a repeated `report_id` as a repeat | 259 ids repeat across the Dangledmines files, all 259 with different text; 277 real events dropped |
+| Two saves played over the same dates in different files are both kept (`dig` and `autosave 1`) | Id Mersethathel "died" in winter 115 and is in 93 censuses of the living from 118 |
+| The log opens on `SC_WORLD_LOADED`, before the fort's name is readable | 23 stub markers in `session_The_Portentous_Domain.jsonl` |
+| Nothing checks for fortress mode | adventure or legends play would open a log too |
+
+**36a, Python: SHIPPED**, see `IMPLEMENTED.md`. It answers the first four rows
+of the table for logs already on disk. What only 36b can settle: two forts with
+the same name, id and world name, and overlapping saves that no census decides.
+
+**36b: built with 39 and 40 as logger version 18**, below.
+
+### Phase 37 — Liner notes that are notes: SHIPPED 2026-12-22, see `IMPLEMENTED.md`.
+
+### Phase 38 — The Engraving's weakest chapter: SHIPPED 2026-12-22, see `IMPLEMENTED.md`.
+
+### Logger 18 — phases 36b, 39 and 40: BUILT AND PLAYED BY SCRIPT 2026-12-22
+
+See `IMPLEMENTED.md` and `VERIFY.md`. It also covers the Lua halves of phase 22 (places, not the 16x16
+blocks) and phase 32 (wealth, not its chart).
+
+### Phases 41 to 43 — Tell what logger 18 captured (PROPOSED 2026-12-22)
+
+Every name and number below is from the scripted playtest of Dangledmines.
+Three phases, reviewed one at a time. No Lua: all of it is already logged.
+
+### Phase 41 — Who they were to each other: SHIPPED 2026-12-22, see `IMPLEMENTED.md`.
+
+### Phase 42 — A dwarf's page: SHIPPED 2026-12-22, see `IMPLEMENTED.md`.
+
+### Phase 43 — Wealth: SHIPPED 2026-12-22, see `IMPLEMENTED.md`.
+
+### Books, waiting for one
+
+**Books wait for a book.** None was written in the playtest, so there is no real
+line to copy. Planned words, INVENTED: "Kûbuk Lolokidos wrote a poem, The Copper
+Rain." The sample is agreed again when the first one is logged.
+
+### Considered and left out
+
+- **A family tree chapter.** Most parents never lived in the fort, so it would be
+  mostly stubs. Worth another look once phase 42's links exist.
+- **Every memory on the page.** That is the log again, which phase 37 removed.
 
 ## Phase 36a — One fort, one history (Python half)
 
@@ -4506,3 +5089,936 @@ year is "year 9" only below 100; "in 114" already reads as one.
 
 **Added after review:** a level takes three dwarves' deaths to be "the killing
 ground"; below that it is "the scene of a death", or "of two deaths".
+
+## Carried in plan.md until 2026-12-23, not phase-bound
+
+- Suggest `/session-report` after each major change lands (CLAUDE.md rule).
+- **Next playtest: run `python -m analysis.verify_playtest`.** `VERIFY.md`
+  says what to do in-game to exercise each claim; the script grades the
+  resulting log. Phases 7, 8, 9 and 18 have now all executed on a real fort.
+- **ANSWERED 2026-08-14 — `marked_for_slaughter` survives to death.** This
+  was the project's one genuinely uncertain claim, carried here for months:
+  if the flag were cleared before the animal died, butchery detection would
+  have to move to `was_killed`. It is not cleared. Measured over one fort's
+  entire 127-death history (109 carrying the field):
+
+  | | deaths | marked at death |
+  |---|---|---|
+  | fort livestock (`civ_id != -1`) | 39 | **29** |
+  | wildlife (`civ_id == -1`) | 70 | **0** |
+
+  `classify_death` stays on the flag. The 0-of-70 is the control and it is
+  what exposed the check that was grading this: it counted any unmarked
+  animal death as a failure, so a single wild boar — never eligible for the
+  flag — reported a broken build. Fixed to weigh only fort livestock killed
+  on purpose, with `tests/test_slaughter_flag.py` (8 tests, 5 of which fail
+  against the old logic; one passes against both, on purpose, to prove the
+  check kept its teeth rather than being silenced).
+
+  The general lesson is recorded in CLAUDE.md: the question a check asks has
+  to be the question you care about, and "no evidence" must not be able to
+  render as "evidence of failure".
+- Keep README in sync as event types/payloads change.
+- **Phase 20 (live follow) shipped 2026-08-16. Five of six checks pass; one
+  is outstanding.** It is the first claim in this project that no script can
+  grade — it is about the Bard keeping up with a DF that is still running,
+  and nothing in the log records whether it did — so it was watched beside a
+  running fort instead, frame rate included. **Then it crashed on a click
+  into the sittings list.** The cause is fixed (deferred `ListView.clear()`
+  leaving detached rows in Textual's spatial map, the same hazard as the
+  chart panels) but it was never reproducible on demand — 4 harness attempts
+  failed — and **has not recurred in a play session since (2026-08-16)**.
+  That is weak evidence, not a clean bill: the original was a single
+  occurrence, so the base rate is unknown. Carried here rather than closed.
+  `VERIFY.md` → "Phase 20" holds the full dossier — traceback signature,
+  what was already tried, and the containment steps in order — so this can
+  be picked up cold if it resurges. The spec and measurements are in
+  `IMPLEMENTED.md`.
+- **FIXED 2026-09-24 — a nested `TabbedContent` could revert an explicit
+  sub-tab selection.** Click "State of the fort" then The Cemetery fast
+  enough and it used to snap back to Overview. Root cause was not the
+  original hypothesis (lazy default-activation racing the mount) but a
+  stale `TabPane.Focused` echo from the app's own earlier `.focus()` call,
+  confirmed by instrumenting Textual's reactive watchers and forcing a
+  repro. Fixed with `SettledTabbedContent` in `bard/app.py`, which drops
+  that echo for the two nested strips since the app's own focus-forwarding
+  already owns the relationship. Verified 60/60 clean on the instrumented
+  repro (vs. the ~1-in-8–15 baseline) and 10/10 on the real test,
+  uninstrumented; full suite 599/599. GOTCHAS has the full mechanism,
+  including the two ways a half-fix still failed (`event.stop()` alone
+  doesn't disable a same-named base-class handler; dropping `event.stop()`
+  crashed the outer `#panes` tab strip instead of fixing anything) before
+  landing the version that closes it.
+
+## Phase G — App tests that hold on a busy machine (BUILT 2026-12-23)
+
+First of the seven phases (G, A to F) from the audit of 2026-12-23.
+
+**Question it answers:** does a red app test mean a broken app, or a busy machine?
+
+**What was measured.** The first load in a process also imports `lifelines`,
+4.8 s of CPU, inside `settle()`'s 15 s. Beside 16 busy processes first loads
+took 17 to 63 s and all of them finished. With the import paid for beforehand
+the longest was 3.8 s.
+
+**What the reader will see** when a load never finishes:
+
+| What is stuck | Said by | After |
+|---|---|---|
+| the charts never mount | `AssertionError: the fort never finished loading` | 30 s |
+| the reader thread never returns | `Timeout (0:01:40)!` and where each thread was | 100 s |
+
+Both block the turn. The second used to run out the hook's 180 s, which lets
+the turn end.
+
+**Refuses to say:** that the hook always finishes. On a machine with no CPU to
+spare the suite can still pass 180 s, and a hang that starts in the last 100 s
+of it is not caught.
+
+## Phase A — An Engraving you can find (BUILT 2026-12-23)
+
+**Question it answers:** how does somebody who has never read the docs learn
+that the fort can be a web page, and get one?
+
+**What the reader will see, on the command line.** Times are from a prototype.
+
+```
+> python -m bard --engraving
+Reading Dangledmines (years 113-119)…
+The Engraving of Dangledmines: 23 seasons, 57 graves, 33 works, 25 beasts.
+Saved to C:\...\logs\bard\Dangledmines_engraving.html
+Opening it in your browser.
+```
+
+About 12 s for Dangledmines (97,234 events, a page of 731 KB), 6 s for
+Shimmerworks. A fort with none of something leaves it out:
+
+```
+The Engraving of Shimmerworks — The Legendary Realm: 4 seasons, 2 works, 2 beasts.
+```
+
+`--out FILE` saves it there instead and opens nothing, for sharing or scripts:
+
+```
+> python -m bard --engraving --out dangledmines.html
+Reading Dangledmines (years 113-119)…
+The Engraving of Dangledmines: 23 seasons, 57 graves, 33 works, 25 beasts.
+Saved to C:\...\dangledmines.html
+```
+
+When something is wrong (exit code 1 for a log with nothing in it, 2 for a
+mistyped command):
+
+```
+No events found in Alpha.
+bard: error: --out needs a name ending in .html, not dangledmines.txt
+bard: error: --out only goes with --engraving
+```
+
+And if no browser answers, the last line is "Open that file in your browser."
+
+`--help` says: `--engraving   write the whole fort as one web page, and open it`
+
+**What the reader will see, in the app.** A box under the seasons, on the tab
+the app opens on. Clicking it does what `o` does. At 80x24:
+
+```
+││ summer 9       │     ╭─────────╮
+││ autumn 9       │    ╭╯ ─────── ╰╮    The Bard sings of spring 10
+││ winter 9       │    │  ──────   │    ===========================
+││ spring 10      │    ╰╮ ─────   ╭╯    the making of Otin Zes
+││                │     ╰─────────╯
+││                │
+│╰────────────────╯
+│╭─ o ────────────╮
+││ The Engraving  │
+││ this fort as   │
+││ a web page     │
+│╰────────────────╯
+╰──────────────────────────────────────────────────────────────────────────────╯
+ ○ IDLE  nothing written since 00:03 · 1,299 events
+o Engraving f Live l Forts d Detail u Unremembered c Copy p Prompt s Save q Quit
+```
+
+`o` moves from eighth to first in the footer; every other key keeps its order.
+
+**Decisions**
+- The page from the command and the page from `o` are the same bytes. The
+  prototype's already was. What a fort's page needs is gathered in one function
+  that both call, and a test compares the two.
+- Same file as `o` writes, replaced each time. `--unremembered` works as it does
+  there and keeps its own file.
+- `--engraving` takes no file name of its own: `--engraving LOG` would read the
+  log as the name of the page.
+- Not a new tab: the app has nothing to show in one but a button.
+
+**Refuses to do:** open a browser when `--out` is given; touch a log.
+
+**Left to phase D:** where `logs/bard` is once the Bard is installed and not a
+checkout.
+
+## Phase B — One AI prompt, made of the liner notes (BUILT 2026-12-23)
+
+**Question it answers:** what do I paste into an AI to get a song of my fort?
+
+**Today.** `--text --prompt` wraps the event list ("The militia drilled — 474
+blows traded in training", three times over in spring 119) while the app's `p`
+and `s` wrap the liner notes. Neither names the fort, neither can tell the whole
+of it, and both ask for engraved scenes, which the notes never mention.
+
+**On the command line:**
+
+```
+python -m bard --prompt                          the latest season
+python -m bard --prompt --season "autumn 113"    that one
+python -m bard --prompt --whole-fort             every season
+```
+
+Only the prompt is printed. (Not for `| clip` on Windows, as first proposed: stock
+PowerShell spoils the accents in dwarven names. `p` and `P` copy them whole.)
+`--text --prompt`, the old spelling, prints the same as `--prompt`. A season the
+fort does not have, or a flag that goes with nothing, exits 2:
+
+```
+bard: error: no summer 120 in Dangledmines, which runs from autumn 113 to spring 119
+bard: error: --season and --whole-fort only go with --prompt
+```
+
+**The prompt for one season** (spring 119):
+
+```
+You are a dwarven bard performing in the great hall of Dangledmines. Below is a
+factual account of one season there, spring 119, taken from the fortress records.
+
+Compose a song about it. Guidance:
+
+- Stay faithful to the events. Do not invent deaths, artifacts or victories that
+  are not in the record. You may invent detail, mood and imagery around what is
+  there.
+- Where the account says the log does not know something, leave it unknown. An
+  unexplained death can be sung as one.
+- Dwarves value craftsmanship, stone, industry, ancestry and grim endurance.
+  Death is treated as fact rather than tragedy; a well-made object is worth as
+  much praise as a battle won.
+- Give weight to what is rare. What follows "Also this season" is background:
+  use what serves the song and leave the rest.
+- A dwarf's name with dated lines under it is that dwarf's whole life here, from
+  before this season and after it. Sing this season; the rest is who they were
+  and what became of them.
+- Lines marked ✎ were written by the fortress's own overseer, by hand, at the
+  moment they happened. Treat them as the song's spine.
+- Any length and form you like, but favour something that sounds spoken aloud
+  over something that reads as a poem on a page.
+
+Here is the account:
+
+---
+Spring 119 — the death of Sazir Cattenorshar
+
+Sazir Cattenorshar, a miner, bled to death.
+
+Also this season: Zas Kirmörul, the chief medical dwarf, threw a tantrum. [...]
+---
+```
+
+A guideline about something the account does not hold is left out: the one on ✎
+with no such line, the one on dated lives with no life. Spring 119 has neither,
+so its prompt has neither; both are shown here to be read.
+
+**The prompt for the whole fort** differs in two places:
+
+```
+You are a dwarven bard performing in the great hall of Dangledmines. Below is a
+factual account of its history, autumn 113 to spring 119, season by season, taken
+from the fortress records.
+
+Compose one song about all of it. Guidance:
+
+- Do not go season by season. Choose the few events and the few dwarves the
+  fortress would remember, and let the quiet years pass in a line.
+[...]
+- A dwarf's name with dated lines under it is that dwarf's whole life here. It
+  stands under one season and is not repeated.
+```
+
+About 2,350 words of account for Dangledmines' 23 seasons, so nothing is cut.
+
+**In the app.** `p` copies the season on screen, as now, and says there is more:
+
+```
+Copied the prompt for spring 119. Paste it into any AI. P copies the whole fort's.
+Copied the prompt for all of Dangledmines, 23 seasons. Paste it into any AI.
+```
+
+`P` (shift) is not in the footer, which is already 80 columns wide. `s` saves
+the season's notes and prompt as now, and the fort's prompt as a third file,
+`<fort>_whole-fort_bard_prompt.txt`.
+
+**What happens to plain `--text`: kept as it is (agreed 2026-12-23).** It is the
+command-line form of the app's `d`: every event, for checking the notes against.
+Its help changes from "print the curated log" to "print every event of the latest
+sitting; for the story, use --notes". The snapshot does not move. With `d` on, `p`
+still wraps the event list on screen, since that is what was asked for.
+
+The alternative is to retire it and send people to `--notes`. That would lose the
+only way to read every event without the app, and the snapshot test would guard
+output no command prints.
+
+**Refuses to do:** call an AI, hold a key, or cut a long fort in silence.
+
+## Phase C — Notes you can read for years (BUILT 2026-12-23)
+
+**Question it answers:** can I read a long fort start to finish and still tell
+its seasons apart?
+
+**What tires, counted over Dangledmines' 23 seasons.** "Animals died" in 15,
+"the drills went on" in 12, "a mandate" in 8, "close to breaking" in 7. Spring
+117, spring 118 and summer 118 share one title. The closing paragraph stops at
+six sentences and drops whatever comes last, so autumn 117 lost six migrants and an ore strike and
+kept the drills. A death learned of late is in the part that can be dropped.
+
+**What changes:**
+
+1. **Routine is told only when it is news.** Drills and mandates leave the notes,
+   unless the season holds nothing else. Animal deaths are told from ten up.
+   All of it stays in the full log (`d`, or `--text` for the latest sitting).
+2. **The rest is grouped**, in up to three short paragraphs: the beasts; what was
+   made and who came; the troubled and the dead who walk. Things of one kind share
+   a sentence.
+3. **Still six sentences, but the least go first**: re-elections, caravans,
+   masterpieces, who was close to breaking. A death, even one learned of late, is
+   never one of them, and does not count towards the six.
+4. **A season led by beasts is titled by which one ended**, or came.
+5. **Names.** A beast is named in full once a page, then by its first name.
+   A dwarf's earned title is left to the heading of their life: "Asmel Giantbane",
+   not "Asmel Giantbane Atoliden Stibbomäs Ruthösh". In full again if two dwarves
+   would share the short name.
+6. **What a beast hunts** is told when it did nothing else, or from ten up.
+
+The Engraving shows the same words, its "Also this season" in the same short
+paragraphs, and its links still work on a shortened name. The AI prompts get the
+same notes. Lives are not touched.
+
+**Spring 117, before** (135 words)
+
+```
+  Spring 117                                         beast against beast
+
+  The forgotten beast Omot Wavecaves came, a great feathered newt
+  twisted into humanoid form. The forgotten beast Kulur the Ashen Heart
+  came, a gigantic hairy sauropod. The forgotten beast Zitha Spraysplash
+  the Dead came, a gigantic blob composed of water. Kulur the Ashen
+  Heart and Omot Wavecaves killed each other. Omot Wavecaves killed
+  three pond grabbers.
+
+  Also this season: Reg Ducimkizest, a leatherworker, in a mood since
+  winter 116, made Eshomumer, Silentblush, a llama leather shield. The
+  ghost of Nish Tobulatír toppled a microcline table. Îton Eraroddom,
+  Oddom Tangathzuglar and Likot Uvarònul were close to breaking. Sibrek
+  Rulkadôl made a masterpiece and Ïteb Lolokzugob one. The miners struck
+  native platinum and native gold. A guildhall agreement was kept. Two
+  mandates were given, two animals died and the drills went on.
+```
+
+**Spring 117, after** (113 words)
+
+```
+  Spring 117         the end of Kulur the Ashen Heart and Omot Wavecaves
+
+  Three forgotten beasts came: Omot Wavecaves, a great feathered newt
+  twisted into humanoid form; Kulur the Ashen Heart, a gigantic hairy
+  sauropod; and Zitha Spraysplash the Dead, a gigantic blob composed of
+  water. Kulur and Omot killed each other.
+
+  Also this season: Reg Ducimkizest, a leatherworker, in a mood since
+  winter 116, made Eshomumer, Silentblush, a llama leather shield.
+  Sibrek Rulkadôl and Ïteb Lolokzugob made a masterpiece each. The
+  miners struck native platinum and native gold. A guildhall agreement
+  was kept.
+
+  The ghost of Nish Tobulatír toppled a microcline table. Îton
+  Eraroddom, Oddom Tangathzuglar and Likot Uvarònul were close to
+  breaking.
+```
+
+**Autumn 117, before** (117 words)
+
+```
+  Autumn 117                              the death of Ingish Lesastudib
+
+  Ingish Lesastudib, an animal dissector, bled to death.
+
+  Îton Eraroddom, planter
+    spring 117   stumbled around obliviously
+    autumn 117   threw a tantrum, the first of two
+                 destroyed a pecan wood door
+
+  Also this season: The forgotten beast Nguslu Wereguise came, a
+  towering scaly theropod. The forgotten beast Ugosh Gravedusts killed
+  five crundles. Nguslu Wereguise killed one of its own kind, Ugosh
+  Gravedusts, and ten crundles. Zitha Spraysplash the Dead was killed by
+  a troglodyte. Sibrek Rulkadôl, a clothier, withdrew from society and
+  made Borik Koman, The Trench of Spreading, a cave spider silk shoe.
+  The ghost of Îton Uzolmeb howled through the fortress. An animal died
+  and the drills went on.
+```
+
+**Autumn 117, after** (115 words)
+
+```
+  Autumn 117                              the death of Ingish Lesastudib
+
+  Ingish Lesastudib, an animal dissector, bled to death.
+
+  Îton Eraroddom, planter
+    spring 117   stumbled around obliviously
+    autumn 117   threw a tantrum, the first of two
+                 destroyed a pecan wood door
+
+  Also this season: The forgotten beast Nguslu Wereguise came, a
+  towering scaly theropod, and killed another, Ugosh Gravedusts, and ten
+  crundles. Zitha Spraysplash the Dead was killed by a troglodyte.
+
+  Sibrek Rulkadôl, a clothier, withdrew from society and made Borik
+  Koman, The Trench of Spreading, a cave spider silk shoe. Six migrants
+  joined.
+
+  The ghost of Îton Uzolmeb howled through the fortress, and that of
+  Nish Tobulatír was put to rest. Doren Dodókrakust, a dyer, threw a
+  tantrum.
+```
+
+**Winter 117, before** (35 words)
+
+```
+  Winter 117                                              a quiet season
+
+  The forgotten beast Nguslu Wereguise killed a pond grabber. Kûbuk
+  Lolokidos and Doren Dodókrakust were close to breaking. A mandate was
+  given, 11 animals died and the drills went on.
+```
+
+**Winter 117, after** (26 words)
+
+```
+  Winter 117                                              a quiet season
+
+  The forgotten beast Nguslu Wereguise killed a pond grabber. Kûbuk
+  Lolokidos and Doren Dodókrakust were close to breaking. 11 animals
+  died.
+```
+
+**Spring 118, before** (162 words)
+
+```
+  Spring 118                                         beast against beast
+
+  The forgotten beast Simo killed four crundles. The forgotten beast
+  Nguslu Wereguise killed one of its own kind, Simo, and a crundle.
+
+  Ustuth Borushtun, planter
+    autumn 113   was killed by an olm man
+    spring 118   came back as a ghost, and possessed Rimtar Tâmoldeduk
+    summer 118   possessed Îton Giginadil
+    autumn 118   was put to rest
+
+  Såkzul Kìrarlorbam, farmer
+    spring 118   was taken by a fey mood
+                 made Lisatushdish Velstingbol, Notchsaffron the Lined
+                 Barbarian, a horse leather buckler
+    summer 118   stumbled around obliviously
+    winter 118   threw a tantrum
+
+  Also this season: Datan Rakustkegeth, a planter, was taken by a fey
+  mood and made Stibmergigin Debbenevost, Shoreflies the Cheerful Sect,
+  a silver crown. Îton Eraroddom, a planter, threw a tantrum and
+  destroyed a peach wood door. Six dwarves were close to breaking. Ïteb
+  Lolokzugob made two masterpieces and Sibrek Rulkadôl one. Two migrants
+  joined. The cavern collapsed in three places. Two mandates were given
+  and the drills went on.
+```
+
+**Spring 118, after** (140 words)
+
+```
+  Spring 118                                             the end of Simo
+
+  The forgotten beast Nguslu Wereguise killed another, Simo.
+
+  Ustuth Borushtun, planter
+    autumn 113   was killed by an olm man
+    spring 118   came back as a ghost, and possessed Rimtar Tâmoldeduk
+    summer 118   possessed Îton Giginadil
+    autumn 118   was put to rest
+
+  Såkzul Kìrarlorbam, farmer
+    spring 118   was taken by a fey mood
+                 made Lisatushdish Velstingbol, Notchsaffron the Lined
+                 Barbarian, a horse leather buckler
+    summer 118   stumbled around obliviously
+    winter 118   threw a tantrum
+
+  Also this season: Datan Rakustkegeth, a planter, was taken by a fey
+  mood and made Stibmergigin Debbenevost, Shoreflies the Cheerful Sect,
+  a silver crown. Ïteb Lolokzugob made two masterpieces and Sibrek
+  Rulkadôl one. Two migrants joined. The cavern collapsed in three
+  places.
+
+  Îton Eraroddom, a planter, threw a tantrum and destroyed a peach wood
+  door. Six dwarves were close to breaking.
+```
+
+**Summer 118, before** (187 words)
+
+```
+  Summer 118                                         beast against beast
+
+  The forgotten beast Tofì Hatespiders the Black came, a towering blob
+  composed of snow. The forgotten beast Rafovì came, a towering
+  three-eyed elephant. The forgotten beast Snodub Demonpuzzling came, a
+  towering humanoid composed of water. The forgotten beast Nguslu
+  Wereguise killed two of its own kind, Snodub Demonpuzzling and Masli
+  Witchsplashes, and four crundles.
+
+  Vabôk Batôkåblel Nekik, militia commander
+    autumn 113   killed 13 olm men
+                 named a silver spear Udeshokang
+    winter 113   killed four olm men
+    spring 114   killed an olm man
+    summer 118   was taken by a fey mood
+                 made Låluthâst, Floodedfur, a cave spider silk rope
+
+  Likot Uvarònul, bone carver
+    winter 116   slipped into depression
+    summer 118   threw a tantrum
+                 toppled a rhyolite statue
+
+  Also this season: The ghost of Lokum Mörulnum howled through the
+  fortress. The ghost of Iden Kolfikod followed Reg Ducimkizest. Aban
+  Gusilolon, a clothier, threw two tantrums. Doren Dodókrakust, a dyer,
+  destroyed a farm plot. The ghost of Ustuth Borushtun, dead since
+  autumn 113, possessed Îton Giginadil. Îton Eraroddom, a planter,
+  toppled a schist statue. A mandate ended, three animals died and the
+  drills went on.
+```
+
+**Summer 118, after** (182 words)
+
+```
+  Summer 118     the end of Snodub Demonpuzzling and Masli Witchsplashes
+
+  Three forgotten beasts came: Tofì Hatespiders the Black, a towering
+  blob composed of snow; Rafovì, a towering three-eyed elephant; and
+  Snodub Demonpuzzling, a towering humanoid composed of water. The
+  forgotten beast Nguslu Wereguise killed two others, Snodub and Masli
+  Witchsplashes.
+
+  Vabôk Batôkåblel Nekik, militia commander
+    autumn 113   killed 13 olm men
+                 named a silver spear Udeshokang
+    winter 113   killed four olm men
+    spring 114   killed an olm man
+    summer 118   was taken by a fey mood
+                 made Låluthâst, Floodedfur, a cave spider silk rope
+
+  Likot Uvarònul, bone carver
+    winter 116   slipped into depression
+    summer 118   threw a tantrum
+                 toppled a rhyolite statue
+
+  Also this season: Ïteb Lolokzugob and Sibrek Rulkadôl made two
+  masterpieces each and Vabôk Batôkåblel one. Dîshmab Kåtâkgusil was
+  re-elected duke.
+
+  Three ghosts walked: Lokum Mörulnum howled through the fortress, Iden
+  Kolfikod followed Reg Ducimkizest, and Ustuth Borushtun possessed Îton
+  Giginadil. Aban Gusilolon threw two tantrums, Doren Dodókrakust
+  destroyed a farm plot and Îton Eraroddom toppled a schist statue. Zas
+  Kirmörul, Îton Eraroddom and Såkzul Kìrarlorbam were close to
+  breaking.
+```
+
+**Autumn 113 and summer 114** change mostly in their names: "Asmel Giantbane 87 of
+them", "killed by Asmel Giantbane, the champion".
+
+**Refuses to do:** drop a dwarf's death, vary the words for variety's sake, or
+join two events with a "because".
+
+## Phase D (24) — Something a stranger can open (BUILT 2026-12-23)
+
+**BUILT 2026-12-23**, as phase D of the audit; waits for Lorenzo's own look.
+Screenshots and the README are phase E.
+
+**Question it answers:** can a stranger try it in a minute, and log their own fort
+without editing a file?
+
+**Trying it, without the game:**
+
+```
+git clone https://github.com/Lorenzosampedro/df-Fortress-Bard
+cd df-Fortress-Bard
+pip install .
+python -m bard --demo
+```
+
+`--demo` opens the app on a bundled fort, and goes with the other commands:
+`--demo --notes`, `--demo --engraving`. What `s` and `o` write goes to the
+stranger's own folder, never into the bundled one.
+
+**Logging a fort: two copies, nothing to edit, one restart at most.**
+
+| Today | After |
+|---|---|
+| edit `LOG_DIR` in a Lua file | nothing |
+| add a line to `script-paths.txt` | copy what is in `dfhack_script/` into `dfhack-config/scripts/` |
+| add a line to `onMapLoad.init` | copy `onMapLoad.fortress-bard.init` into `dfhack-config/init/` |
+| restart | start the game |
+
+Both folders are DFHack's own and are searched by default: "By default, the
+following folders are searched [...] 1. dfhack-config/scripts", and "DFHack looks
+for files of the form onMapLoad*.init" (Core, *Script paths* and *Init files*,
+shipped with 53.17-r1). The commands keep their short names, `gui/bard-note`. To
+remove it, delete the same files. Registering the repo in `script-paths.txt`, as
+Lorenzo does, stays documented for whoever wants to change the scripts.
+
+**Where the logs go.** Both halves work out the same folder by the same rule:
+
+1. `logs/raw` beside the code, if it already holds a session log. That is
+   Lorenzo's folder, so nothing moves and every old log still opens.
+2. Otherwise `Fortress-Bard/logs` in the user's home folder, made when needed.
+   Saved notes and Engravings go beside it, in `Fortress-Bard/bard`.
+
+In the DFHack console, the first time:
+
+```
+fortress-logger: logging to C:/Users/Urist/Fortress-Bard/logs/session_Dangledmines_425_20261223-160000_3b005f3e.jsonl
+```
+
+And the Bard, when there is nothing there yet:
+
+```
+bard: error: no fort logged yet in C:\Users\Urist\Fortress-Bard\logs. Play one with the
+logger running (docs/setup.md), or see a finished one: python -m bard --demo
+```
+
+`python -m bard FOLDER` opens logs kept anywhere else. A fort logged under Proton
+needs it, as its home folder is not Linux's.
+
+DFHack calls, all in *Lua API* of 53.17-r1: `dfhack.findScript(name)` (:3183, the
+absolute path of a script), `dfhack.filesystem.listdir(path)` (:3051, `{}` if
+missing), `dfhack.filesystem.mkdir_recursive(path)` (:3039). The home folder is Lua's
+own `os.getenv`, `USERPROFILE` or else `HOME`, which is what Python reads too.
+A home folder with an accent in it logged nothing at all at first; found by the
+playtest and mended (GOTCHAS.md).
+
+**`pyproject.toml`.** `pip install .` brings pandas, lifelines, textual, plotext and
+textual-plotext. Jupyter and plotly become `pip install .[notebook]`, pytest
+`.[test]`. `requirements.txt` stays, and asks for all of it as today.
+
+**The demo fort: Dangledmines, whole, with its real rock** (Lorenzo, 2026-12-23).
+The rock was scanned by logger 19 from a copy of the `region4` save, spring 119 day
+13; the log runs on to day 32, played and never saved. One line announces the scan,
+and nothing else of that run is in the bundle. 1.95 MB in all.
+
+What was weighed:
+
+| | Size | Holds | Lacks |
+|---|---|---|---|
+| **Dangledmines, all 8 logs** | 1.7 MB | 23 seasons, a siege with 38 dead, named beasts, ghosts, 57 graves, 33 works, one note by hand | the scanned rock, families, wealth |
+| Dangledmines, newest log | 1.4 MB | its last 11 seasons | also the siege and the note |
+| The QA fort | 0.13 MB | 4 seasons, the scanned rock, families | siege, named beast, slab |
+| A new fort, logger 19 | unknown | could hold everything | days of playing or scripting |
+
+Compressed. The notes take 7 seconds and the Engraving 16. Its notes are the same,
+byte for byte, as from the real folder.
+
+Checked for anything personal: no user name, address or file path, and no time of
+play. What it does hold: save folder names ("region4", "autosave 2") and Lorenzo's
+one note, "The giantess fell into a trap, now caged".
+
+**Proof before it is called done:** a fresh clone in a clean environment, on the
+oldest and newest Python it claims; the demo there; and `tools/playtest.py` with
+the scripts installed the stranger's way, not Lorenzo's.
+
+**Refuses to do:** write into the game's folder by itself (an installer would, and
+two copies are easier to undo), move or rename an existing log, publish to PyPI.
+
+## Phase E — A README that shows it (BUILT 2026-12-23)
+
+**Question it answers:** in half a minute, can a stranger see what this is, want it,
+and try it?
+
+**The README, whole:**
+
+````markdown
+# Fortress Bard
+
+**Your Dwarf Fortress game, remembered.** A small script writes down what happens
+in your fort while you play. The Bard turns it into something to read, and into one
+web page you can walk through.
+
+![Dangledmines cut open: the forest on top, the volcano beside the halls, a red X where each dwarf died](docs/images/fort.png)
+
+*Dangledmines, seven years of a real game, in its own rock. Each red X is where
+dwarves died.*
+
+## Try it now, without the game
+
+You need Python 3.10 or newer.
+
+```bash
+git clone https://github.com/Lorenzosampedro/df-Fortress-Bard
+cd df-Fortress-Bard
+pip install .
+python -m bard --demo --engraving    # that fort as a web page, in your browser
+python -m bard --demo                # the same fort in the terminal
+```
+
+## What you get
+
+**The story, season by season.** Who came, who died and by whose hand, who came
+back as a ghost:
+
+```
+  Summer 114                                                     21 dead
+
+  The forgotten beast Thomo Hateevils the Murky came, an enormous
+  dimetrodon with external ribs. It killed 18 of the 21 dwarves who
+  died. Monom Eralmomuz, a cook, was the first to die, and Rith
+  Izegeshtân, a dwarven child, the last. Thomo was killed by Asmel
+  Giantbane, the champion. The fort had numbered 37; 17 were left.
+
+  Rakust Sitalthob Urthazdudgoth Emäth, spearmaster
+    autumn 113   named a silver spear Tatekanir
+                 killed 59 olm men
+    winter 113   killed six olm men
+    spring 114   killed an olm man
+    summer 114   was killed by the forgotten beast Thomo Hateevils the
+                 Murky
+    winter 116   came back as a ghost, and was put to rest
+```
+
+**The Engraving.** The whole fort as one web page, in one file that works offline
+and can be sent to a friend. Walk its halls, and meet its dead, its beasts and its
+works of art.
+
+| | |
+|---|---|
+| ![The living halls seen from above, bedroom by bedroom](docs/images/halls.png) | ![The Bestiary: a forgotten beast as a statue, on a heap of skulls](docs/images/bestiary.png) |
+| The living halls, elevation 13 | Thomo, who killed 18 dwarves |
+
+**The terminal app.** The same story beside charts of who survives and who is close
+to breaking. It follows your fort while you play.
+
+**A prompt for an AI,** if you want a song of it. The Bard only writes the prompt:
+nothing leaves your computer.
+
+## Log your own fort
+
+You need Dwarf Fortress with [DFHack](https://docs.dfhack.org/). In your Dwarf
+Fortress folder:
+
+1. Copy everything inside `dfhack_script/` into `dfhack-config/scripts/`.
+2. Copy `dfhack_init/onMapLoad.fortress-bard.init` into `dfhack-config/init/`.
+3. Load a fort and play.
+
+Then, during the game or years later:
+
+```bash
+python -m bard                  # your fort, in the terminal
+python -m bard --engraving      # your fort, as a web page
+python -m bard --notes          # the story, printed
+python -m bard --prompt         # the latest season, as a prompt for any AI
+```
+
+The logger only reads the game, apart from a small mark in your save that says which
+log it belongs to. It cannot tell what happened before you installed it. It draws
+your fort's real rock once a map scan is done, about a minute into play.
+
+Tested on Windows with DFHack 53.17-r1. Linux, Mac and Proton are untested.
+[More on setup](docs/setup.md), such as where the logs go and how to write notes of
+your own while you play.
+
+## Read more
+
+| | |
+|---|---|
+| [Setup](docs/setup.md) | Installing, where the logs go, your own notes |
+| [The Bard](docs/bard.md) | Every view, key and option |
+| [What is logged](docs/events.md) | Every event and field |
+| [Your own analysis](docs/analysis.md) | The logs as pandas tables, ready for survival analysis |
+| [Tests](docs/testing.md) and [status](docs/status.md) | For anybody who wants to change it |
+
+`dfhack_script/` is the logger (Lua), `analysis/` reads the logs, and `bard/` tells
+them. The working notes are in [`plan.md`](plan.md), [`GOTCHAS.md`](GOTCHAS.md),
+[`VERIFY.md`](VERIFY.md) and [`IMPLEMENTED.md`](IMPLEMENTED.md).
+
+## License
+
+[MIT](LICENSE).
+````
+
+**Three pictures,** 1280 x 800, taken of the demo fort's Engraving, about 1.5 MB in
+all in `docs/images/`: the fort cut open, the living halls, the Bestiary. Every
+chapter was looked at. The Overview is a drawn mountain, weaker than the real rock.
+The Cemetery and the Museum are good but say the same thing as the Bestiary. Data is
+made to be scrolled, and a still of it is mostly black.
+
+**What leaves the README:** the JSON envelope, the Depths table, the battle and the
+artifact samples, the file-by-file layout and the open threads. All of it is in
+`docs/` already.
+
+**Stale words mended in the same pass:**
+
+- `--fort` help leaves out the bestiary, and says it prints "instead of the
+  session's liner notes". It becomes: "print the State of the fort: its overview,
+  depths, cemetery, bestiary and museum".
+- The Map tab in the app says `o codex`; the page has been the Engraving since
+  phase 34b.
+- `docs/bard.md` says State of the fort has five sections. It has six, with the Map.
+- `docs/setup.md` sends a player to `plan.md` for "Phase 5".
+
+**A test keeps it true:** the notes quoted are the ones `--demo --notes` prints, every
+`python -m bard` line in the README is a command that exists, and every picture and
+link is there.
+
+**Refuses to do:** a GIF (three stills load faster and show more), badges, a list of
+features.
+
+## Phase F — A plan that is only a plan, and one split (BUILT 2026-12-23)
+
+**Question it answers:** can somebody open `plan.md` and see only what is still to
+do, and does any of the four longest files want to be two?
+
+### 1. `plan.md`, from about 1,400 lines to about 110
+
+What it will hold, whole. "How a phase starts" stays word for word.
+
+````markdown
+# Plan
+
+**Live work only.** (as today)
+
+## How a phase starts — the output spec
+(as today)
+
+## Waiting for Lorenzo
+The hand checks of phases A to F, one line each, crossed out as they pass.
+
+## Never tried in the game
+- **A save made by hand, and a save-as.** `world_saved` is in the logs nine times,
+  every one an autosave.
+- **Live follow's crash on a click in the sittings list.** Once, 2026-08-16, never
+  since. `VERIFY.md`, phase 20, has all that is known.
+
+## Ideas, none of them promised
+- **Daily life by 16x16 block** (rest of phase 22): real movement maps. Needs Lua and
+  a playtest.
+- **The 3D view, thought again.** Lorenzo's, for a session of its own. Left from phase
+  35: the museum and the worst crisis as stations, and a line from the Chronicle on a
+  hall's card.
+- **Books.** Logged since logger 18, and none written yet. The words are agreed when
+  there is a real one.
+- **More for State of the fort:** rooms and their quality, food, the standing
+  military, nobles and their mandates, coffins.
+- **A family tree chapter.** Most parents never lived in the fort, so it would be
+  mostly stubs.
+- **Ruff and a CI run,** once the repository is public.
+````
+
+Everything else moves to `IMPLEMENTED.md`, word for word: phases A to E, 6, 16
+(verified), 17, 24, the audits, and the shared rules of 31 to 43. Two of phase 6's
+open items are closed by the logs rather than by hand:
+
+- "The `unit_death` flush has never been exercised": 77 units with combat records in
+  the Dangledmines log also died in it.
+- "Names on the attribution payload are unconfirmed" (`docs/status.md`): confirmed
+  2026-08-10, 76 of 76. Its mark becomes ✅.
+
+**So that things can still be found:** "Find it by area" at the top of
+`IMPLEMENTED.md` stops at phase 9; it gets the later ones (State of the fort, the
+Engraving, the notes, kin and wealth, the scanned rock, installing, refactors). About
+20 comments and docs that say "see plan.md, phase 7" and the like will name
+`IMPLEMENTED.md`, where those phases have long been. Comments only, no code.
+
+### 2. The four files: split one
+
+Measured by which names each part really uses from outside itself.
+
+| File | Lines | What the map shows | Split? |
+|---|---|---|---|
+| `analysis/ingest.py` | 2,466 | Lines 1132 to 2171 use **nothing** from the rest, and the rest uses **nothing** from them | **Yes** |
+| `bard/curate.py` | 2,076 | Combat needs 7 names from the rest. The words for deaths and artifacts could leave, but they sit in one row of formatters, and the 4 that others use already have public names | No |
+| `bard/app.py` | 2,171 | 1,587 lines are one class whose methods share its state. The 447 lines of widgets above it could leave; the class would be as long as before | No |
+| `fortress-logger.lua` | 2,160 | What could leave without its state left in phase 17. The rest is that state, and moving it needs a playtest | No |
+
+**`ingest.py` is two files that share a name.** The first reads logs: finding them,
+decoding lines, telling playthroughs apart, tables for pandas. The second answers
+questions about a whole fort: its names, graves, works, ground, spirits and depths.
+Seven modules already reach into the second for `_records_of`, which is marked private.
+
+- The 22 definitions move to **`analysis/fort_views.py`**, in the same order, about
+  1,050 lines. `ingest.py` keeps about 1,430.
+- `_records_of`, `_stress_category` and `_STRESS_NAMES` lose their underscore, as
+  others use them.
+- Every caller names the new module. Nothing is left behind under the old name.
+
+**It is right only if nothing changes.** Written before and after, and compared byte
+for byte, on the demo and on `logs/raw`: `--notes`, `--text`, `--fort`, `--prompt` and
+`--engraving`. `tests/fixtures/` does not move. A difference means the move is undone.
+
+**A test keeps the seam:** `ingest.py` and `fort_views.py` may not import each other.
+
+**Refuses to do:** rename anything else, tidy code on the way, or shorten the archive.
+
+## Phase 49 — The rock opens into floors (BUILT 2026-12-23)
+
+**Question it answers:** what are the places in this fort, and what is in each one?
+
+The sample was a working page on the demo fort: `logs/bard/_layers/floors.html` (not in
+git; built by `make.py` beside it from `floors.tpl.html`).
+
+**What the reader will see**, in three steps:
+
+1. **The whole rock**, uncut. One button: *Open the floors*.
+2. **The floors.** The block parts at the levels that already have a name, and each
+   piece slides out below the last like a stair. Pointing at one pulls it toward you.
+   On Dangledmines, the names beside the seven pieces:
+
+       The mountain above
+       17 to 14         the graveyard           56 graves
+       13 to 10         the living halls        55% of daily life
+       3                the living halls        7% of daily life
+       -31 to -83       the long stair          7 dwarves died
+       -105 to -108     the cavern floor        62 dwarves died
+       -111 to -112     the cavern wilds        29 creatures met
+
+3. **Inside one.** Clicking a piece takes the others away and brings the camera down to
+   it: turn, pan, zoom, one level at a time, and the other floors listed at the side.
+
+**Refuses to say:** that a floor is as thick as it is drawn. Undug rock is folded so
+the pieces fit on a screen, and the card says so. Opened, a floor is true to scale.
+
+**Decided** (Lorenzo, 2026-12-23): the floors stand as a **stair**. A straight stack was
+tried in the same page and dropped: each floor hid most of the one below.
+
+It **replaces** *Cut open*: one way into the rock, not two. `1` `3` `7` still saw it.
+
+### As built
+
+- The prototype became part of `hew()` in `bard/codex.html`; it is no longer the
+  sample, and nothing else in `bard/` changed.
+- **The pieces exist only while they are apart.** Inside a floor there is one block
+  again, cut at that floor: the view a hall already had. So levels, saws, the ruler,
+  the seasons and "Find it in the fort" did not have to learn about pieces.
+- **Nothing else moved.** Old page and new, drawn at the same six views: the whole and
+  both saws identical, the halls within 26 pixels of 1,040,000. The prototype's rays
+  started 1,200 tiles back instead of 900, and that rounding alone moved 0.3%.
+- Esc goes up a step only for a reader who came by the floors. One sent to a hall by
+  another chapter still leaves at once.
+- One hall opens in two pieces, with the mountain above; no halls, no button.
+- The README's main picture is the open stair with the living halls pulled out. Taking
+  it showed the card covering a floor's name at 1280 wide, so the card is narrower there.
+- 60 frames a second while it parts, none longer than 17 ms, in Chrome.
+- 5 ms a picture for the whole rock, 9 for the open floors, at 1024 x 768 on the same
+  RTX 3050 Ti.

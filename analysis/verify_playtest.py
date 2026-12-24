@@ -1,6 +1,6 @@
 """Check a freshly-played session log against what each phase claimed.
 
-    python -m analysis.verify_playtest            # newest log in logs/raw
+    python -m analysis.verify_playtest            # newest log there is
     python -m analysis.verify_playtest <path>     # a specific log
 
 Three phases of Lua changes have shipped without ever executing: phase 7's
@@ -28,7 +28,7 @@ import json
 import os
 import sys
 
-from analysis.logfiles import find_named, open_log, session_files
+from analysis.logfiles import find_named, log_folder, open_log, session_files
 
 PASS, FAIL, SKIP = "PASS", "FAIL", "SKIP"
 
@@ -1111,7 +1111,7 @@ def check_level_activity(rows, ctx):
 def check_level_sampling_is_cheap(rows, ctx):
     """The cost of the one thing here that runs twelve times an in-game day.
 
-    plan.md predicted "under 2 ms per pass", and a prediction is not a number.
+    IMPLEMENTED.md predicted "under 2 ms per pass", and a prediction is not a number.
     The Lua writes `sample_ms` per flush precisely so this can be graded
     rather than assumed -- the same lesson as the artifact sweep's
     unconditional first-sweep print (GOTCHAS: an instrument that can only ever
@@ -1452,8 +1452,8 @@ def _logs_in(directory):
     return [str(path) for path in session_files(directory)]
 
 
-def newest_log(directory="logs/raw"):
-    found = _logs_in(directory)
+def newest_log(directory=None):
+    found = _logs_in(directory or log_folder())
     return max(found, key=os.path.getmtime) if found else None
 
 

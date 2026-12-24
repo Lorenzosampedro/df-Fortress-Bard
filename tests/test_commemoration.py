@@ -17,7 +17,7 @@ a matching degradation test.
 
 import pandas as pd
 
-from analysis.ingest import build_museum
+from analysis.fort_views import build_museum
 from bard import fort_state
 from bard.curate import (
     _fmt_artifact_image, _fmt_artifact_scene, _fmt_commemoration,
@@ -270,8 +270,9 @@ def notes(all_rows, session_rows):
     harness that calls the subject differently from production tests a
     configuration nothing runs.
     """
-    from analysis.ingest import (
-        build_artifact_commemoration_reads, build_artifact_scene_reads,
+    from analysis.fort_views import (
+        build_artifact_commemoration_reads,
+        build_artifact_scene_reads,
     )
     from bard import curate as curate_module
     whole_fort = session(*all_rows)
@@ -339,7 +340,7 @@ def test_one_heading_per_artifact_even_when_two_scenes_resolve_together():
 def test_enrichment_in_the_same_sitting_that_first_read_it_makes_no_extra_entry():
     """It renders inline in the normal path. Announcing it twice would be
     the back-catalogue bug again."""
-    from analysis.ingest import build_artifact_commemoration_reads
+    from analysis.fort_views import build_artifact_commemoration_reads
     row = ev(900, "artifact_image", scene_payload(
         event_type="HIST_FIGURE_DIED", event_year=114,
         event_subject_name="Urist"))

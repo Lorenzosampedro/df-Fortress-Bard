@@ -7,12 +7,11 @@ reverse.
 [← Back to the README](../README.md)
 
 
-Install dependencies (Python 3.9+ recommended):
+Python 3.10 or newer:
 
 ```bash
-pip install -r requirements.txt
-# on a system-wide Python install without admin rights, use:
-pip install --user -r requirements.txt
+pip install .             # what the Bard needs
+pip install .[notebook]   # and Jupyter and plotly, for analysis/notebooks
 ```
 
 Load session logs into dataframes:
@@ -50,6 +49,9 @@ sessions = split_sessions(timeline)                        # one entry per sitti
 survival = build_survival_table(dfs["arrivals"], dfs["deaths"])
 ```
 
+- `analysis.fort_views` — what a whole fort's timeline says: `build_cemetery`,
+  `build_museum`, `build_overview`, `build_depths`, `build_unit_names` and others.
+  Each takes the timeline.
 - `analysis.seasons.build_seasons(timeline)` — one dict of facts per season:
   its dead and their killers, moods, beasts, and the lives that ran through
   it. `season_slices(timeline)` cuts the raw events the same way.

@@ -1,7 +1,7 @@
 """The Bard's terminal UI.
 
 A curses-style terminal app rather than a web page or a desktop window,
-chosen because it's the closest visual match to DF itself (see plan.md,
+chosen because it's the closest visual match to DF itself (see IMPLEMENTED.md,
 phase 5). It reads the JSONL logs the DFHack script writes; it never talks
 to the game. That's not a limitation of this file, it's the architecture:
 DFHack's Lua can't launch a process and there's no reverse bridge, so the
@@ -15,15 +15,17 @@ Both scopes are labelled in the UI so it's never ambiguous which you're
 looking at.
 """
 
-import re
 import time
 from pathlib import Path
 
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
+from textual.binding import Binding
 from textual.worker import get_current_worker
-from textual.containers import Horizontal, ScrollableContainer, VerticalScroll
+from textual.containers import (
+    Horizontal, ScrollableContainer, Vertical, VerticalScroll,
+)
 from textual.widgets import (
     Footer, Header, Label, ListItem, ListView, SelectionList, Static,
     TabbedContent, TabPane,
@@ -35,26 +37,11 @@ from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.theme import Theme
 
-from analysis.beasts import build_bestiary
-from analysis.chronicle import SEASONS, build_chronicle
-from analysis.ground import scans
-from analysis.logfiles import log_stem, session_files
-from analysis.moods import build_moods
-from analysis.nemesis import build_nemesis
-from analysis.places import build_places
-from analysis.people import build_people
-from analysis.seasons import build_seasons, season_slices
+from analysis.chronicle import SEASONS
+from analysis.logfiles import log_folder, log_stem, session_files
 from analysis.ingest import (
     TICKS_PER_YEAR,
-    build_artifact_commemoration_reads,
-    build_artifact_scene_reads,
-    build_cemetery,
-    build_depths,
-    build_museum,
-    build_overview,
-    build_report_attribution,
     build_survival_table,
-    build_unit_names,
     describe_source,
     list_log_sources,
     load_fort,
@@ -64,6 +51,7 @@ from bard import crests
 from bard import codex as codex_module
 from bard import curate as curate_module
 from bard import fort_state as fort_state_module
+from bard import gather
 from bard import live as live_module
 from bard import nemesis as nemesis_module
 from bard import notes as notes_module
@@ -72,10 +60,11 @@ from bard.chronicle import ChroniclePanel
 from bard.moods import MoodsPanel
 from bard.nemesis import NemesisPanel
 from bard.fort_map import FortMap
-from bard.prompt import build_prompt
+from bard.prompt import build_prompt, fort_prompt
 
-DEFAULT_LOG_DIR = Path(__file__).resolve().parent.parent / "logs" / "raw"
-OUTPUT_DIR = Path(__file__).resolve().parent.parent / "logs" / "bard"
+DEFAULT_LOG_DIR = log_folder()
+OUTPUT_DIR = DEFAULT_LOG_DIR.parent / "bard"
+DEMO_DIR = Path(__file__).resolve().parent / "demo"
 
 # Below this a plot stops being a plot: the axes and legend eat the columns
 # and the data has nowhere left to go.
@@ -160,11 +149,6 @@ def _total_size(files):
     if total >= 1024:
         return f"{total / 1024:.0f} KB"
     return f"{total} bytes"
-
-
-def _slug(text):
-    """`text` as part of a file name: letters and digits, dashes between."""
-    return re.sub(r"[^\w]+", "-", str(text)).strip("-_") or "fort"
 
 
 def _season_row(page):
@@ -516,6 +500,17 @@ class SettledTabbedContent(TabbedContent):
         event.prevent_default()
 
 
+class EngravingBox(Static):
+    """Says what `o` is for, where the app opens, and is `o` when clicked."""
+
+    def __init__(self):
+        super().__init__("The Engraving\nthis fort as\na web page", id="engraving-box")
+        self.border_title = "o"
+
+    def on_click(self):
+        self.app.action_open_codex()
+
+
 class BardApp(App):
     """The Bard."""
 
@@ -526,13 +521,23 @@ class BardApp(App):
     Screen { background: #14100c; }
 
     /* SESSIONS_WIDTH, which the notes' line width is worked out from. */
+    #seasons-column { width: 18; }
     #sessions {
         width: 18;
+        height: 1fr;
         border: round #4a3b22;
         background: #14100c;
     }
     #sessions:focus { border: round #7a6a4f; }
     #sessions > ListItem { padding: 0 1; }
+    #engraving-box {
+        height: 5;
+        padding: 0 1;
+        border: round #4a3b22;
+        border-title-color: #c98500;
+        color: #8a7a5a;
+    }
+    #engraving-box:hover { border: round #c98500; color: #d8c9a3; }
     #notes-scroll { width: 1fr; }
 
     #panes {
@@ -623,14 +628,17 @@ class BardApp(App):
 
     BINDINGS = [
         # One word each: the long forms pushed Quit off a 120-column footer.
+        # `o` first: it is the one key a newcomer would not guess the use of.
+        ("o", "open_codex", "Engraving"),
         ("f", "toggle_follow", "Live"),
         ("l", "pick_log", "Forts"),
         ("d", "toggle_detail", "Detail"),
         ("u", "toggle_unremembered", "Unremembered"),
         ("c", "copy_log", "Copy"),
         ("p", "copy_prompt", "Prompt"),
+        # Not in the footer, which is full at 80 columns: `p` says it is here.
+        Binding("P", "copy_fort_prompt", "Prompt, whole fort", show=False),
         ("s", "save", "Save"),
-        ("o", "open_codex", "Engraving"),
         ("q", "quit", "Quit"),
     ]
 
@@ -743,7 +751,9 @@ class BardApp(App):
                 # view while doing nothing in any of them.
                 with TabPane("Liner notes", id="tab-notes"):
                     with Horizontal():
-                        yield ListView(id="sessions")
+                        with Vertical(id="seasons-column"):
+                            yield ListView(id="sessions")
+                            yield EngravingBox()
                         with VerticalScroll(id="notes-scroll"):
                             yield Static(id="liner-notes")
                 # One sub-tab per chart, built from the CHARTS registry so a
@@ -1027,33 +1037,15 @@ class BardApp(App):
                 fort = load_fort(source, include_abandoned=unremembered)
             timeline = fort["timeline"]
             sessions = load_timeline_sessions(timeline)
-            pages = season_slices(timeline, _EMPTY_SESSION_EVENTS) or season_slices(timeline)
+            pages = gather.pages(timeline)
             if not paint(self._apply_sessions, sessions, pages, fort["dataframes"],
                          len(timeline), live):
                 return
 
             # Stage 2 -- the indexes the account needs, then the account.
             #
-            # Built from the whole fort, not per session. report_id and
-            # unit_id are world-global, but a snapshot covering a fight
-            # routinely lands in a different session than the fight, and a
-            # unit's name is only recorded in the session it arrived or died
-            # in -- so a per-session index silently drops most of the joins
-            # the log already contains. See curate.curate().
-            #
-            # The artifact reads are whole-fort for a related reason: every
-            # sitting re-reads the scenes it can still reach, so per session
-            # the account would reprint the fort's whole back catalogue of
-            # engravings. `later_reads` covers scenes whose commemoration
-            # resolved in a LATER sitting than the one that read them -- the
-            # account reports those where they were learned.
-            indexes = {
-                "attribution": build_report_attribution(timeline),
-                "unit_names": build_unit_names(timeline),
-                "first_read": build_artifact_scene_reads(timeline),
-                "later_reads": build_artifact_commemoration_reads(timeline),
-                "seasons": {season["q"]: season for season in build_seasons(timeline)},
-            }
+            # Whole-fort, never per session: `gather.indexes` says why.
+            indexes = gather.indexes(timeline)
             if not paint(self._apply_indexes, indexes):
                 return
 
@@ -1064,20 +1056,7 @@ class BardApp(App):
             # ACCUMULATES across sittings where the other three take the
             # newest sweep, because "where does this fort happen" is a
             # question about elapsed time.
-            depths = build_depths(timeline)
-            state = {
-                "cemetery": build_cemetery(timeline),
-                "museum": build_museum(timeline),
-                "bestiary": build_bestiary(timeline),
-                "overview": build_overview(timeline),
-                "depths": depths,
-                "places": build_places(timeline, indexes["attribution"], depths),
-                "chronicle": build_chronicle(timeline),
-                "nemesis": build_nemesis(timeline),
-                "people": build_people(timeline),
-                "moods": build_moods(timeline),
-                "scans": scans(timeline, source["files"]),
-            }
+            state = gather.census(timeline, source, indexes["attribution"])
             if not paint(self._apply_fort_state, state):
                 return
 
@@ -1750,7 +1729,7 @@ class BardApp(App):
         # The marker keeps an account that includes discarded history from
         # overwriting the one that does not.
         self._current_stem = (
-            f"{_slug(self.source['label'])}_{page['year']}-{page['q'] % 4 + 1}"
+            f"{phrasing.slug(self.source['label'])}_{page['year']}-{page['q'] % 4 + 1}"
             f"-{page['season']}" + ("_full-log" if self.detailed else "")
             + ("_unremembered" if self.unremembered else ""))
 
@@ -2034,8 +2013,28 @@ class BardApp(App):
     def action_copy_prompt(self):
         if self._no_notes_yet():
             return
-        self.copy_to_clipboard(build_prompt(self.current_text))
-        self.notify("Notes + bard prompt copied — paste into any LLM.")
+        self.copy_to_clipboard(self._season_prompt())
+        self.notify(f"Copied the prompt for {self._season_on_screen()}. Paste it into "
+                    "any AI. P copies the whole fort's.")
+
+    def action_copy_fort_prompt(self):
+        if self._no_notes_yet():
+            return
+        self.copy_to_clipboard(self._fort_prompt())
+        count = len(self.seasons)
+        self.notify(f"Copied the prompt for all of {self.source['label']}, {count} "
+                    f"season{'' if count == 1 else 's'}. Paste it into any AI.")
+
+    def _season_on_screen(self):
+        return _season_row(self.pages[self._session_index])
+
+    def _season_prompt(self):
+        # What is on screen, so with `d` on it is every event of the season.
+        return build_prompt(self.current_text, self.source["label"],
+                            self._season_on_screen())
+
+    def _fort_prompt(self):
+        return fort_prompt(self.seasons.values(), self.source["label"])
 
     def action_open_codex(self):
         """Write everything known about this fort as a web page, and open it."""
@@ -2046,11 +2045,10 @@ class BardApp(App):
             return
         self._codex_writing = True
         self.notify("Writing the Engraving — it opens in your browser when done.")
-        remembered = "_unremembered" if self.unremembered else ""
         # Gathered here and not in the thread, so a live refresh landing
         # halfway cannot put two readings of the fort on one page.
         self._codex_worker(
-            OUTPUT_DIR / f"{_slug(self.source['label'])}_engraving{remembered}.html",
+            OUTPUT_DIR / codex_module.file_name(self.source["label"], self.unremembered),
             {"source": self.source, "pages": self.pages,
              "seasons": self.seasons, "events": self._live_events, "dataframes": self.dataframes,
              "survival": self.survival, "cemetery": self.cemetery,
@@ -2093,16 +2091,13 @@ class BardApp(App):
         notes_path = OUTPUT_DIR / f"{stem}_liner_notes.txt"
         prompt_path = OUTPUT_DIR / f"{stem}_bard_prompt.txt"
         notes_path.write_text(self.current_text, encoding="utf-8")
-        prompt_path.write_text(build_prompt(self.current_text), encoding="utf-8")
-        self.notify(f"Saved {notes_path.name} and its prompt to {OUTPUT_DIR}")
-
-
-# Events that mean "the logger was running", not "something happened in the
-# fort". A session containing only these is a stub.
-_EMPTY_SESSION_EVENTS = frozenset({
-    "session_started", "session_ended", "world_saved", "bard_requested",
-    "report_attribution",
-})
+        prompt_path.write_text(self._season_prompt(), encoding="utf-8")
+        fort_path = OUTPUT_DIR / (
+            f"{phrasing.slug(self.source['label'])}_whole-fort"
+            f"{'_unremembered' if self.unremembered else ''}_bard_prompt.txt")
+        fort_path.write_text(self._fort_prompt(), encoding="utf-8")
+        self.notify(f"Saved {notes_path.name}, its prompt and the whole fort's "
+                    f"to {OUTPUT_DIR}")
 
 
 def load_timeline_sessions(timeline):
@@ -2124,7 +2119,7 @@ def load_timeline_sessions(timeline):
     sessions = split_sessions(timeline)
     worth_showing = [
         s for s in sessions
-        if not set(s["events"]["event_type"]).issubset(_EMPTY_SESSION_EVENTS)
+        if not set(s["events"]["event_type"]).issubset(gather.EMPTY_SESSION_EVENTS)
     ]
     # A fort whose every session is a stub (a fresh embark, or a log that
     # only ever recorded markers) would otherwise render an empty picker
@@ -2132,8 +2127,9 @@ def load_timeline_sessions(timeline):
     return worth_showing or sessions
 
 
-def find_default_log():
-    """A file belonging to the fort to open on startup.
+def find_default_log(folder=None):
+    """A file belonging to the fort to open on startup, from `folder` or the
+    logger's own.
 
     "Most recently modified" is the intent -- the fort you were just
     playing -- but applying it per FILE picks wrong whenever a fort's log is
@@ -2145,10 +2141,11 @@ def find_default_log():
     written seconds apart are two halves of one afternoon; the bigger one is
     the fort, the smaller is an autosave that happened to land last.
     """
-    if not DEFAULT_LOG_DIR.is_dir():
+    folder = Path(folder or DEFAULT_LOG_DIR)
+    if not folder.is_dir():
         return None
 
-    sources = list_log_sources(DEFAULT_LOG_DIR)
+    sources = list_log_sources(folder)
     if sources:
         newest = max(s["modified"] for s in sources)
         # Same-afternoon writes count as contemporary; an hour is well
@@ -2167,7 +2164,7 @@ def find_default_log():
         return max(best["files"], key=lambda f: Path(f).stat().st_mtime)
 
     logs = sorted(
-        session_files(DEFAULT_LOG_DIR),
+        session_files(folder),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )

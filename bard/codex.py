@@ -52,7 +52,7 @@ def _notes(pages, seasons, indexes, people):
     for page in pages:
         season = seasons.get(page["q"])
         said = notes.compose(season) if season else {
-            "gist": "", "paragraphs": [], "aside": "", "undone": False}
+            "gist": "", "paragraphs": [], "aside": [], "undone": False}
         whose = [life["hf"] for life in season["lives"] + season["crowded_out"]
                  ] if season else []
         own = [{**life, **_about(people, hf)} for life, hf in zip(
@@ -97,11 +97,12 @@ def _others(people, have_page, seasons):
     return sorted(pages, key=lambda page: page["who"])
 
 
-def _names(lives, graves, works, bestiary, nemesis, unit_names):
+def _names(lives, graves, works, bestiary, nemesis, unit_names, short=()):
     """[[name as the notes write it, chapter, place in it]], longest first.
 
     What the page can turn into a link. A name two things answer to is left
-    out: the notes do not say which is meant, so neither may a link.
+    out: the notes do not say which is meant, so neither may a link. `short` is
+    what the notes call those with an earned title.
     """
     found = collections.defaultdict(set)
     for n, life in enumerate(lives):
@@ -129,6 +130,11 @@ def _names(lives, graves, works, bestiary, nemesis, unit_names):
     for n, killer in enumerate(nemesis_module.rows_of(nemesis) if nemesis else []):
         if notes.own_name(killer["name"]) and killer["name"] not in known:
             found[notes.called(killer["name"])].add(("foe", n))
+
+    for full, name in dict(short).items():
+        whole = found.get(notes.reader_name(full))
+        if whole:
+            found[notes.reader_words(name)] |= whole
 
     links = []
     for name, things in found.items():
@@ -431,7 +437,8 @@ def build_codex(source, *, pages, seasons, events, dataframes, survival, indexes
         "seasons": _seasons(dataframes.get("deaths"), places),
         "notes": told, "lives": lives,
         "names": _names(lives, graves, works, bestiary, nemesis,
-                        indexes["unit_names"]),
+                        indexes["unit_names"],
+                        next(iter(seasons.values()))["short"] if seasons else {}),
         "charts": _charts(built),
         "scenes": reckoning.scenes(
             fort=source["label"], years=places.get("years") or [0, 0], built=built,
@@ -463,6 +470,21 @@ def page(data):
     """The whole page, as text."""
     return TEMPLATE.read_text(encoding="utf-8").replace(
         DATA_SLOT, inline_json(data))
+
+
+def file_name(label, unremembered=False):
+    """What the page of the fort called `label` is saved as."""
+    return (f"{phrasing.slug(label)}_engraving"
+            f"{'_unremembered' if unremembered else ''}.html")
+
+
+def holds(data):
+    """What is on the page, counted: "23 seasons, 57 graves". Nothing it has
+    none of."""
+    kinds = (("notes", "season"), ("graves", "grave"), ("works", "work"),
+             ("beasts", "beast"))
+    return ", ".join(f"{len(data[key])} {one}{'' if len(data[key]) == 1 else 's'}"
+                     for key, one in kinds if data[key])
 
 
 def write_codex(data, path):

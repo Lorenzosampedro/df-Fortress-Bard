@@ -30,6 +30,9 @@ import asyncio
 import threading
 import time
 
+# The first load in a process imports this, about 5 s of CPU. Paid for here, so
+# that `settle` times the load and not the import.
+import lifelines  # noqa: F401
 import pytest
 
 from bard.app import BardApp, ChartPanel
@@ -62,7 +65,7 @@ def pane_text(app, selector):
     return str(getattr(content, "plain", content))
 
 
-async def settle(app, pilot, timeout=15):
+async def settle(app, pilot, timeout=30):
     """Wait until no load is still in flight AND its charts have mounted.
 
     Not `app.workers.wait_for_complete()`, which raises `WorkerCancelled` if

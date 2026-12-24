@@ -8,7 +8,8 @@ less the traders, envoys and visitors who merely share it.
 
 import collections
 
-from .ingest import TICKS_PER_YEAR, _records_of, build_unit_names
+from .fort_views import build_unit_names, records_of
+from .ingest import TICKS_PER_YEAR
 from .schema import _present
 
 # What to call the fort when no citizen's arrival was ever logged. Fortress
@@ -20,7 +21,7 @@ def payloads(events, *kinds):
     """(absolute tick, event_type, payload), oldest first."""
     rows = [(int(row["year"]) * TICKS_PER_YEAR + int(row["tick"]),
              row["event_type"], row["payload"])
-            for row in _records_of(events, *kinds)
+            for row in records_of(events, *kinds)
             if isinstance(row["payload"], dict)]
     rows.sort(key=lambda row: row[0])
     return rows

@@ -52,8 +52,12 @@ def render_account(log_path):
     session-scoped index silently drops most joins -- see curate.curate).
     Rebuilding it here keeps that visible; calling main() would hide it.
     """
+    from analysis.fort_views import (
+        build_report_attribution,
+        build_unit_names,
+    )
     from analysis.ingest import (
-        build_report_attribution, build_unit_names, load_timeline,
+        load_timeline,
         split_sessions,
     )
     from bard import curate

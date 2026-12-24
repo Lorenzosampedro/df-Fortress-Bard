@@ -13,7 +13,7 @@ import re
 import pandas as pd
 import pytest
 
-from analysis import ingest
+from analysis import fort_views, ingest
 from analysis.beasts import build_bestiary
 from analysis.places import build_places
 from analysis.seasons import build_seasons, season_slices
@@ -34,16 +34,16 @@ def _known(tmp_path, **fort):
         "events": len(timeline), "dataframes": frames,
         "survival": ingest.build_survival_table(
             frames.get("arrivals"), frames.get("deaths")),
-        "cemetery": ingest.build_cemetery(timeline),
-        "museum": ingest.build_museum(timeline),
+        "cemetery": fort_views.build_cemetery(timeline),
+        "museum": fort_views.build_museum(timeline),
         "bestiary": build_bestiary(timeline),
-        "overview": ingest.build_overview(timeline),
+        "overview": fort_views.build_overview(timeline),
         "places": build_places(timeline),
         "indexes": {
-            "attribution": ingest.build_report_attribution(timeline),
-            "unit_names": ingest.build_unit_names(timeline),
-            "first_read": ingest.build_artifact_scene_reads(timeline),
-            "later_reads": ingest.build_artifact_commemoration_reads(timeline)},
+            "attribution": fort_views.build_report_attribution(timeline),
+            "unit_names": fort_views.build_unit_names(timeline),
+            "first_read": fort_views.build_artifact_scene_reads(timeline),
+            "later_reads": fort_views.build_artifact_commemoration_reads(timeline)},
     }
 
 
@@ -102,6 +102,14 @@ def test_an_old_stone_is_not_linked_to_somebody_living_with_the_name():
     bo = "Urist Bo, Miner"
     assert _links([(bo, 5, False)], [bo]) == {}
     assert _links([(bo, 5, False)]) == {"Urist Bo": ["grave"]}
+
+
+def test_a_dwarf_told_without_their_title_still_leads_to_their_life():
+    full, short = "Rakust Sital Urthaz Emäth", "Rakust Sital"
+    links = codex._names([{"who": full}], [], [], {"beasts": []}, None, {},
+                         {full: short, "Kol Ax Bemb": "Kol Ax"})
+    # Kol has no page here, so there is nowhere to lead.
+    assert sorted(links) == [[short, "life", 0], [full, "life", 0]]
 
 
 def test_a_work_is_linked_by_the_word_the_notes_use():
@@ -310,6 +318,26 @@ def test_a_fort_in_its_own_rock_is_sent_nowhere_but_the_rock():
     assert "if (id === 'map' && rocky) return World.open()" in page
     # And if the rock cannot be drawn after all, the Map comes back.
     assert re.search(r"rocky = false;.*data-id=map\]'\)\.hidden = false", page)
+
+
+def test_the_shader_has_room_for_every_floor():
+    """The rock opens into a floor for each hall and one for the mountain above.
+    One more than the shader holds is not drawn, and nothing says so.
+    """
+    page = codex.TEMPLATE.read_text(encoding="utf-8")
+    assert int(re.search(r"const MOST = (\d+)", page).group(1)) >= codex.MOST_HALLS + 1
+
+
+def test_every_view_of_the_rock_says_it_is_not_the_stair():
+    """The camera keeps what a move does not name. A view that forgot `room` or
+    `shaft` would stand off to the side, or lit as a shaft, only when reached
+    from the floors.
+    """
+    page = codex.TEMPLATE.read_text(encoding="utf-8")
+    rock = page[page.index("async function hew("):page.index("/* ---------- the world ----------")]
+    views = re.findall(r"\{ x[:,][^{}]*?top:[^{}]*?\}", rock)
+    assert len(views) == 3, views  # the whole, a level, a stair
+    assert all("room:0" in view and "shaft:" in view for view in views), views
 
 
 def test_a_hidden_button_in_the_menu_is_hidden():

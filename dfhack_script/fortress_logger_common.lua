@@ -1,8 +1,7 @@
 -- fortress_logger_common.lua
 -- Shared config/helpers between fortress-logger.lua (continuous event
 -- capture) and gui/bard.lua (the player-triggered Bard command). Kept in
--- one place so LOG_DIR only needs to be set once per machine (see
--- README setup step 1), and so the Bard always targets the exact file
+-- one place so there is one LOG_DIR, and so the Bard always targets the exact file
 -- fortress-logger.lua currently has open -- not a second, independently
 -- recomputed guess at the path, which could drift: dfhack.world.
 -- ReadWorldFolder()'s os.time() fallback name is fixed once at session
@@ -19,12 +18,49 @@
 -- the real pattern used by DFHack/scripts/remove-stress.lua.
 --@module = true
 
--- Absolute path to this repo's logs/raw folder. The script runs inside
--- DFHack's own process (working directory is the DF install, not this
--- repo), so this can't be resolved automatically from the script's own
--- location -- set it once for your machine. Forward slashes work fine
--- on Windows.
-LOG_DIR = 'C:/Users/LENOVO/Documents/GitHub/df-Fortress-Bard/logs/raw'
+-- `path` as the disk spells it. Windows gives os.getenv a name like "Dórin" in
+-- its old encoding, and every file call in here wants UTF-8 and raises on
+-- anything else (tried in the game, see GOTCHAS.md). A folder listing is UTF-8,
+-- so an accented part is looked up in the folder above it.
+local function as_on_disk(path)
+    local found = path:match('^[^/]*')
+    for part in path:gmatch('/([^/]+)') do
+        if part:find('[\128-\255?]') then
+            local shape = '^' .. part:gsub('[%^%$%(%)%%%.%[%]%*%+%-]', '%%%0')
+                                     :gsub('[\128-\255?]+', '[\128-\255]+') .. '$'
+            local alike = {}
+            for _, name in ipairs(dfhack.filesystem.listdir(found .. '/')) do
+                if name:match(shape) then alike[#alike + 1] = name end
+            end
+            if #alike == 1 then part = alike[1] end
+        end
+        found = found .. '/' .. part
+    end
+    return found
+end
+
+-- Where the logs go: `logs/raw` beside this folder if it already holds some,
+-- and otherwise Fortress-Bard/logs in the player's home folder. The Bard finds
+-- them by the same rule, `log_folder` in analysis/logfiles.py: change both.
+--
+-- Sources, Lua API.rst: dfhack.findScript under dfhack.internal.findScript (the
+-- absolute path of a script, forward slashes, nil on failure);
+-- dfhack.filesystem.listdir ({} if the folder does not exist).
+function default_log_dir()
+    local here = dfhack.findScript('fortress_logger_common')
+    local beside = here and here:gsub('[^/]*/[^/]*$', '') .. 'logs/raw'
+    for _, name in ipairs(beside and dfhack.filesystem.listdir(beside) or {}) do
+        if name:match('^session_.*%.jsonl$') or name:match('^session_.*%.jsonl%.gz$') then
+            return beside
+        end
+    end
+    local home = os.getenv('USERPROFILE') or os.getenv('HOME') or '.'
+    return as_on_disk((home:gsub('\\', '/'))) .. '/Fortress-Bard/logs'
+end
+
+-- To keep them somewhere else, put that folder here, as 'D:/my/logs', and open
+-- it with `python -m bard D:/my/logs`.
+LOG_DIR = default_log_dir()
 
 -- Standard DF calendar: 12 months/year (0-11), 3 months per season.
 SEASON_NAMES = {
@@ -329,12 +365,20 @@ function encode_event(event_type, payload)
     return json.encode(envelope, {pretty = false})
 end
 
--- Side effect (printing a warning) -- guarded so it only runs when this
--- script is actually loaded standalone, not every time another script
--- reqscript()'s it.
-if not dfhack_flags.module then
-    if not dfhack.filesystem.isdir(LOG_DIR) then
-        dfhack.printerr('fortress-logger: LOG_DIR does not exist or is not a directory: ' .. LOG_DIR)
-        dfhack.printerr('fortress-logger: edit LOG_DIR in dfhack_script/fortress_logger_common.lua')
+-- Make the folder. False, and said on the console, if that cannot be done.
+-- Source: Lua API.rst, dfhack.filesystem.mkdir_recursive (true if the folder was
+-- created or already existed).
+function have_log_dir()
+    local ok, made = pcall(dfhack.filesystem.mkdir_recursive, LOG_DIR)
+    if ok and made then
+        return true
     end
+    dfhack.printerr('fortress-logger: cannot make the folder ' .. LOG_DIR)
+    dfhack.printerr('fortress-logger: set LOG_DIR in fortress_logger_common.lua to one you can write to')
+    return false
+end
+
+-- Typed as a command, this script says where the logs go.
+if not dfhack_flags.module then
+    dfhack.println('fortress-logger: logs go to ' .. LOG_DIR)
 end

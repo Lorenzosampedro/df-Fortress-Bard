@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fortress-bard"
+version = "0.1.0"
+description = "A Dwarf Fortress journal: DFHack logs the fort, the Bard tells it back."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+# What `python -m bard` needs. requirements.txt also asks for the extras below.
+dependencies = [
+    "pandas",
+    "lifelines",
+    "textual",
+    "plotext",
+    "textual-plotext",
+]
+
+[project.optional-dependencies]
+notebook = ["plotly", "jupyter"]
+test = ["pytest>=9"]
+
+[project.urls]
+Homepage = "https://github.com/Lorenzosampedro/df-Fortress-Bard"
+
+[tool.setuptools]
+packages = ["analysis", "bard", "bard.demo"]
+
+[tool.setuptools.package-data]
+bard = ["codex.html"]
+"bard.demo" = ["*.json", "*.jsonl", "*.jsonl.gz"]

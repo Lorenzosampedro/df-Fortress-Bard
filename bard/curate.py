@@ -3,9 +3,9 @@
 Turns a session's raw event timeline into readable, chronological prose.
 Curated, not a dump: a real session is ~75% combat spam, and a wall of
 "the militia commander hacks the wrestler in the left upper leg" is not a
-story. The rules for what survives are documented in plan.md (phase 5).
+story. The rules for what survives are documented in IMPLEMENTED.md (phase 5).
 
-Two things keep this extensible rather than a fixed list, per plan.md's
+Two things keep this extensible rather than a fixed list, per IMPLEMENTED.md's
 "built to grow" principle:
 
 1. FORMATTERS -- one function per event type, looked up by name (same
@@ -26,11 +26,13 @@ import bisect
 import re
 
 from analysis import schema
+from analysis.fort_views import (
+    build_report_attribution,
+    build_unit_names,
+)
 from analysis.ingest import (
     BRANCH_ABANDONED,
     TICKS_PER_YEAR,
-    build_report_attribution,
-    build_unit_names,
     classify_arrival,
 )
 from bard import phrasing
@@ -852,7 +854,7 @@ def _aggregate_artifacts(creation_rows, image_rows, first_read=None):
     own entry, stated as the reading it is rather than as a discovery.
 
     `first_read` should be built from the WHOLE fort (see
-    ingest.build_artifact_scene_reads) and is what keeps that from becoming
+    fort_views.build_artifact_scene_reads) and is what keeps that from becoming
     a treadmill: the Lua clears its captured-scene set on every world load,
     so each sitting re-sweeps from scratch and re-emits every scene it can
     still read. Session-local, this printed the fort's entire back catalogue
@@ -1036,7 +1038,7 @@ FORMATTERS = {
     # ---- Added in phase 7b ----
     # These categories were being dropped by the Lua whitelist, so no fort
     # has ever had them in its account. Counts in brackets are from the
-    # census of one live fort's 10,000-report window (plan.md phase 7).
+    # census of one live fort's 10,000-report window (IMPLEMENTED.md phase 7).
 
     # Ghosts [12 + 2]. The fort is haunted and the log never said so.
     "ghost_attack": _fmt_report_text,
