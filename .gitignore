@@ -36,6 +36,7 @@ env/
 
 # Local-only personal/career context (not for the public repo)
 memory.md
+.claude/skills/session-report/
 
 # OS
 .DS_Store

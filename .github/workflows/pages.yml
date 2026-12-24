@@ -1,0 +1,46 @@
+# Puts the demo fort's Engraving on the web, for the link in the README:
+# https://lorenzosampedro.github.io/df-Fortress-Bard/
+# The page is made here, never committed, so it is always today's code.
+# Needs Settings > Pages > Source set to "GitHub Actions", once.
+name: Demo Engraving
+
+on:
+  push:
+    branches: [master]
+    paths: ["bard/**", "analysis/**", "pyproject.toml", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push waits for a deploy under way rather than cutting it off.
+concurrency:
+  group: pages
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install .
+      - run: mkdir site
+      - run: python -m bard --demo --engraving --out site/index.html
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

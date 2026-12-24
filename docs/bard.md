@@ -682,6 +682,10 @@ screen into one page, `<fort>_engraving.html` in that same folder, and opens it 
 browser. It needs no server and no network, so it can be kept or sent to
 somebody. It is a snapshot: write it again for a newer one, which replaces it.
 
+The demo fort's is [on the web](https://lorenzosampedro.github.io/df-Fortress-Bard/).
+`.github/workflows/pages.yml` makes it again and publishes it to GitHub Pages on
+every push to `master` that touches the code or the demo fort.
+
 **The threshold.** Opened without a chapter in the address, the page first
 flies over the fort's own kind of country at night: pines for a conifer
 forest, bare hills for grassland, dunes for desert, a red moon over an evil

@@ -167,6 +167,8 @@ nobility/leadership changes, trade caravan arrival/departure (lower priority).
 - `dfhack_init/` — the init file a player copies to start the logger.
 - `bard/demo/` — the fort `--demo` opens. Its logs are as written; only the map
   scan was made later. `pyproject.toml` lists what a normal install needs.
+- `.github/workflows/pages.yml` — publishes the demo fort's Engraving to GitHub
+  Pages, where the README links to it.
 - `tools/` — `compress_logs.py`, the only thing that may replace a log, and
   `playtest.py` + `playtest.lua`, which play the real game in a copy.
 - `logs/raw/` — one `.jsonl` (or `.jsonl.gz`) per sitting; gitignored except `.gitkeep`.

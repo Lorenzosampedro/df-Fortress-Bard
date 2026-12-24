@@ -9,7 +9,10 @@ web page you can walk through.
 *Dangledmines, seven years of a real game, in its own rock, opened into its floors.
 Point at one to pull it out, click to go inside. Each red X is where dwarves died.*
 
-## Try it now, without the game
+**[Walk through Dangledmines in your browser](https://lorenzosampedro.github.io/df-Fortress-Bard/)**,
+nothing to install.
+
+## Try it on your computer, without the game
 
 You need Python 3.10 or newer.
 
